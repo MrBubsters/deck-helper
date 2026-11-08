@@ -1,0 +1,364 @@
+#!/usr/bin/env node
+/**
+ * dh: the deck-helper command line. Output is JSON (agent-friendly) unless a command says otherwise
+ * (--brief, --text, export). Run `dh --help` or `dh <group> --help`.
+ */
+
+import { readFileSync } from "node:fs";
+import {
+  BadRequest, Deck, HttpError, NotFound, analysis, cache, edhrec, moxfield, paths, recommend, scryfall, service as svc,
+  type Candidate,
+} from "@deck-helper/core";
+import { type CommandSpec, UsageError, parse, usage } from "./args.ts";
+
+const emit = (obj: unknown): void => {
+  process.stdout.write(JSON.stringify(obj, null, 2) + "\n");
+};
+const fixed2 = (n: number) => n.toFixed(2);
+
+/** Accept "Card A" "Card B" or a single "Card A; Card B" / newline list. */
+const names = (list: string[]) => list.flatMap((n) => n.replaceAll("\n", ";").split(";").map((x) => x.trim()).filter(Boolean));
+
+function brief(c: Candidate): string {
+  const bits = [fixed2(c.score), c.name, `[${c.mana_cost || "-"}]`, c.type_line ?? ""];
+  if (c.usd != null) bits.push(`$${fixed2(c.usd)}`);
+  if (c.game_changer) bits.push("GC");
+  if (c.roles.length) bits.push(`{${c.roles.join(",")}}`);
+  return bits.join("  ") + "\n      " + c.why.join("; ");
+}
+
+const BOARD = ["mainboard", "maybeboard", "sideboard"] as const;
+const BUDGET = ["budget", "expensive"] as const;
+
+type Handler = (a: Record<string, any>) => Promise<void> | void;
+interface Command extends CommandSpec {
+  run: Handler;
+}
+type Group = { help: string; commands: Record<string, Command> };
+
+// ---------------- commands ----------------
+
+const TOP: Record<string, Command | Group> = {
+  card: {
+    help: "Scryfall card lookup (one or many names)",
+    positionals: [{ name: "names", variadic: true }],
+    options: { fuzzy: { type: "boolean", help: "fuzzy-match each name" } },
+    async run(a) {
+      if (a.names.length === 1 && !a.fuzzy) {
+        try {
+          return emit(await scryfall.named(a.names[0]));
+        } catch (e) {
+          if (!(e instanceof HttpError)) throw e;
+          return emit(await scryfall.named(a.names[0], true));
+        }
+      }
+      if (a.fuzzy) return emit(await Promise.all(names(a.names).map((n) => scryfall.named(n, true))));
+      const { found, missing } = await scryfall.collection(names(a.names));
+      emit({ cards: Object.values(found), not_found: missing });
+    },
+  },
+  search: {
+    help: "Scryfall search (full syntax), ordered by EDHREC rank",
+    positionals: [{ name: "query" }],
+    options: { limit: { type: "number", default: 50 }, order: { type: "string", default: "edhrec" }, brief: { type: "boolean", help: "one line per card" } },
+    async run(a) {
+      const res = await scryfall.search(a.query, a.limit, a.order);
+      if (!a.brief) return emit(res);
+      for (const c of res) console.log(`${c.name}  [${c.mana_cost}]  ${c.type_line}  rank=${c.edhrec_rank}  $${c.usd}`);
+    },
+  },
+  edhrec: {
+    help: "Raw EDHREC data",
+    commands: {
+      commander: {
+        help: "Commander page: themes and card lists",
+        positionals: [{ name: "commanders", variadic: true }],
+        options: { theme: { type: "string" }, budget: { type: "string", choices: BUDGET }, "per-list": { type: "number", default: 15 } },
+        run: async (a) => emit(edhrec.summarizePage(await edhrec.commander(a.commanders, a.theme, a.budget), a.perList)),
+      },
+      theme: {
+        help: "Theme page, optionally for one color identity",
+        positionals: [{ name: "slug" }],
+        options: { colors: { type: "string" }, "per-list": { type: "number", default: 20 } },
+        run: async (a) => emit(edhrec.summarizePage(await edhrec.theme(a.slug, a.colors), a.perList)),
+      },
+      themes: { help: "Every theme slug", options: { limit: { type: "number", default: 500 } }, run: async (a) => emit(await edhrec.listThemes(a.limit)) },
+      average: {
+        help: "Average decklist",
+        positionals: [{ name: "commanders", variadic: true }],
+        options: { budget: { type: "string", choices: BUDGET } },
+        run: async (a) => emit(await edhrec.averageDeck(a.commanders, a.budget)),
+      },
+      combos: {
+        help: "Popular combos for the commander",
+        positionals: [{ name: "commanders", variadic: true }],
+        options: { limit: { type: "number", default: 20 } },
+        run: async (a) => emit(await edhrec.combos(a.commanders, a.limit)),
+      },
+    },
+  },
+  commanders: {
+    help: "Find commanders for a mechanic/theme",
+    options: {
+      text: { type: "string", help: `Scryfall query fragment, e.g. 'o:"sacrifice" o:token'` },
+      colors: { type: "string", help: "color identity limit, e.g. BR" },
+      theme: { type: "string", help: "EDHREC theme slug, e.g. aristocrats" },
+      limit: { type: "number", default: 25 },
+    },
+    run: async (a) => emit(await recommend.findCommanders(a)),
+  },
+  recommend: {
+    help: "Ranked card candidates from EDHREC + Scryfall",
+    options: {
+      deck: { type: "string", help: "local deck: uses its commanders, excludes cards already in it" },
+      commander: { type: "string", multiple: true, help: "commander name (repeat for partners)" },
+      colors: { type: "string", help: "color identity when there's no commander (e.g. WB)" },
+      theme: { type: "string", multiple: true, help: "EDHREC theme slug" },
+      query: { type: "string", multiple: true, help: "extra Scryfall query; color filter auto-added" },
+      limit: { type: "number", default: 60 },
+      "max-usd": { type: "number" },
+      "no-game-changers": { type: "boolean" },
+      type: { type: "string", multiple: true, help: "type-line filter, e.g. Creature (OR)" },
+      role: { type: "string", multiple: true, choices: [...analysis.ROLES].sort(), help: "role filter (OR)" },
+      text: { type: "string", help: "regex the oracle text/type line must match" },
+      new: { type: "boolean", help: "only EDHREC 'new cards' (or use --since)" },
+      since: { type: "string", help: "only cards released on/after YYYY-MM-DD" },
+      "no-lands": { type: "boolean" },
+      "budget-page": { type: "string", choices: BUDGET },
+      brief: { type: "boolean", help: "human-readable one-liners" },
+      "no-text": { type: "boolean", help: "drop oracle text from JSON" },
+    },
+    async run(a) {
+      const res = await svc.recommendCards({
+        deck: a.deck, commanders: a.commander, colors: a.colors, themes: a.theme, queries: a.query, roles: a.role, types: a.type,
+        text: a.text, max_usd: a.maxUsd, no_game_changers: a.noGameChangers, new_only: a.new, since: a.since,
+        include_lands: !a.noLands, budget_page: a.budgetPage, limit: a.limit, with_text: !a.noText,
+      });
+      if (!a.brief) return emit(res);
+      for (const w of res.warnings) console.log(`! ${w}`);
+      console.log(`pool=${(res as any).pool_size}  colors=${(res as any).color_identity}  showing ${res.candidates.length}`);
+      for (const c of res.candidates) console.log(brief(c));
+    },
+  },
+  deck: {
+    help: "Local deck store",
+    commands: {
+      list: { help: "All decks", run: () => emit(Deck.listAll()) },
+      new: {
+        help: "Create a deck",
+        positionals: [{ name: "name" }],
+        options: {
+          commander: { type: "string", multiple: true }, slug: { type: "string" }, notes: { type: "string", help: "the plan" },
+          "from-average": { type: "boolean", help: "seed with EDHREC's average deck" }, force: { type: "boolean" },
+        },
+        run: async (a) => emit(await svc.createDeck(a.name, { commanders: a.commander, notes: a.notes, from_average: a.fromAverage, slug: a.slug, force: a.force })),
+      },
+      import: {
+        help: "Import a text decklist (Moxfield/MTGO/Arena/Archidekt text); '-' reads stdin",
+        positionals: [{ name: "file" }],
+        options: {
+          name: { type: "string", required: true }, commander: { type: "string", multiple: true }, slug: { type: "string" },
+          "moxfield-id": { type: "string", help: "the deck's Moxfield URL or id (links it, marks it synced)" },
+          "as-synced": { type: "boolean", help: "treat the imported list as matching the host" }, force: { type: "boolean" },
+        },
+        run(a) {
+          const text = a.file === "-" ? readFileSync(0, "utf8") : readFileSync(a.file, "utf8");
+          const source = a.moxfieldId ? moxfield.deckUrl(moxfield.publicId(a.moxfieldId)) : undefined;
+          const r = svc.importText(text, a.name, { commanders: a.commander, slug: a.slug, source_url: source, force: a.force });
+          if (a.asSynced && !source) svc.markSynced(r.slug);
+          emit(r);
+        },
+      },
+      "import-url": {
+        help: "Import from a deck host URL (Archidekt works; Moxfield needs an approved UA)",
+        positionals: [{ name: "url" }],
+        options: { name: { type: "string" }, force: { type: "boolean" } },
+        run: async (a) => emit(await svc.importUrl(a.url, { name: a.name, force: a.force })),
+      },
+      show: {
+        help: "A deck as JSON (or --text)",
+        positionals: [{ name: "deck" }],
+        options: { text: { type: "boolean" } },
+        async run(a) {
+          if (a.text) return void process.stdout.write(svc.deckText(a.deck));
+          emit(await svc.getDeck(a.deck, { history: 10 }));
+        },
+      },
+      add: {
+        help: "Add cards (resolved through Scryfall)",
+        positionals: [{ name: "deck" }, { name: "cards", variadic: true }],
+        options: { board: { type: "string", choices: BOARD, default: "mainboard" }, reason: { type: "string" } },
+        run: async (a) => emit(await svc.addCards(a.deck, names(a.cards), { board: a.board, reason: a.reason })),
+      },
+      remove: {
+        help: "Remove one copy of each card",
+        positionals: [{ name: "deck" }, { name: "cards", variadic: true }],
+        options: { board: { type: "string", choices: BOARD, default: "mainboard" }, reason: { type: "string" } },
+        run: (a) => emit(svc.removeCards(a.deck, names(a.cards), { board: a.board, reason: a.reason })),
+      },
+      move: {
+        help: "Move cards between boards",
+        positionals: [{ name: "deck" }, { name: "cards", variadic: true }],
+        options: { src: { type: "string", choices: BOARD, default: "maybeboard" }, dst: { type: "string", choices: BOARD, default: "mainboard" }, reason: { type: "string" } },
+        run: (a) => emit(svc.moveCards(a.deck, names(a.cards), { src: a.src, dst: a.dst, reason: a.reason })),
+      },
+      "set-commander": {
+        help: "Set the commander(s); replaced commanders return to the 99",
+        positionals: [{ name: "deck" }, { name: "commanders", variadic: true }],
+        run: async (a) => emit(await svc.setCommanders(a.deck, names(a.commanders))),
+      },
+      note: {
+        help: "Set (or --append to) the deck's plan",
+        positionals: [{ name: "deck" }, { name: "text" }],
+        options: { append: { type: "boolean" } },
+        run: (a) => emit(svc.setNotes(a.deck, a.text, a.append)),
+      },
+      analyze: {
+        help: "Curve, roles, gaps, issues, price",
+        positionals: [{ name: "deck" }],
+        options: { "role-cards": { type: "boolean", help: "list the cards in each role" } },
+        run: async (a) => emit(await svc.analyze(a.deck, a.roleCards)),
+      },
+      export: {
+        help: "The deck as text (Moxfield bulk-edit format)",
+        positionals: [{ name: "deck" }],
+        options: { "no-maybe": { type: "boolean" }, tags: { type: "boolean", help: "append blocks as Moxfield #tags" } },
+        run: (a) => void process.stdout.write(svc.deckText(a.deck, { include_maybe: !a.noMaybe, tags: a.tags })),
+      },
+      diff: { help: "Local vs. last sync snapshot", positionals: [{ name: "deck" }], run: (a) => emit(svc.diff(a.deck)) },
+      history: {
+        help: "Recent changes with reasons",
+        positionals: [{ name: "deck" }],
+        options: { n: { type: "number", short: "n", default: 20 } },
+        run: (a) => emit(svc.history(a.deck, a.n)),
+      },
+      oracle: { help: "Every card as one compact line", positionals: [{ name: "deck" }], run: async (a) => emit(await svc.deckOracle(a.deck)) },
+      combos: {
+        help: "Combos in the deck and one card away (Commander Spellbook)",
+        positionals: [{ name: "deck" }],
+        options: { limit: { type: "number", default: 15 }, brief: { type: "boolean" } },
+        async run(a) {
+          const res = await svc.combos(a.deck, a.limit);
+          if (!a.brief) return emit(res);
+          console.log(`Commander Spellbook estimate: ${res.bracket_estimate.label}  |  ${res.included.length} combo(s) in deck, ${res.almost_total} one card away`);
+          const pieces = (c: { cards: Array<{ name: string }> }) => c.cards.map((x) => x.name).join(" + ");
+          for (const c of res.included) {
+            const flags = Object.entries(c.flags ?? {}).filter(([k, v]) => v === true && k !== "relevant").map(([k]) => k);
+            console.log(`  IN  ${pieces(c)}  ->  ${c.produces.slice(0, 3).join("; ")}${flags.length ? `  [${flags.join(", ")}]` : ""}  ${c.url}`);
+          }
+          for (const c of res.maybeboard_completes) console.log(`  MAYBE completes: ${pieces(c)}  ->  ${c.produces.slice(0, 2).join("; ")}`);
+          for (const c of res.almost) console.log(`  +1  add ${c.missing.join(", ")}: ${pieces(c)}  ->  ${c.produces.slice(0, 2).join("; ")}`);
+        },
+      },
+      blocks: { help: "Blocks (overlapping goal groups) and untagged cards", positionals: [{ name: "deck" }], run: (a) => emit(svc.getBlocks(a.deck)) },
+      block: {
+        help: "Create / edit / delete one block",
+        positionals: [{ name: "deck" }, { name: "name" }],
+        options: {
+          purpose: { type: "string" }, rename: { type: "string" }, add: { type: "string", variadic: true }, remove: { type: "string", variadic: true },
+          accept: { type: "boolean", help: "accept a suggested block" }, delete: { type: "boolean" },
+        },
+        run(a) {
+          if (a.delete) return emit(svc.deleteBlock(a.deck, a.name));
+          emit(svc.editBlock(a.deck, a.name, { purpose: a.purpose, rename: a.rename, add: a.add.length ? a.add : null, remove: a.remove.length ? a.remove : null, accept: a.accept ? true : null }));
+        },
+      },
+    },
+  },
+  mox: {
+    help: "Moxfield: read with an approved User-Agent, publish via Bulk Edit text",
+    commands: {
+      decks: { help: "A user's decks (approved UA)", positionals: [{ name: "username", optional: true }], run: async (a) => emit(await moxfield.userDecks(a.username)) },
+      pull: {
+        help: "Pull one deck (approved UA)",
+        positionals: [{ name: "ref" }],
+        options: { slug: { type: "string" } },
+        async run(a) {
+          const d = await moxfield.pull(a.ref, a.slug);
+          emit({ pulled: d.save(), name: d.name, commanders: d.commanders, cards: d.count() });
+        },
+      },
+      "pull-all": {
+        help: "Pull all of a user's decks of one format (approved UA)",
+        positionals: [{ name: "username", optional: true }],
+        options: { format: { type: "string", default: "commander" } },
+        async run(a) {
+          const out = [];
+          for (const info of await moxfield.userDecks(a.username)) {
+            if (a.format && info.format !== a.format) continue;
+            const d = await moxfield.pull(info.public_id);
+            d.save();
+            out.push({ slug: d.slug, name: d.name });
+          }
+          emit(out);
+        },
+      },
+      push: {
+        help: "Bulk Edit text + changes since the last sync",
+        positionals: [{ name: "deck" }],
+        options: { "text-only": { type: "boolean" } },
+        run(a) {
+          const plan = svc.publishPlan(a.deck);
+          if (a.textOnly) return void process.stdout.write(plan.bulk_edit_text);
+          emit(plan);
+        },
+      },
+      "mark-synced": { help: "Record that Moxfield now matches", positionals: [{ name: "deck" }], run: (a) => emit(svc.markSynced(a.deck)) },
+      link: { help: "Link the deck to its Moxfield URL", positionals: [{ name: "deck" }, { name: "ref" }], run: (a) => emit(svc.linkSource(a.deck, a.ref)) },
+    },
+  },
+  paths: { help: "Where decks, cache and config live", run: () => emit(paths()) },
+  cache: {
+    help: "Clear cached HTTP responses (optionally by key prefix)",
+    positionals: [{ name: "prefix", optional: true }],
+    run: (a) => emit({ deleted: cache().clear(a.prefix ?? "") }),
+  },
+};
+
+// ---------------- dispatch ----------------
+
+function topHelp(): string {
+  const rows = Object.entries(TOP).map(([k, v]) => `  ${k.padEnd(12)} ${v.help}`);
+  return ["usage: dh <command> ...", "", "Commander deck helper: Scryfall + EDHREC + Commander Spellbook, local deck store.", "", "commands:", ...rows, "", "Run `dh <command> --help` for details."].join("\n");
+}
+
+function groupHelp(name: string, g: Group): string {
+  return [`usage: dh ${name} <command> ...`, "", g.help, "", "commands:", ...Object.entries(g.commands).map(([k, c]) => `  ${k.padEnd(14)} ${c.help}`)].join("\n");
+}
+
+export async function main(argv: string[]): Promise<number> {
+  try {
+    const [first, ...rest] = argv;
+    if (!first || first === "-h" || first === "--help") {
+      console.log(topHelp());
+      return first ? 0 : 2;
+    }
+    const entry = TOP[first];
+    if (!entry) throw new UsageError(`unknown command '${first}'`);
+    let cmd: Command, args: string[], path: string;
+    if ("commands" in entry) {
+      const [sub, ...more] = rest;
+      if (!sub || sub === "-h" || sub === "--help") {
+        console.log(groupHelp(first, entry));
+        return sub ? 0 : 2;
+      }
+      if (!entry.commands[sub]) throw new UsageError(`unknown command '${first} ${sub}'`);
+      [cmd, args, path] = [entry.commands[sub], more, `${first} ${sub}`];
+    } else [cmd, args, path] = [entry, rest, first];
+    if (args.includes("-h") || args.includes("--help")) {
+      console.log(usage(path, cmd));
+      return 0;
+    }
+    await cmd.run(parse(cmd, args));
+    return 0;
+  } catch (e) {
+    if (e instanceof UsageError) console.error(`dh: ${e.message}\n(run \`dh --help\`)`);
+    else if (e instanceof NotFound || e instanceof BadRequest || e instanceof moxfield.MoxfieldUnavailable) console.error(e.message);
+    else if (e instanceof HttpError) console.error(`HTTP error ${e.status}: ${e.url}`);
+    else throw e;
+    return e instanceof UsageError ? 2 : 1;
+  }
+}
+
+if (import.meta.main) process.exitCode = await main(process.argv.slice(2));
+

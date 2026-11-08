@@ -1,0 +1,16 @@
+{
+  "name": "@deck-helper/cli",
+  "version": "0.3.0",
+  "description": "dh: the deck-helper command line (JSON output for agents, --brief for people).",
+  "type": "module",
+  "license": "MIT",
+  "bin": { "dh": "./src/main.ts" },
+  "files": ["src"],
+  "scripts": {
+    "test": "node --test test/*.test.ts",
+    "typecheck": "tsc -p ."
+  },
+  "dependencies": {
+    "@deck-helper/core": "0.3.0"
+  }
+}

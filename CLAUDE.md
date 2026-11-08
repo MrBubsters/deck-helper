@@ -1,7 +1,7 @@
 # deck-helper: agent operating manual
 
 You are the deckbuilding agent for this repo. The `./dh` CLI is your toolbox. It returns JSON
-unless you pass `--brief`. It uses only the Python stdlib, so there is nothing to install.
+unless you pass `--brief`. It runs on Node.js (22.18+) with no build step; run `npm install` once.
 
 Data sources:
 - **Scryfall** is the source of truth for card text, color identity, legality, price, images and Game Changer status.
@@ -22,7 +22,7 @@ Data sources:
 5. **Use the maybeboard for suggestions.** Unless the user asks you to change the main deck,
    add suggestions with `--board maybeboard` and let the user promote them.
 6. **Moxfield is changed only when the user asks.** See "Syncing with Moxfield" below.
-7. **Cache:** responses are cached in `.cache/` (Scryfall 7 days, EDHREC 1 day). Run `dh cache clear` if data looks stale.
+7. **Cache:** responses are cached in `~/.cache/deck-helper` (Scryfall 7 days, EDHREC and Spellbook 1 day). Run `dh cache` if data looks stale.
 
 ## Command cheat sheet
 ```
@@ -115,16 +115,13 @@ Moxfield has no public API. Its API is behind Cloudflare and refuses unknown cli
   Afterwards, run `dh mox mark-synced <d>`.
 
 ## Code layout
-- `deckhelper/service.py`: the shared operation layer. The CLI, the MCP server (`mcp_server.py`) and the
-  web API (`web/app.py`) are thin wrappers over it. Add new operations here first.
-- `deckhelper/web/agent.py`: the in-app agent (Claude tool loop over the MCP tool registry, SSE to the browser)
-- `deckhelper/spellbook.py`: Commander Spellbook client (find-my-combos, estimate-bracket)
-- `deckhelper/archidekt.py`: read-only Archidekt import (`GET archidekt.com/api/decks/<id>/`)
-- `deckhelper/scryfall.py`: card lookup, batch collection and search (rate-limited, cached); summaries include image URLs
-- `deckhelper/edhrec.py`: commander, theme, average-deck and combo pages
-- `deckhelper/moxfield.py`: read API (approved UA), text-based push plan
-- `deckhelper/deck.py`: local deck model, text import/export, diff and history
-- `deckhelper/recommend.py`: candidate pool, filters, scoring, commander finder
-- `deckhelper/analysis.py`: role heuristics (regex on oracle text), curve, legality and color checks
-- `web/`: React + TypeScript UI; `npm run build` writes into `deckhelper/web/static`, which `dh-web` serves.
-- `tests/`: offline tests. Run them with `python3 -m unittest discover tests`.
+TypeScript npm workspace; Node runs the `.ts` files directly.
+- `packages/core/src/service.ts`: every operation as a plain async function. The CLI, the MCP server and the web
+  API are thin wrappers over it. Add new operations here first.
+- `packages/core/src/tools.ts`: the agent tool registry (JSON Schema + handler per tool). The MCP server and the
+  in-app agent both publish exactly these tools.
+- `packages/core/src/`: `scryfall.ts` (cards, images, prices; cached), `edhrec.ts`, `spellbook.ts` (combos,
+  bracket estimate), `archidekt.ts` (read-only import), `moxfield.ts` (text publish plan), `deck.ts` (deck files,
+  text import/export, blocks, history, diff), `analysis.ts` (roles, curve, legality), `recommend.ts` (pool + scoring)
+- `packages/cli/` (`dh`), `packages/mcp/` (`dh-mcp`), `apps/web/` (React UI in `src/`, Hono server + agent in `server/`)
+- Tests sit next to each package (`node --test`). Run everything with `npm test`; types with `npm run typecheck`.
