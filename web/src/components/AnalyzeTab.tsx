@@ -5,6 +5,11 @@ import { money } from "../util";
 import type { DeckOps } from "./DeckView";
 import { useToast } from "./Toast";
 
+/** "18 (high; typical 10-12)" -> "high", "6 (want 8-12)" -> "low" */
+function gapLabel(g: string): string {
+  return g.includes("high") ? "high" : "low";
+}
+
 export default function AnalyzeTab({ deck }: { deck: Deck; ops: DeckOps }) {
   const [a, setA] = useState<Analysis | null>(null);
   const toast = useToast();
@@ -37,20 +42,23 @@ export default function AnalyzeTab({ deck }: { deck: Deck; ops: DeckOps }) {
       <div className="panel">
         <h3>Roles</h3>
         <table className="roles">
+          <thead>
+            <tr><th>Role</th><th className="num">Have</th><th>Target</th><th></th></tr>
+          </thead>
           <tbody>
             <tr>
               <td>Lands</td>
               <td className="num">{a.types.Land || 0}</td>
-              <td className="muted">target {ROLE_TARGETS.land[0]}–{ROLE_TARGETS.land[1]}</td>
-              <td>{a.role_gaps.land && <span className="tag warn">{a.role_gaps.land}</span>}</td>
+              <td className="muted target">{ROLE_TARGETS.land[0]}–{ROLE_TARGETS.land[1]}</td>
+              <td>{a.role_gaps.land && <span className="tag warn">{gapLabel(a.role_gaps.land)}</span>}</td>
             </tr>
             {roleNames.map((r) => (
               <tr key={r}>
                 <td>{r.replace("_", " ")}</td>
                 <td className="num">{a.roles[r] || 0}</td>
-                <td className="muted">{ROLE_TARGETS[r] ? `target ${ROLE_TARGETS[r][0]}–${ROLE_TARGETS[r][1]}` : ""}</td>
+                <td className="muted target">{ROLE_TARGETS[r] ? `${ROLE_TARGETS[r][0]}–${ROLE_TARGETS[r][1]}` : ""}</td>
                 <td>
-                  {a.role_gaps[r] && <span className="tag warn">{a.role_gaps[r]}</span>}
+                  {a.role_gaps[r] && <span className="tag warn">{gapLabel(a.role_gaps[r])}</span>}
                   {a.role_cards?.[r] && <details className="inline"><summary className="muted small">{a.role_cards[r].length} cards</summary><div className="small">{a.role_cards[r].join(", ")}</div></details>}
                 </td>
               </tr>

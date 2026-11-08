@@ -63,7 +63,19 @@ def autocomplete(partial: str) -> list[str]:
 # ---------------- decks ----------------
 
 def list_decks() -> list[dict]:
-    return Deck.list_all()
+    """All decks, with commander art + color identity for the deck picker (from the card cache)."""
+    decks = Deck.list_all()
+    names = {c for d in decks for c in d.get("commanders") or []}
+    try:
+        found, _ = scryfall.collection(names) if names else ({}, [])
+    except Exception:  # noqa: BLE001 - offline: the list still works without art
+        found = {}
+    for d in decks:
+        cards = [found.get(c) for c in d.get("commanders") or []]
+        d["commander_art"] = next(((c.get("images") or {}).get("art_crop") for c in cards if c), None)
+        ci = {x for c in cards if c for x in c.get("color_identity") or []}
+        d["color_identity"] = "".join(x for x in "WUBRG" if x in ci)
+    return decks
 
 
 def get_deck(ref: str, with_cards: bool = False, history: int = 10) -> dict:

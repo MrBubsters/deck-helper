@@ -11,6 +11,7 @@ import PublishTab from "./PublishTab";
 import AgentPanel from "./AgentPanel";
 import BlocksTab from "./BlocksTab";
 import { agentApi } from "../api";
+import { CountRing, Icon, ManaPips, identityGradient } from "../brand";
 
 type Tab = "cards" | "blocks" | "analyze" | "recommend" | "history" | "publish";
 
@@ -101,15 +102,34 @@ export default function DeckView({ slug, onChanged, onDeleted }: { slug: string;
 
   return (
     <div className="deck">
-      <header className="deck-header" style={banner ? { backgroundImage: `url(${banner})` } : undefined}>
+      <header className="deck-header">
+        {banner && <div className="deck-header-art" style={{ backgroundImage: `url(${banner})` }} />}
         <div className="deck-header-inner">
           <div className="deck-title">
+            <div className="eyebrow">{deck.format === "commander" ? "Commander deck" : deck.format}</div>
             <h1>{deck.name}</h1>
             <div className="deck-meta">
               <span className="commanders">{deck.commanders.join(" / ") || "No commander set"}</span>
-              {ci && <span className="ci">{ci.split("").map((c) => <i key={c} className={`pip pip-${c.toLowerCase()}`}>{c}</i>)}</span>}
-              <span className={`count ${deck.card_count === 100 ? "ok" : "warn"}`}>{deck.card_count}/100</span>
-              <span className="muted">{money(price)} est.</span>
+              <ManaPips colors={ci} size={20} />
+            </div>
+            <div className="deck-stats">
+              <span className="stat">
+                <CountRing count={deck.card_count} size={44} />
+                <span>
+                  <b className={deck.card_count === 100 ? "ok" : "warn"}>
+                    {deck.card_count === 100 ? "Legal size" : deck.card_count > 100 ? `${deck.card_count - 100} over` : `${100 - deck.card_count} to go`}
+                  </b>
+                  <small>{deck.card_count} of 100 cards</small>
+                </span>
+              </span>
+              <span className="stat">
+                <b>{money(price)}</b>
+                <small>est. price</small>
+              </span>
+              <span className="stat">
+                <b>{(deck.blocks || []).filter((b) => !b.suggested).length}</b>
+                <small>blocks</small>
+              </span>
               {Object.entries(deck.sources).map(([k, v]) => (
                 <a key={k} href={v} target="_blank" rel="noreferrer" className="source-link">
                   {k} ↗
@@ -118,6 +138,7 @@ export default function DeckView({ slug, onChanged, onDeleted }: { slug: string;
             </div>
           </div>
           <div className="deck-notes" onDoubleClick={() => { setNotesDraft(deck.notes); setEditingNotes(true); }}>
+            <div className="eyebrow">The plan</div>
             {editingNotes ? (
               <>
                 <textarea autoFocus rows={4} value={notesDraft} onChange={(e) => setNotesDraft(e.target.value)} />
@@ -134,17 +155,23 @@ export default function DeckView({ slug, onChanged, onDeleted }: { slug: string;
             )}
           </div>
         </div>
+        <div className="deck-header-rule" style={{ background: identityGradient(ci) }} />
       </header>
 
       <div className="tabs deck-tabs">
         {(["cards", "blocks", "analyze", "recommend", "history", "publish"] as Tab[]).map((t) => (
           <button key={t} className={`tab ${tab === t ? "active" : ""}`} onClick={() => setTab(t)}>
+            <Icon name={t} size={15} />
             {t[0].toUpperCase() + t.slice(1)}
           </button>
         ))}
         <span className="spacer" />
-        <button className={`btn small ${showAgent ? "primary" : ""}`} onClick={() => setShowAgent((v) => !v)}>✦ Agent</button>
-        <button className="btn small danger ghost" onClick={del}>Delete deck</button>
+        <button className={`btn small agent-toggle ${showAgent ? "on" : ""}`} onClick={() => setShowAgent((v) => !v)}>
+          <Icon name="agent" size={15} /> Agent
+        </button>
+        <button className="btn small danger ghost icon-only" onClick={del} title="Delete deck" aria-label="Delete deck">
+          <Icon name="trash" size={15} />
+        </button>
       </div>
 
       <div className={`deck-body ${showAgent ? "with-agent" : ""}`}>

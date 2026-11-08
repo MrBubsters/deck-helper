@@ -4,6 +4,8 @@ import type { DeckSummary } from "./types";
 import DeckView from "./components/DeckView";
 import NewDeckDialog from "./components/NewDeckDialog";
 import { ToastProvider, useToast } from "./components/Toast";
+import { CountRing, Icon, ManaPips, Mark, Wordmark, identityGradient } from "./brand";
+import { ago } from "./util";
 
 function useHashSlug(): [string | null, (s: string | null) => void] {
   const read = () => {
@@ -22,55 +24,133 @@ function useHashSlug(): [string | null, (s: string | null) => void] {
   return [slug, setSlug];
 }
 
+function DeckThumb({ d, size = 40 }: { d: DeckSummary; size?: number }) {
+  return (
+    <span className="deck-thumb" style={{ width: size, height: size }}>
+      {d.commander_art ? <img src={d.commander_art} alt="" loading="lazy" /> : <Mark size={size * 0.7} />}
+    </span>
+  );
+}
+
+function Welcome({ decks, onNew }: { decks: DeckSummary[]; onNew: () => void }) {
+  const recent = [...decks].sort((a, b) => (b.updated || "").localeCompare(a.updated || "")).slice(0, 6);
+  return (
+    <div className="welcome">
+      <section className="hero">
+        <Mark size={64} />
+        <h1>
+          Every card has a <em>job</em>.
+        </h1>
+        <p>
+          Build Commander decks around the cards themselves: art first, EDHREC synergy and Scryfall data behind every
+          suggestion, blocks that show what each card is for, and an agent that works on the same list you do.
+        </p>
+        <div className="row gap hero-actions">
+          <button className="btn primary lg" onClick={onNew}>
+            <Icon name="plus" /> New or imported deck
+          </button>
+        </div>
+      </section>
+
+      {recent.length > 0 && (
+        <section className="shelf">
+          <h2 className="eyebrow">Your decks</h2>
+          <div className="shelf-grid">
+            {recent.map((d) => (
+              <a key={d.slug} className="shelf-card" href={`#/deck/${encodeURIComponent(d.slug)}`}>
+                <span className="shelf-art" style={d.commander_art ? { backgroundImage: `url(${d.commander_art})` } : undefined} />
+                <span className="shelf-rule" style={{ background: identityGradient(d.color_identity || "") }} />
+                <span className="shelf-body">
+                  <span className="shelf-name">{d.name}</span>
+                  <span className="shelf-sub">{d.commanders.join(" / ") || "No commander yet"}</span>
+                  <span className="row gap shelf-meta">
+                    <ManaPips colors={d.color_identity || ""} size={12} />
+                    <span className={d.cards === 100 ? "ok" : "warn"}>{d.cards}/100</span>
+                    {d.updated && <span className="muted">· {ago(d.updated)}</span>}
+                  </span>
+                </span>
+              </a>
+            ))}
+          </div>
+        </section>
+      )}
+
+      <section className="pillars">
+        <div className="pillar">
+          <Icon name="cards" size={20} />
+          <h3>Card art first</h3>
+          <p>See the deck the way you'd sleeve it. Click any card for its full text, price and blocks.</p>
+        </div>
+        <div className="pillar">
+          <Icon name="blocks" size={20} />
+          <h3>Blocks, not piles</h3>
+          <p>Group cards by the job they do. Untagged cards show up as cut candidates.</p>
+        </div>
+        <div className="pillar">
+          <Icon name="agent" size={20} />
+          <h3>An agent at the table</h3>
+          <p>Ask for upgrades, cuts or new blocks. Every change it makes is logged with a reason.</p>
+        </div>
+      </section>
+    </div>
+  );
+}
+
 function Shell() {
   const [decks, setDecks] = useState<DeckSummary[]>([]);
   const [slug, setSlug] = useHashSlug();
   const [showNew, setShowNew] = useState(false);
+  const [navOpen, setNavOpen] = useState(false); // phone layout: deck list collapsed by default
   const toast = useToast();
 
   const reload = useCallback(() => {
     api.listDecks().then(setDecks).catch((e) => toast.error(String(e.message)));
   }, [toast]);
   useEffect(reload, [reload]);
+  useEffect(() => { setShowNew(false); setNavOpen(false); }, [slug]); // navigating closes the dialog and the phone menu
 
   return (
     <div className="shell">
-      <aside className="sidebar">
-        <div className="brand">
-          <span className="brand-mark">◈</span> Deck Helper
+      <aside className={`sidebar ${navOpen ? "nav-open" : ""}`}>
+        <div className="sidebar-top">
+          <a className="brand" href="#/">
+            <Wordmark />
+          </a>
+          <button className="btn small nav-toggle" onClick={() => setNavOpen((v) => !v)} aria-expanded={navOpen}>
+            Decks <span className="nav-count">{decks.length}</span> {navOpen ? "▴" : "▾"}
+          </button>
         </div>
-        <button className="btn primary wide" onClick={() => setShowNew(true)}>
-          + New / Import
+        <button className="btn primary wide side-new" onClick={() => setShowNew(true)}>
+          <Icon name="plus" /> New / Import
         </button>
+        <div className="eyebrow side-label">Decks</div>
         <nav className="deck-list">
           {decks.length === 0 && <div className="muted small pad">No decks yet. Create or import one.</div>}
           {decks.map((d) => (
             <a key={d.slug} className={`deck-item ${d.slug === slug ? "active" : ""}`} href={`#/deck/${encodeURIComponent(d.slug)}`}>
-              <div className="deck-item-name">{d.name}</div>
-              <div className="deck-item-sub">
-                {d.commanders.join(" / ") || "no commander"} · <span className={d.cards === 100 ? "ok" : "warn"}>{d.cards}</span>
-              </div>
+              <span className="deck-edge" style={{ background: identityGradient(d.color_identity || "", 180) }} />
+              <DeckThumb d={d} />
+              <span className="deck-item-text">
+                <span className="deck-item-name">{d.name}</span>
+                <span className="deck-item-sub">
+                  <ManaPips colors={d.color_identity || ""} size={10} />
+                  {d.commanders.join(" / ") || "no commander"}
+                </span>
+              </span>
+              <CountRing count={d.cards} size={30} />
             </a>
           ))}
         </nav>
-        <div className="sidebar-foot muted small">
-          Data: Scryfall · EDHREC. Decks are stored locally; Moxfield/Archidekt are import sources and publish targets.
+        <div className="sidebar-foot">
+          Card data from Scryfall · synergy from EDHREC. Decks live on this computer; Moxfield and Archidekt are import
+          sources and publish targets.
         </div>
       </aside>
       <main className="main">
         {slug ? (
           <DeckView key={slug} slug={slug} onChanged={reload} onDeleted={() => { setSlug(null); reload(); }} />
         ) : (
-          <div className="welcome">
-            <h1>Build better Commander decks.</h1>
-            <p className="muted">
-              Card art first. EDHREC synergy and Scryfall data behind every suggestion. An agent can work on the same decks
-              through the MCP server.
-            </p>
-            <button className="btn primary" onClick={() => setShowNew(true)}>
-              Create or import a deck
-            </button>
-          </div>
+          <Welcome decks={decks} onNew={() => setShowNew(true)} />
         )}
       </main>
       {showNew && (

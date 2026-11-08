@@ -12,12 +12,6 @@ export function money(v: number | null | undefined): string {
   return v == null ? "—" : `$${v.toFixed(2)}`;
 }
 
-/** Render "{2}{R}{R}" as compact pips. */
-export function manaPips(cost: string | undefined | null): string[] {
-  if (!cost) return [];
-  return Array.from(cost.matchAll(/\{([^}]+)\}/g)).map((m) => m[1]);
-}
-
 export const COLOR_NAMES: Record<string, string> = { W: "White", U: "Blue", B: "Black", R: "Red", G: "Green", C: "Colorless" };
 
 export function ago(iso?: string | null): string {

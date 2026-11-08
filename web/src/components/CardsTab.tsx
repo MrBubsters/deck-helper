@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import { api } from "../api";
+import { ManaCost } from "../brand";
 import type { Board, Card, Deck } from "../types";
 import { TYPE_ORDER, primaryType } from "../util";
 import type { DeckOps } from "./DeckView";
@@ -141,7 +142,7 @@ export default function CardsTab({ deck, ops }: { deck: Deck; ops: DeckOps }) {
                 <tr key={e.name} className={selected?.name === e.name ? "active" : ""} onClick={() => setSelected({ name: e.name, board })}>
                   <td className="qty">{e.qty}</td>
                   <td className="name">{e.name}</td>
-                  <td className="muted">{e.card?.mana_cost}</td>
+                  <td className="cost"><ManaCost cost={e.card?.mana_cost} size={13} /></td>
                   <td className="muted">{e.card?.type_line}</td>
                   <td className="muted right">{e.card?.usd != null ? `$${e.card.usd.toFixed(2)}` : ""}</td>
                   <td className="row-actions">{tileActions(e.name, e.qty, board)}</td>

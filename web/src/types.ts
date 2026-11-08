@@ -78,6 +78,8 @@ export interface DeckSummary {
   format: string;
   sources: Record<string, string>;
   updated?: string | null;
+  commander_art?: string | null;
+  color_identity?: string;
 }
 
 export interface Analysis {

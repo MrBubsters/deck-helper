@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { Mark } from "../brand";
 import { api } from "../api";
 import { useToast } from "./Toast";
 import CardNameInput from "./CardNameInput";
@@ -17,6 +18,11 @@ export default function NewDeckDialog({ onClose, onCreated }: { onClose: () => v
   const [sourceUrl, setSourceUrl] = useState("");
   const [busy, setBusy] = useState(false);
   const toast = useToast();
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    addEventListener("keydown", onKey);
+    return () => removeEventListener("keydown", onKey);
+  }, [onClose]);
 
   const submit = async () => {
     setBusy(true);
@@ -50,7 +56,8 @@ export default function NewDeckDialog({ onClose, onCreated }: { onClose: () => v
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal" onClick={(e) => e.stopPropagation()}>
+      <div className="modal" role="dialog" aria-modal="true" aria-label="New or imported deck" onClick={(e) => e.stopPropagation()}>
+        <div className="modal-title"><Mark size={26} /> <span>Start a deck</span></div>
         <div className="tabs">
           {(["new", "url", "text"] as Mode[]).map((m) => (
             <button key={m} className={`tab ${mode === m ? "active" : ""}`} onClick={() => setMode(m)}>

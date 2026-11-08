@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { Card } from "../types";
-import { manaPips, money } from "../util";
+import { money } from "../util";
+import { ManaCost } from "../brand";
 
 interface Props {
   name: string;
@@ -28,13 +29,7 @@ export default function CardDetail({ name, card, extra, actions, onClose }: Prop
       {card && (
         <>
           <div className="row gap">
-            <span className="pips">
-              {manaPips(card.mana_cost).map((p, i) => (
-                <span key={i} className={`pip pip-${p.replace(/[^A-Z0-9]/gi, "").toLowerCase()}`}>
-                  {p}
-                </span>
-              ))}
-            </span>
+            <ManaCost cost={card.mana_cost} size={17} />
             <span className="muted">{card.type_line}</span>
           </div>
           <pre className="oracle">{card.oracle_text}</pre>
