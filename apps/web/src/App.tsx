@@ -101,6 +101,14 @@ function Shell() {
   const [slug, setSlug] = useHashSlug();
   const [showNew, setShowNew] = useState(false);
   const [navOpen, setNavOpen] = useState(false); // phone layout: deck list collapsed by default
+  const [collapsed, setCollapsed] = useState(() => {
+    try { return localStorage.getItem("dh.sidebarCollapsed") === "1"; } catch { return false; }
+  }); // desktop/tablet layout: hide the whole sidebar to give the cards the full width
+  const toggleCollapsed = () =>
+    setCollapsed((v) => {
+      try { localStorage.setItem("dh.sidebarCollapsed", v ? "0" : "1"); } catch { /* storage unavailable */ }
+      return !v;
+    });
   const toast = useToast();
 
   const reload = useCallback(() => {
@@ -110,7 +118,12 @@ function Shell() {
   useEffect(() => { setShowNew(false); setNavOpen(false); }, [slug]); // navigating closes the dialog and the phone menu
 
   return (
-    <div className="shell">
+    <div className={`shell ${collapsed ? "side-collapsed" : ""}`}>
+      {collapsed && (
+        <button className="btn small side-reopen" onClick={toggleCollapsed} aria-label="Show sidebar" title="Show sidebar">
+          ☰
+        </button>
+      )}
       <aside className={`sidebar ${navOpen ? "nav-open" : ""}`}>
         <div className="sidebar-top">
           <a className="brand" href="#/">
@@ -118,6 +131,9 @@ function Shell() {
           </a>
           <button className="btn small nav-toggle" onClick={() => setNavOpen((v) => !v)} aria-expanded={navOpen}>
             Decks <span className="nav-count">{decks.length}</span> {navOpen ? "▴" : "▾"}
+          </button>
+          <button className="btn small side-collapse" onClick={toggleCollapsed} aria-label="Hide sidebar" title="Hide sidebar">
+            «
           </button>
         </div>
         <button className="btn primary wide side-new" onClick={() => setShowNew(true)}>

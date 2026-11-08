@@ -221,6 +221,10 @@ input[type="checkbox"] { accent-color: var(--accent); width: 15px; height: 15px;
 }
 .sidebar-top { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; }
 .nav-toggle { display: none; }
+.side-collapsed { grid-template-columns: 1fr; }
+.side-collapsed .sidebar { display: none; }
+.side-reopen { position: fixed; top: 0.6rem; left: 0.6rem; z-index: 35; width: 2.4rem; height: 2.4rem; justify-content: center; background: var(--bg-2); box-shadow: var(--shadow-2); }
+.side-collapsed .deck-header-inner, .side-collapsed .welcome { padding-left: 3.6rem; }
 .nav-count { font-size: 0.72rem; color: var(--accent); font-variant-numeric: tabular-nums; }
 .brand { display: block; padding: 0.15rem 0.35rem 0.4rem; }
 .brand:hover { text-decoration: none; }
@@ -571,6 +575,10 @@ details.inline summary { cursor: pointer; }
   .sidebar .brand { padding: 0; }
   .sidebar .wordmark { font-size: 1.1rem; }
   .nav-toggle { display: inline-flex; }
+  .side-collapse, .side-reopen { display: none; }   /* phones already have the Decks drop-down */
+  .side-collapsed .sidebar { display: flex; }
+  .side-collapsed .deck-header-inner { padding-left: 1rem; }
+  .side-collapsed .welcome { padding-left: 2rem; }
   .sidebar:not(.nav-open) .side-new,
   .sidebar:not(.nav-open) .side-label,
   .sidebar:not(.nav-open) .deck-list,
