@@ -1,0 +1,82 @@
+{
+  "schema": 1,
+  "name": "Python Written",
+  "format": "commander",
+  "commanders": [
+    "Krenko, Mob Boss"
+  ],
+  "moxfield_id": null,
+  "boards": {
+    "mainboard": {
+      "Fire // Ice": 1,
+      "Goblin Warchief": 1,
+      "Mountain": 12,
+      "Sol Ring": 1,
+      "arcane Signet": 1,
+      "Æther Vial": 1
+    },
+    "maybeboard": {
+      "Goblin Lackey": 1
+    },
+    "sideboard": {
+      "Pyroblast": 1
+    }
+  },
+  "remote": null,
+  "notes": "Go wide — then Impact Tremors.\nSecond line.",
+  "sources": {
+    "moxfield": "https://moxfield.com/decks/abc"
+  },
+  "blocks": [
+    {
+      "name": "Engine",
+      "purpose": "",
+      "cards": [
+        "Krenko, Mob Boss"
+      ],
+      "suggested": false
+    },
+    {
+      "name": "Ramp",
+      "purpose": "",
+      "cards": [
+        "Sol Ring",
+        "Æther Vial"
+      ],
+      "suggested": false
+    },
+    {
+      "name": "Mana Rocks",
+      "purpose": "",
+      "cards": [
+        "Sol Ring"
+      ],
+      "suggested": false
+    },
+    {
+      "name": "Tribal",
+      "purpose": "",
+      "cards": [
+        "Goblin Warchief"
+      ],
+      "suggested": false
+    },
+    {
+      "name": "Removal",
+      "purpose": "",
+      "cards": [
+        "Fire // Ice"
+      ],
+      "suggested": false
+    }
+  ],
+  "history": [
+    {
+      "at": "2026-11-08T10:00:00",
+      "action": "import",
+      "cards": [],
+      "board": "all",
+      "reason": "fixture"
+    }
+  ]
+}

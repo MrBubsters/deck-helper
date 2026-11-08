@@ -1,0 +1,16 @@
+Commander
+1 Krenko, Mob Boss #Engine
+
+Deck
+1 Fire // Ice #Removal
+1 Goblin Warchief #Tribal
+12 Mountain
+1 Sol Ring #Ramp #Mana Rocks
+1 arcane Signet
+1 Æther Vial #Ramp
+
+Sideboard
+1 Pyroblast
+
+Maybeboard
+1 Goblin Lackey

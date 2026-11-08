@@ -101,6 +101,21 @@ cd web && npm run build                       # TypeScript type-check + producti
 
 Run all three before pushing.
 
+## TypeScript port (in progress)
+
+The backend is being ported to TypeScript in stages (see `docs/ROADMAP.md`). Until it reaches parity, the
+Python package is what `dh`, `dh-mcp` and `dh-web` run. The TypeScript code lives in an npm workspace:
+
+```bash
+npm install                         # repo root: installs the workspace (TypeScript + Node types only)
+npm test                            # runs packages/*/test with node --test (no build step)
+npm run typecheck
+```
+
+`packages/core` has no runtime dependencies: Node >= 22.18 runs the `.ts` files directly, `node:sqlite`
+backs the HTTP cache, and `node --test` runs the tests. It reads and writes the same deck JSON as the
+Python version (byte-identical; see `packages/core/test/fixtures`), so both can share a deck folder.
+
 ## How the code fits together
 
 ```

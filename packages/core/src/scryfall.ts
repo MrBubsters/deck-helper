@@ -1,0 +1,211 @@
+/**
+ * Scryfall client (https://scryfall.com/docs/api).
+ *
+ * Every card is reduced to a compact `CardSummary` that is cheap for an agent to read and is what the
+ * web UI renders. Summaries are cached per card name (and per face name) for TTL_SCRYFALL.
+ */
+
+import { config } from "./config.ts";
+import { HttpError, cache, getJson, requestJson } from "./http.ts";
+
+export const API = "https://api.scryfall.com";
+
+export interface CardImages {
+  small: string | null;
+  normal: string | null;
+  art_crop: string | null;
+  back?: string | null;
+}
+
+export interface CardSummary {
+  scryfall_id: string | null;
+  images: CardImages;
+  name: string;
+  mana_cost: string;
+  cmc: number | null;
+  type_line: string | null;
+  oracle_text: string;
+  power: string | null;
+  toughness: string | null;
+  colors: string[];
+  color_identity: string[];
+  keywords: string[];
+  commander_legal: boolean;
+  game_changer: boolean;
+  edhrec_rank: number | null;
+  usd: number | null;
+  released_at: string | null;
+  set: string | null;
+  rarity: string | null;
+  scryfall_uri: string | null;
+  oracle_id: string | null;
+  layout: string | null;
+}
+
+/** The subset of a Scryfall card object we read. */
+export interface ScryfallCard {
+  id?: string;
+  oracle_id?: string;
+  name: string;
+  mana_cost?: string;
+  cmc?: number;
+  type_line?: string;
+  oracle_text?: string;
+  power?: string;
+  toughness?: string;
+  colors?: string[];
+  color_identity?: string[];
+  keywords?: string[];
+  legalities?: Record<string, string>;
+  game_changer?: boolean;
+  edhrec_rank?: number;
+  prices?: Record<string, string | null>;
+  released_at?: string;
+  set?: string;
+  rarity?: string;
+  scryfall_uri?: string;
+  layout?: string;
+  image_uris?: Record<string, string>;
+  card_faces?: Array<{ name?: string; mana_cost?: string; oracle_text?: string; image_uris?: Record<string, string> }>;
+}
+
+// Bump when the summary shape changes so stale cached summaries are not reused.
+const CARD_KEY = "card2:";
+
+function oracleText(card: ScryfallCard): string {
+  if (card.oracle_text != null) return card.oracle_text;
+  return (card.card_faces ?? []).map((f) => `${f.name}: ${f.oracle_text ?? ""}`).join("\n//\n");
+}
+
+function manaCost(card: ScryfallCard): string {
+  if (card.mana_cost) return card.mana_cost;
+  return (card.card_faces ?? []).filter((f) => f.mana_cost).map((f) => f.mana_cost).join(" // ");
+}
+
+/** Hotlinkable Scryfall image URLs. Multi-faced cards keep the back face separately. */
+function images(card: ScryfallCard): CardImages {
+  const faces = card.card_faces ?? [];
+  const uris = card.image_uris ?? faces[0]?.image_uris ?? {};
+  const out: CardImages = { small: uris.small ?? null, normal: uris.normal ?? null, art_crop: uris.art_crop ?? null };
+  if (faces.length > 1 && faces[1].image_uris) out.back = faces[1].image_uris.normal ?? null;
+  return out;
+}
+
+function price(v: string | null | undefined): number | null {
+  if (v == null) return null;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : null;
+}
+
+export function summarize(card: ScryfallCard): CardSummary {
+  const prices = card.prices ?? {};
+  return {
+    scryfall_id: card.id ?? null,
+    images: images(card),
+    name: card.name,
+    mana_cost: manaCost(card),
+    cmc: card.cmc ?? null,
+    type_line: card.type_line ?? null,
+    oracle_text: oracleText(card),
+    power: card.power ?? null,
+    toughness: card.toughness ?? null,
+    colors: card.colors ?? [],
+    color_identity: card.color_identity ?? [],
+    keywords: card.keywords ?? [],
+    commander_legal: card.legalities?.commander === "legal",
+    game_changer: Boolean(card.game_changer),
+    edhrec_rank: card.edhrec_rank ?? null,
+    // like Python's `price(usd) or price(usd_foil)`: a $0.00 price falls back to foil
+    usd: price(prices.usd) || price(prices.usd_foil),
+    released_at: card.released_at ?? null,
+    set: card.set ?? null,
+    rarity: card.rarity ?? null,
+    scryfall_uri: card.scryfall_uri ?? null,
+    oracle_id: card.oracle_id ?? null,
+    layout: card.layout ?? null,
+  };
+}
+
+function remember(card: ScryfallCard): CardSummary {
+  const s = summarize(card);
+  const names = new Set([card.name, ...(card.card_faces ?? []).map((f) => f.name).filter((n): n is string => !!n)]);
+  for (const n of names) cache().put(`${CARD_KEY}${n.toLowerCase()}`, s);
+  return s;
+}
+
+const cached = (name: string) => cache().get<CardSummary>(`${CARD_KEY}${name.toLowerCase()}`, config.ttlScryfall);
+
+/** Look up one card by name (exact, or fuzzy for typos). */
+export async function named(name: string, fuzzy = false): Promise<CardSummary> {
+  const hit = cached(name);
+  if (hit) return hit;
+  const card = await getJson<ScryfallCard>(`${API}/cards/named`, { params: { [fuzzy ? "fuzzy" : "exact"]: name }, ttl: config.ttlScryfall });
+  return remember(card);
+}
+
+/**
+ * Resolve many card names at once (75 per request), with a fuzzy second chance for typos and
+ * split-card spellings. Returns found summaries keyed by the *requested* name, plus names not found.
+ */
+export async function collection(names: Iterable<string>): Promise<{ found: Record<string, CardSummary>; missing: string[] }> {
+  const wanted = [...new Set([...names].filter(Boolean))];
+  const found: Record<string, CardSummary> = {};
+  const todo: string[] = [];
+  for (const n of wanted) {
+    const hit = cached(n);
+    if (hit) found[n] = hit;
+    else todo.push(n);
+  }
+  const missing: string[] = [];
+  for (let i = 0; i < todo.length; i += 75) {
+    const chunk = todo.slice(i, i + 75);
+    const resp = await requestJson<{ data?: ScryfallCard[] }>("POST", `${API}/cards/collection`, {
+      body: { identifiers: chunk.map((n) => ({ name: n })) },
+    });
+    const byName = new Map<string, ScryfallCard>();
+    for (const card of resp.data ?? []) {
+      remember(card);
+      byName.set(card.name.toLowerCase(), card);
+      for (const f of card.card_faces ?? []) if (f.name && !byName.has(f.name.toLowerCase())) byName.set(f.name.toLowerCase(), card);
+    }
+    for (const n of chunk) {
+      const card = byName.get(n.toLowerCase());
+      if (card) found[n] = summarize(card);
+      else missing.push(n);
+    }
+  }
+  const stillMissing: string[] = [];
+  for (const n of missing) {
+    try {
+      found[n] = await named(n, true);
+    } catch (e) {
+      if (e instanceof HttpError) stillMissing.push(n);
+      else throw e;
+    }
+  }
+  return { found, missing: stillMissing };
+}
+
+/** Full Scryfall search syntax (https://scryfall.com/docs/syntax), ordered by EDHREC rank by default. */
+export async function search(query: string, limit = 175, order = "edhrec", unique = "cards"): Promise<CardSummary[]> {
+  const out: CardSummary[] = [];
+  let url: string | null = `${API}/cards/search`;
+  let params: Record<string, string> | undefined = { q: query, order, unique };
+  while (url && out.length < limit) {
+    let page: { data?: ScryfallCard[]; has_more?: boolean; next_page?: string };
+    try {
+      page = await getJson(url, { params, ttl: config.ttlScryfall });
+    } catch (e) {
+      if (e instanceof HttpError && e.status === 404) return out; // no results
+      throw e;
+    }
+    for (const card of page.data ?? []) out.push(remember(card));
+    url = page.has_more ? (page.next_page ?? null) : null;
+    params = undefined; // next_page already carries the query string
+  }
+  return out.slice(0, limit);
+}
+
+export async function autocomplete(partial: string): Promise<string[]> {
+  return (await getJson<{ data: string[] }>(`${API}/cards/autocomplete`, { params: { q: partial }, ttl: config.ttlScryfall })).data;
+}

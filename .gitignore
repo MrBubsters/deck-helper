@@ -12,6 +12,10 @@ __pycache__/
 build/
 dist/
 
+# node
+node_modules/
+*.tsbuildinfo
+
 # web
 web/node_modules/
 deckhelper/web/static/

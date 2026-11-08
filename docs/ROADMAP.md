@@ -60,6 +60,18 @@ Done (0.2.1):
 - In-app agent panel: Claude tool loop over the MCP tool registry (one definition, two front ends), SSE streaming,
   server-side sessions, tool calls shown inline, deck refreshes when the agent edits it
 
+## TypeScript port
+
+Decided 2026-11-08: move the backend to TypeScript (one language with the UI, shared API types, easier
+packaging; official MCP and Claude SDKs exist for TS). Staged PRs, Python stays the runtime until parity:
+
+1. Workspace + `packages/core` data clients and deck store (Scryfall, EDHREC, Spellbook, Archidekt,
+   Moxfield text plan, deck JSON byte-compatible with Python), tests ported
+2. Analysis, recommendations, service operations, and tool definitions shared by MCP and the agent
+3. `packages/mcp` (MCP server on the shared tools)
+4. Web server (Hono) + in-app agent, UI switched over with shared API types
+5. CLI, docs and skills updated; Python removed
+
 ## Next steps, in order
 
 1. **Permissions and risk.** Email Archidekt (read API in a distributed tool, attribution) and EDHREC
