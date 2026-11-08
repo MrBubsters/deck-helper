@@ -216,8 +216,8 @@ export default function CardsTab({ deck, ops }: { deck: Deck; ops: DeckOps }) {
           </div>
           <div className="seg">
             <button className={view === "grid" ? "active" : ""} onClick={() => setView("grid")}>Art</button>
-            <button className={view === "list" ? "active" : ""} onClick={() => setView("list")}>List</button>
             <button className={view === "text" ? "active" : ""} onClick={() => setView("text")} title="Compact multi-column list: name and mana cost">Text</button>
+            <button className={view === "list" ? "active" : ""} onClick={() => setView("list")}>List</button>
           </div>
         </div>
 
