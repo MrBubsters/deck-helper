@@ -15,8 +15,8 @@
     "test": "npm test --workspaces --if-present",
     "typecheck": "npm run typecheck --workspaces --if-present",
     "build": "npm run build -w @deck-helper/web",
-    "web": "npm start -w @deck-helper/web",
-    "dev": "npm run dev -w @deck-helper/web",
+    "web": "node apps/web/server/main.ts",
+    "dev": "npm run dev -w @deck-helper/web --",
     "mcp": "node packages/mcp/src/main.ts"
   },
   "devDependencies": {
