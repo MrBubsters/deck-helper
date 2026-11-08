@@ -1,0 +1,16 @@
+Commander
+1 Krenko, Mob Boss
+
+Deck
+1 Fire // Ice
+1 Goblin Warchief
+12 Mountain
+1 Sol Ring
+1 arcane Signet
+1 Æther Vial
+
+Sideboard
+1 Pyroblast
+
+Maybeboard
+1 Goblin Lackey

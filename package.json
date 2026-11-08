@@ -1,0 +1,17 @@
+{
+  "name": "deck-helper",
+  "private": true,
+  "version": "0.3.0",
+  "description": "Commander deckbuilding engine: Scryfall + EDHREC + Commander Spellbook, local deck store, MCP server and web editor",
+  "type": "module",
+  "workspaces": ["packages/*"],
+  "engines": { "node": ">=22.18" },
+  "scripts": {
+    "test": "npm test --workspaces --if-present",
+    "typecheck": "tsc -b packages/core"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.2",
+    "typescript": "^7.0.2"
+  }
+}

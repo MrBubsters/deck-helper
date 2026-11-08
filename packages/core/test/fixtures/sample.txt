@@ -1,0 +1,17 @@
+Commander
+1 Krenko, Mob Boss (DDN) 52 #Engine
+
+Deck
+1 Sol Ring (C21) 263 *F* #Ramp #!Mana Rocks
+1x Goblin Warchief #Tribal
+1 Æther Vial #Ramp
+1 arcane Signet
+1 Fire // Ice #Removal *F*
+12 Mountain
+// comment
+
+Sideboard:
+1 Pyroblast
+
+MAYBEBOARD
+1 Goblin Lackey [Tribal,Maybe{noDeck}]
