@@ -315,6 +315,7 @@ input[type="checkbox"] { accent-color: var(--accent); width: 15px; height: 15px;
 .add-box { display: flex; gap: 0.5rem; flex: 1; max-width: 640px; min-width: 280px; }
 .add-box .ac { flex: 1; }
 .group { padding: 0 1.25rem 0.6rem; }
+.group h4, .text-group h4 { font-size: 1.05rem; letter-spacing: 0.1em; }
 .group h4 { margin: 0.9rem 0 0.7rem; }
 .group h4::after { content: ""; flex: 1; height: 1px; background: linear-gradient(90deg, var(--line-2), transparent); }
 .board-split { border-top: 1px solid var(--line); margin-top: 1.4rem; padding-top: 0.6rem; background: linear-gradient(180deg, rgba(255, 255, 255, 0.015), transparent 200px); }
