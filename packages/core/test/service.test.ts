@@ -1,0 +1,266 @@
+import assert from "node:assert/strict";
+import { afterEach, beforeEach, describe, test } from "node:test";
+import { BadRequest, NotFound, TOOLS, callTool, service as svc, validate, schema as s } from "../src/index.ts";
+import { roles, primaryType } from "../src/analysis.ts";
+import { score } from "../src/recommend.ts";
+import { isolate, mockFetch } from "./helpers.ts";
+
+/** A fake Scryfall: every name resolves to a plausible card except "Not a card"; Spellbook/Archidekt canned. */
+function fakeServices(extra: (method: string, url: string, body: any) => unknown = () => undefined) {
+  const card = (name: string) => ({
+    id: name, name, cmc: 2, type_line: name.includes("Mountain") ? "Basic Land — Mountain" : "Artifact",
+    oracle_text: name === "Skullclamp" ? "Whenever equipped creature dies, draw two cards." : "{T}: Add {C}.",
+    color_identity: [], legalities: { commander: "legal" }, prices: { usd: "1.00" }, image_uris: { art_crop: `art:${name}` },
+  });
+  return mockFetch((method, url, body) => {
+    const x = extra(method, url, body);
+    if (x !== undefined) return x;
+    if (url.includes("/cards/collection"))
+      return { data: body.identifiers.map((i: { name: string }) => i.name).filter((n: string) => n.toLowerCase() !== "not a card").map(card) };
+    if (url.includes("/cards/named")) return { status: 404, error: {} };
+    throw new Error(`unexpected request ${method} ${url}`);
+  });
+}
+
+let restore: (() => void) | undefined;
+beforeEach(() => {
+  isolate();
+  restore = fakeServices().restore;
+});
+afterEach(() => restore?.());
+
+describe("deck operations", () => {
+  beforeEach(async () => {
+    await svc.createDeck("Svc Test", { commanders: ["Krenko, Mob Boss"], notes: "goblins go wide", force: true });
+  });
+
+  test("add / remove / move with history", async () => {
+    const r = await svc.addCards("svc-test", ["Skullclamp", "Not a card"], { reason: "draw" });
+    assert.deepEqual(r.added, ["Skullclamp"]);
+    assert.deepEqual(r.not_found, ["Not a card"]);
+    assert.equal(r.count, 2);
+    await svc.addCards("svc-test", ["Goblin Lackey"], { board: "maybeboard", reason: "maybe" });
+    svc.moveCards("svc-test", ["Goblin Lackey"], { reason: "promote" });
+    const d = await svc.getDeck("svc-test");
+    assert.deepEqual(d.boards, { mainboard: { "Goblin Lackey": 1, Skullclamp: 1 }, maybeboard: {}, sideboard: {} });
+    assert.deepEqual(svc.removeCards("svc-test", ["skullclamp"], { reason: "cut" }).removed, ["Skullclamp"]);
+    assert.deepEqual(svc.history("svc-test").map((h) => h.action), ["create", "add", "add", "move", "remove"]);
+  });
+
+  test("set quantity", async () => {
+    await svc.setQuantity("svc-test", "Mountain", 3, { reason: "lands" });
+    assert.deepEqual((await svc.getDeck("svc-test")).boards, { mainboard: { Mountain: 3 }, maybeboard: {}, sideboard: {} });
+    await svc.setQuantity("svc-test", "mountain", 1);
+    assert.equal(((await svc.getDeck("svc-test")).boards as any).mainboard.Mountain, 1);
+    await svc.setQuantity("svc-test", "Mountain", 0);
+    assert.deepEqual(((await svc.getDeck("svc-test")).boards as any).mainboard, {});
+    await assert.rejects(() => svc.setQuantity("svc-test", "Mountain", -1), BadRequest);
+  });
+
+  test("errors", async () => {
+    await assert.rejects(() => svc.getDeck("no-such-deck"), NotFound);
+    await assert.rejects(() => svc.addCards("svc-test", ["Sol Ring"], { board: "commandzone" }), BadRequest);
+    await assert.rejects(() => svc.createDeck("Svc Test"), BadRequest); // exists
+    await assert.rejects(() => svc.setCommanders("svc-test", ["A", "B", "C"]), BadRequest);
+  });
+
+  test("set commanders moves cards in and out of the 99", async () => {
+    svc.importText("1 Krenko, Mob Boss\n1 Sol Ring\n1 Goblin Chieftain\n", "Cmdr Fix", { force: true });
+    assert.equal((await svc.getDeck("cmdr-fix")).card_count, 3);
+    await svc.setCommanders("cmdr-fix", ["Krenko, Mob Boss"]);
+    let d: any = await svc.getDeck("cmdr-fix");
+    assert.deepEqual(d.commanders, ["Krenko, Mob Boss"]);
+    assert.equal(d.card_count, 3);
+    await svc.setCommanders("cmdr-fix", ["Goblin Chieftain"]);
+    d = await svc.getDeck("cmdr-fix");
+    assert.ok("Krenko, Mob Boss" in d.boards.mainboard);
+    assert.ok(!("Goblin Chieftain" in d.boards.mainboard));
+    await svc.setCommanders("cmdr-fix", []);
+    assert.deepEqual((await svc.getDeck("cmdr-fix") as any).boards.mainboard, { "Krenko, Mob Boss": 1, "Sol Ring": 1, "Goblin Chieftain": 1 });
+  });
+
+  test("import text with a Moxfield source, publish plan, mark synced", async () => {
+    const r = svc.importText("Commander\n1 Krenko, Mob Boss\n\nDeck\n2 Mountain\n", "Txt", { source_url: "https://moxfield.com/decks/abc123", force: true });
+    assert.equal(r.cards, 3);
+    assert.equal(((await svc.getDeck("txt")) as any).sources.moxfield, "https://moxfield.com/decks/abc123");
+    await svc.addCards("txt", ["Skullclamp"], { reason: "x" });
+    const plan = svc.publishPlan("txt");
+    assert.deepEqual(plan.changes_since_last_pull, { mainboard: { add: { Skullclamp: 1 }, remove: {} } });
+    assert.ok(plan.bulk_edit_text.includes("1 Skullclamp"));
+    svc.markSynced("txt");
+    assert.deepEqual(svc.diff("txt"), {});
+  });
+
+  test("deck list carries commander art and color identity", async () => {
+    const list = await svc.listDecks();
+    assert.equal(list[0].commander_art, "art:Krenko, Mob Boss");
+    assert.equal(list[0].color_identity, "");
+  });
+
+  test("deck oracle lines", async () => {
+    await svc.addCards("svc-test", ["Skullclamp"]);
+    const o = await svc.deckOracle("svc-test");
+    assert.equal(o.cards[0], "1x Krenko, Mob Boss [COMMANDER] | - | Artifact | {T}: Add {C}.");
+  });
+});
+
+describe("blocks", () => {
+  test("import tags, suggestions, conflicts, review, edit, delete", () => {
+    svc.importText("Commander\n1 Krenko, Mob Boss #Engine\n\nDeck\n1 Skullclamp #Draw #Sac\n1 Goblin Bombardment #Sac\n1 Sol Ring\n", "Blk", { force: true });
+    let b = svc.getBlocks("blk");
+    assert.deepEqual(Object.fromEntries(b.blocks.map((x) => [x.name, x.cards])), { Engine: ["Krenko, Mob Boss"], Draw: ["Skullclamp"], Sac: ["Skullclamp", "Goblin Bombardment"] });
+    assert.deepEqual(b.untagged, ["Sol Ring"]);
+    const r = svc.setBlocks("blk", [
+      { name: "Ramp", purpose: "cast Krenko early", cards: ["sol ring", "Not In Deck"] },
+      { name: "Go wide", purpose: "make goblins", cards: ["Krenko, Mob Boss", "Skullclamp"] },
+      { name: "sac", purpose: "should conflict", cards: ["Sol Ring"] },
+    ]);
+    assert.deepEqual(r.written, ["Ramp", "Go wide"]);
+    assert.deepEqual(r.conflicts, ["sac"]);
+    assert.deepEqual(r.not_in_deck, { Ramp: ["Not In Deck"] });
+    assert.deepEqual(r.untagged, []);
+    svc.setBlocks("blk", [{ name: "Burn", purpose: "x", cards: ["Goblin Bombardment"] }]); // replaces suggestions only
+    assert.deepEqual(svc.getBlocks("blk").blocks.map((x) => x.name), ["Engine", "Draw", "Sac", "Burn"]);
+    svc.reviewSuggestions("blk");
+    assert.ok(svc.getBlocks("blk").blocks.every((x) => !x.suggested));
+    svc.editBlock("blk", "Burn", { rename: "Damage", add: ["Sol Ring"], remove: ["goblin bombardment"] });
+    assert.deepEqual(svc.getBlocks("blk").blocks.at(-1)!.cards, ["Sol Ring"]);
+    assert.throws(() => svc.editBlock("blk", "Damage", { rename: "draw" }), BadRequest);
+    svc.removeCards("blk", ["Skullclamp"]);
+    assert.equal(svc.getBlocks("blk").card_blocks.Skullclamp, undefined);
+    assert.ok(svc.deckText("blk", { tags: true }).includes("1 Goblin Bombardment #Sac"));
+    svc.deleteBlock("blk", "Damage");
+    assert.ok(!svc.getBlocks("blk").blocks.some((x) => x.name === "Damage"));
+    assert.throws(() => svc.deleteBlock("blk", "Damage"), NotFound);
+    b = svc.getBlocks("blk");
+    assert.equal(b.blocks.length, 3);
+  });
+
+  test("dismissing suggestions", () => {
+    svc.importText("1 Sol Ring\n1 Mountain\n", "Dis", { force: true });
+    svc.setBlocks("dis", [{ name: "A", purpose: "", cards: ["Sol Ring"] }, { name: "B", purpose: "", cards: ["Mountain"] }]);
+    assert.deepEqual(svc.reviewSuggestions("dis", { accept: ["a"], dismiss_rest: true }), { accepted: ["A"], dismissed: ["B"] });
+    assert.deepEqual(svc.getBlocks("dis").blocks.map((b) => [b.name, b.suggested]), [["A", false]]);
+  });
+});
+
+describe("combos", () => {
+  test("service combines find + estimate: ordering, flags, maybeboard completes", async () => {
+    restore?.();
+    const v = (id: string, cards: string[], produces: string[], popularity = 10) => ({
+      id, popularity, uses: cards.map((n) => ({ card: { name: n }, zoneLocations: ["B"] })), produces: produces.map((p) => ({ feature: { name: p } })),
+      requires: [], description: "Do it.", bracketTag: "S",
+    });
+    restore = fakeServices((_m, url) => {
+      if (url.includes("find-my-combos"))
+        return { results: { identity: "UBR",
+          included: [v("1-2-3", ["Lithoform Engine", "Tezzeret the Seeker", "Thran Dynamo"], ["Infinite colorless mana"]), v("4-5", ["Dramatic Reversal", "Isochron Scepter"], ["Infinite colorless mana"])],
+          almostIncluded: [v("9-1", ["Hullbreaker Horror", "Sol Ring"], ["Infinite colorless mana"], 500), v("9-2", ["Cybermen Squadron", "Blightsteel Colossus"], ["Each opponent loses the game"], 50), v("9-3", ["The One Ring", "Master Transmuter"], ["Lock"], 900)],
+          almostIncludedByAddingColors: [v("x", ["A", "B"], ["Infinite mana"])] } };
+      if (url.includes("estimate-bracket"))
+        return { bracketTag: "S", cards: [{ card: { name: "The One Ring" }, gameChanger: true }], combos: [{ combo: { id: "4-5" }, definitelyTwoCard: true, speed: 3, relevant: true }] };
+      return undefined;
+    }).restore;
+    svc.importText("Commander\n1 Tezzeret the Seeker\n\nDeck\n1 Lithoform Engine\n1 Thran Dynamo\n1 Dramatic Reversal\n1 Isochron Scepter\n1 Sol Ring\n1 Cybermen Squadron\n1 Master Transmuter\n\nMaybeboard\n1 Blightsteel Colossus\n", "Combo Test", { force: true });
+    const r = await svc.combos("combo-test");
+    assert.equal(r.bracket_estimate.label, "Spicy");
+    assert.deepEqual(r.bracket_estimate.game_changers, ["The One Ring"]);
+    assert.ok(!("combo_flags" in r.bracket_estimate));
+    assert.deepEqual(r.included[0].cards.map((c) => c.name), ["Dramatic Reversal", "Isochron Scepter"]); // two-card first
+    assert.equal(r.included[0].flags?.two_card, true);
+    assert.deepEqual(r.maybeboard_completes.map((c) => c.missing), [["Blightsteel Colossus"]]);
+    assert.equal(r.maybeboard_completes[0].wins, true);
+    assert.deepEqual(r.almost.map((c) => c.missing), [["The One Ring"], ["Hullbreaker Horror"]]); // by popularity
+    assert.equal(r.almost_total, 3);
+    assert.equal(r.almost_other_colors, 1);
+  });
+});
+
+describe("analysis + scoring", () => {
+  test("role tags and primary type", () => {
+    assert.ok(roles({ type_line: "Artifact", oracle_text: "{T}: Add {C}{C}." }).includes("ramp"));
+    assert.ok(roles({ type_line: "Instant", oracle_text: "Destroy target creature." }).includes("removal"));
+    assert.deepEqual(roles({ type_line: "Land", oracle_text: "{T}: Add {R}." }), ["land"]);
+    assert.ok(roles({ type_line: "Sorcery", oracle_text: "Search your library for a card, put it into your hand." }).includes("tutor"));
+    assert.ok(!roles({ type_line: "Sorcery", oracle_text: "Search your library for a basic land card." }).includes("tutor"));
+    assert.ok(roles({ type_line: "Instant", oracle_text: "Exile target card from a graveyard." }).length === 0);
+    assert.equal(primaryType({ type_line: "Artifact Creature — Golem" }), "Creature");
+    assert.equal(primaryType({ type_line: "Land // Land" }), "Land");
+  });
+
+  test("analyze: curve, roles, issues", async () => {
+    svc.importText("Commander\n1 Krenko, Mob Boss\n\nDeck\n1 Skullclamp\n2 Sol Ring\n10 Mountain\n", "Ana", { force: true });
+    const a = await svc.analyze("ana", true);
+    assert.equal(a.card_count, 14);
+    assert.deepEqual(a.curve, { "2": 3 });
+    assert.equal(a.types.Land, 10);
+    assert.ok(a.issues.includes("Singleton violation: 2x Sol Ring"));
+    assert.ok(a.issues.some((i) => i.startsWith("Deck has 14 cards")));
+    assert.deepEqual(a.role_cards?.draw, ["Skullclamp"]);
+    assert.equal(a.role_gaps.land, "10 (want 35-38)");
+    assert.equal(a.est_price_usd, 13);
+  });
+
+  test("score explains itself", () => {
+    const base = { name: "X", sources: ["commander", "commander:tokens"], lists: new Set(["newcards"]), synergy: 0.5, inclusion: 0.4, trend_zscore: 3, num_decks: 10 };
+    const [sc, why] = score(base);
+    assert.equal(sc, 0.5 + 0.24 + 0.15 + 0.13);
+    assert.deepEqual(why, ["synergy +0.50", "in 40% of decks", "on 1 theme page(s)", "hot/new on EDHREC (trend z=3.0)"]);
+    const [sc2, why2] = score({ ...base, sources: ["scryfall:x"], lists: new Set(), synergy: null, inclusion: null, trend_zscore: null, edhrec_rank: 1 });
+    assert.equal(sc2, 0.4);
+    assert.deepEqual(why2, ["matches search", "global EDHREC rank #1"]);
+  });
+});
+
+describe("tool registry", () => {
+  test("31 tools, unique names, valid object schemas", () => {
+    assert.equal(TOOLS.length, 31);
+    assert.equal(new Set(TOOLS.map((t) => t.name)).size, 31);
+    for (const t of TOOLS) {
+      assert.equal(t.inputSchema.type, "object", t.name);
+      assert.ok(t.description.length > 20, t.name);
+      for (const r of t.inputSchema.required ?? []) assert.ok(r in (t.inputSchema.properties ?? {}), `${t.name}.${r}`);
+    }
+  });
+
+  test("validation: required, types, enums, unknown fields, nulls", () => {
+    const sch = s.object({ deck: s.string(), board: s.enum(["mainboard", "maybeboard"]), n: s.integer("", { minimum: 1 }), names: s.array(s.string()) }, ["deck"]);
+    assert.deepEqual(validate(sch, { deck: "x", board: null }).errors, []);
+    assert.deepEqual(validate(sch, {}).errors, ["input.deck is required"]);
+    assert.deepEqual(validate(sch, { deck: "x", board: "side" }).errors, ["input.board must be one of: mainboard, maybeboard"]);
+    assert.deepEqual(validate(sch, { deck: "x", n: 1.5 }).errors, ["input.n must be a whole number"]);
+    assert.deepEqual(validate(sch, { deck: "x", n: 0 }).errors, ["input.n must be >= 1"]);
+    assert.deepEqual(validate(sch, { deck: "x", names: ["a", 2] }).errors, ["input.names[1] must be a string"]);
+    assert.match(validate(sch, { deck: "x", bogus: 1 }).errors[0], /bogus is not a known field/);
+  });
+
+  test("callTool runs tools and maps failures to error results", async () => {
+    let r = await callTool("create_deck", { name: "Tool Deck", commanders: ["Krenko, Mob Boss"], notes: "plan" });
+    assert.equal(r.ok, true);
+    r = await callTool("add_cards", { deck: "tool-deck", names: ["Skullclamp"], board: "maybeboard", reason: "test" });
+    assert.deepEqual((r.data as any).added, ["Skullclamp"]);
+    r = await callTool("deck_text", { deck: "tool-deck" });
+    assert.match((r.data as any).text, /Maybeboard\n1 Skullclamp/);
+    assert.deepEqual(await callTool("get_deck", { deck: "missing" }), { ok: false, data: { error: "not_found", message: (await callTool("get_deck", { deck: "missing" }) as any).data.message } });
+    assert.equal(((await callTool("add_cards", { deck: "tool-deck" })).data as any).error, "invalid_arguments");
+    assert.equal(((await callTool("add_cards", { deck: "tool-deck", names: ["x"], board: "side" })).data as any).error, "invalid_arguments");
+    assert.equal(((await callTool("recommend_cards", { roles: ["flying"] })).data as any).error, "invalid_arguments");
+    assert.equal(((await callTool("nope", {})).data as any).error, "unknown_tool");
+    assert.equal(((await callTool("delete_block", { deck: "tool-deck", name: "nothing" })).data as any).error, "not_found");
+  });
+});
+
+describe("python-compatible number formatting", async () => {
+  const { pyFixed } = await import("../src/recommend.ts");
+  test("ties round to even like Python; everything else like toFixed", () => {
+    assert.equal(pyFixed(0.385 * 100, 0), "38"); // Python: format(0.385, '.0%') == '38%'
+    assert.equal(pyFixed(39.5, 0), "40");
+    assert.equal(pyFixed(0.125, 2), "0.12");
+    assert.equal(pyFixed(0.375, 2), "0.38");
+    assert.equal(pyFixed(0.384, 2), "0.38");
+    assert.equal(pyFixed(-0.125, 2), "-0.12");
+    assert.equal(pyFixed(2.25, 1), "2.2");
+    assert.equal(pyFixed(0.1 + 0.2, 1), "0.3");
+    assert.equal(pyFixed(-0.001, 2), "-0.00");
+  });
+});

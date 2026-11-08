@@ -1,0 +1,139 @@
+/**
+ * Heuristic role tagging and deck health checks.
+ *
+ * Role tags are regex heuristics on oracle text: good enough to count "how much ramp do I have",
+ * not a replacement for reading the card.
+ */
+
+import type { Deck } from "./deck.ts";
+import type { CardSummary } from "./scryfall.ts";
+import { collection } from "./scryfall.ts";
+
+export const ROLE_PATTERNS: Record<string, string[]> = {
+  ramp: [
+    String.raw`add \{`, "add (one|two|three) mana", String.raw`search your library for (a|up to \w+) .*land.* onto the battlefield`,
+    String.raw`put (a|up to \w+) .*land cards? .*onto the battlefield`, String.raw`create (a|\w+) treasure`,
+    "you may play an additional land",
+  ],
+  draw: [String.raw`draw (a|two|three|four|x|that many) cards?`, "draws? cards? equal", "investigate", "exile the top .* you may play", "connive"],
+  removal: [
+    "destroy target", "exile target (?!.*from (a|your) graveyard)", String.raw`deals? .* damage to (any target|target creature|target planeswalker)`,
+    String.raw`target (creature|permanent) gets -\d+/-\d+`, "return target (nonland )?(creature|permanent).* to its owner's hand",
+    "fights? target", "target player sacrifices", "each opponent sacrifices",
+  ],
+  counterspell: ["counter target"],
+  wipe: ["destroy all", "exile all", "all creatures get -", "each creature deals? .*damage to itself",
+    String.raw`deals? \d+ damage to each creature`, "return all (nonland )?(creatures|permanents)"],
+  tutor: [String.raw`search your library for (a|an|up to \w+) (?!basic)(?!.*\bland\b)`],
+  protection: ["(gains?|have|has) (hexproof|indestructible|shroud|protection)", "phases? out"],
+  recursion: ["return .* from your graveyard to (your hand|the battlefield)", "from your graveyard onto the battlefield"],
+  tokens: ["create .* tokens?"],
+  sac_outlet: [String.raw`sacrifice (a|another) (creature|permanent|artifact)\s*:`],
+};
+export const ROLES = Object.keys(ROLE_PATTERNS);
+const COMPILED: Array<[string, RegExp[]]> = Object.entries(ROLE_PATTERNS).map(([r, ps]) => [r, ps.map((p) => new RegExp(p, "i"))]);
+
+/** Rough Commander targets for a typical 99. Agents should adjust to the deck's plan. */
+export const TARGETS: Record<string, [number, number]> = { land: [35, 38], ramp: [10, 12], draw: [10, 12], removal: [8, 12], wipe: [2, 4] };
+
+type CardLike = Pick<CardSummary, "type_line" | "oracle_text">;
+
+export function roles(card: CardLike): string[] {
+  const typeLine = card.type_line ?? "";
+  let text = card.oracle_text ?? "";
+  const out: string[] = [];
+  if (typeLine.split("//")[0].includes("Land")) {
+    out.push("land");
+    text = ""; // lands that make mana are not "ramp" in the usual sense
+  }
+  for (const [role, pats] of COMPILED) if (pats.some((p) => p.test(text))) out.push(role);
+  return out;
+}
+
+const TYPE_ORDER = ["Land", "Creature", "Planeswalker", "Battle", "Instant", "Sorcery", "Artifact", "Enchantment"];
+export function primaryType(card: Pick<CardSummary, "type_line">): string {
+  const tl = (card.type_line ?? "").split("//")[0];
+  return TYPE_ORDER.find((t) => tl.includes(t)) ?? "Other";
+}
+
+export interface Analysis {
+  name: string;
+  commanders: string[];
+  color_identity: string;
+  card_count: number;
+  avg_cmc_nonland: number;
+  curve: Record<string, number>;
+  types: Record<string, number>;
+  roles: Record<string, number>;
+  role_gaps: Record<string, string>;
+  game_changers: string[];
+  est_price_usd: number;
+  issues: string[];
+  role_cards?: Record<string, string[]>;
+}
+
+const countDesc = (m: Map<string, number>) => Object.fromEntries([...m.entries()].sort((a, b) => b[1] - a[1]));
+const inc = (m: Map<string, number>, k: string, n = 1) => m.set(k, (m.get(k) ?? 0) + n);
+const round2 = (n: number) => Math.round(n * 100) / 100;
+
+export async function analyze(deck: Deck): Promise<Analysis> {
+  const names = [...deck.commanders, ...Object.keys(deck.boards.mainboard)];
+  const { found: cards, missing } = await collection(names);
+  const ci = new Set<string>();
+  for (const c of deck.commanders) for (const x of cards[c]?.color_identity ?? []) ci.add(x);
+
+  const curve = new Map<string, number>(), types = new Map<string, number>(), roleCounts = new Map<string, number>();
+  const roleCards: Record<string, string[]> = {};
+  const issues: string[] = [];
+  const gameChangers: string[] = [];
+  let usd = 0;
+
+  for (const [name, qty] of Object.entries(deck.boards.mainboard)) {
+    const c = cards[name];
+    if (!c) continue;
+    const pt = primaryType(c);
+    inc(types, pt, qty);
+    if (pt !== "Land") inc(curve, String(Math.min(Math.trunc(c.cmc ?? 0), 7)), qty);
+    for (const r of roles(c)) {
+      inc(roleCounts, r, qty);
+      (roleCards[r] ??= []).push(name);
+    }
+    usd += (c.usd ?? 0) * qty;
+    if (c.game_changer) gameChangers.push(name);
+    if (!c.commander_legal) issues.push(`Not Commander-legal: ${name}`);
+    if (deck.commanders.length && !c.color_identity.every((x) => ci.has(x)))
+      issues.push(`Outside color identity ${[...ci].sort().join("")}: ${name} (${c.color_identity.join("")})`);
+    if (qty > 1 && !(c.type_line ?? "").includes("Basic Land") && !c.oracle_text.includes("any number of cards named"))
+      issues.push(`Singleton violation: ${qty}x ${name}`);
+  }
+
+  const total = deck.count("mainboard");
+  if (deck.format === "commander" && total !== 100) issues.push(`Deck has ${total} cards including commanders (needs 100)`);
+  if (missing.length) issues.push(`Unrecognized card names: ${missing.join(", ")}`);
+
+  const nonland = Object.keys(deck.boards.mainboard).map((n) => cards[n]).filter((c): c is CardSummary => !!c && primaryType(c) !== "Land");
+  const avg = nonland.length ? round2(nonland.reduce((s, c) => s + (c.cmc ?? 0), 0) / nonland.length) : 0;
+
+  const gaps: Record<string, string> = {};
+  for (const [role, [lo, hi]] of Object.entries(TARGETS)) {
+    const have = role === "land" ? (types.get("Land") ?? 0) : (roleCounts.get(role) ?? 0);
+    if (have < lo) gaps[role] = `${have} (want ${lo}-${hi})`;
+    else if (have > hi + 3) gaps[role] = `${have} (high; typical ${lo}-${hi})`;
+  }
+
+  return {
+    name: deck.name,
+    commanders: deck.commanders,
+    color_identity: [..."WUBRG"].filter((c) => ci.has(c)).join(""),
+    card_count: total,
+    avg_cmc_nonland: avg,
+    curve: Object.fromEntries([...curve.entries()].sort(([a], [b]) => Number(a) - Number(b))),
+    types: countDesc(types),
+    roles: countDesc(roleCounts),
+    role_gaps: gaps,
+    game_changers: gameChangers,
+    est_price_usd: round2(usd),
+    issues,
+    role_cards: roleCards,
+  };
+}

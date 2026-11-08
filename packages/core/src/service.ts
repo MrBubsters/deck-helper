@@ -1,0 +1,495 @@
+/**
+ * Deck operations: one layer of plain async functions shared by every front end (CLI, MCP server, web API,
+ * in-app agent). Each takes simple arguments and returns JSON-serializable data. This is the product's API
+ * surface; front ends are thin wrappers.
+ */
+
+import { existsSync, unlinkSync } from "node:fs";
+import * as analysis from "./analysis.ts";
+import * as archidekt from "./archidekt.ts";
+import { BOARDS, type Board, type Block, Deck, DeckNotFound, diffBoards } from "./deck.ts";
+import * as edhrec from "./edhrec.ts";
+import { HttpError } from "./http.ts";
+import * as moxfield from "./moxfield.ts";
+import * as recommend from "./recommend.ts";
+import * as scryfall from "./scryfall.ts";
+import * as spellbook from "./spellbook.ts";
+
+export class NotFound extends Error {
+  override name = "NotFound";
+}
+export class BadRequest extends Error {
+  override name = "BadRequest";
+}
+
+function load(ref: string): Deck {
+  try {
+    return Deck.load(ref);
+  } catch (e) {
+    if (e instanceof DeckNotFound) throw new NotFound(e.message);
+    throw e;
+  }
+}
+
+/** Accept ["A", "B"] or "A; B" or a newline-separated list. */
+export function names(items: string[] | string | null | undefined): string[] {
+  const list = items == null ? [] : typeof items === "string" ? [items] : items;
+  return list.flatMap((n) => n.replaceAll("\n", ";").split(";").map((x) => x.trim()).filter(Boolean));
+}
+
+function board(b: string): Board {
+  if (!(BOARDS as readonly string[]).includes(b)) throw new BadRequest(`board must be one of ${BOARDS.join(", ")}`);
+  return b as Board;
+}
+
+const inDeck = (d: Deck) => [...d.commanders, ...Object.keys(d.boards.mainboard)];
+
+// ---------------- cards ----------------
+
+export const card = (name: string, fuzzy = false) => scryfall.named(name, fuzzy);
+
+export async function cards(list: string[] | string) {
+  const { found, missing } = await scryfall.collection(names(list));
+  return { cards: Object.values(found), not_found: missing };
+}
+
+export const search = (query: string, limit = 50, order = "edhrec") => scryfall.search(query, limit, order);
+export const autocomplete = (partial: string) => scryfall.autocomplete(partial);
+
+// ---------------- decks ----------------
+
+/** All decks, with commander art + color identity for the deck picker (from the card cache). */
+export async function listDecks() {
+  const decks = Deck.listAll();
+  const cmdrs = new Set(decks.flatMap((d) => d.commanders));
+  let found: Record<string, scryfall.CardSummary> = {};
+  try {
+    if (cmdrs.size) found = (await scryfall.collection(cmdrs)).found;
+  } catch {
+    // offline: the list still works without art
+  }
+  return decks.map((d) => {
+    const cs = d.commanders.map((c) => found[c]).filter(Boolean);
+    const ci = new Set(cs.flatMap((c) => c.color_identity));
+    return { ...d, commander_art: cs.find((c) => c.images.art_crop)?.images.art_crop ?? null, color_identity: [..."WUBRG"].filter((x) => ci.has(x)).join("") };
+  });
+}
+
+export async function getDeck(ref: string, opts: { with_cards?: boolean; history?: number } = {}) {
+  const { with_cards = false, history = 10 } = opts;
+  const d = load(ref);
+  const { remote: _remote, ...json } = d.toJSON();
+  const out: Record<string, unknown> = { ...json, slug: d.slug, card_count: d.count(), history: history ? d.history.slice(-history) : [] };
+  if (with_cards) {
+    const { found, missing } = await scryfall.collection(d.allNames());
+    out.cards = found; // keyed by the name as it appears in the boards
+    out.not_found = missing;
+  }
+  return out;
+}
+
+export function deckText(ref: string, opts: { include_maybe?: boolean; tags?: boolean } = {}) {
+  return load(ref).toText({ includeMaybe: opts.include_maybe ?? true, tags: opts.tags ?? false });
+}
+
+const exists = (d: Deck) => existsSync(d.path);
+
+export async function createDeck(name: string, opts: { commanders?: string[] | string; notes?: string; from_average?: boolean; slug?: string; force?: boolean } = {}) {
+  const d = new Deck({ name, commanders: names(opts.commanders), slug: opts.slug });
+  if (exists(d) && !opts.force) throw new BadRequest(`Deck '${d.slug}' exists (pass force=true to overwrite)`);
+  if (d.commanders.length) {
+    const { found, missing } = await scryfall.collection(d.commanders);
+    if (missing.length) throw new BadRequest(`Unknown commander name(s): ${missing.join(", ")}`);
+    d.commanders = d.commanders.map((c) => found[c].name);
+  }
+  if (opts.from_average) {
+    if (!d.commanders.length) throw new BadRequest("from_average needs a commander");
+    const avg = await edhrec.averageDeck(d.commanders);
+    for (const entries of Object.values(avg.cards))
+      for (const [cname, qty] of entries) if (!d.commanders.includes(cname)) d.boards.mainboard[cname] = (d.boards.mainboard[cname] ?? 0) + qty;
+    d.log("seed", [], "mainboard", "seeded from EDHREC average deck");
+  }
+  d.notes = opts.notes ?? "";
+  d.log("create", [], "all", opts.notes ?? "");
+  d.save();
+  return { slug: d.slug, path: d.path, commanders: d.commanders, cards: d.count() };
+}
+
+export function importText(text: string, name: string, opts: { commanders?: string[] | string; slug?: string; source_url?: string | null; force?: boolean } = {}) {
+  const d = Deck.fromText(text, name, names(opts.commanders));
+  if (opts.slug) d.slug = opts.slug;
+  if (exists(d) && !opts.force) throw new BadRequest(`Deck '${d.slug}' exists (pass force=true to overwrite)`);
+  const url = opts.source_url;
+  if (url && url.includes("moxfield.com")) {
+    d.moxfieldId = moxfield.publicId(url);
+    d.sources.moxfield = moxfield.deckUrl(d.moxfieldId);
+    moxfield.markSynced(d);
+  } else if (url) d.sources.url = url;
+  d.log("import", [], "all", `imported from ${url || "text"}`);
+  d.save();
+  return { slug: d.slug, commanders: d.commanders, cards: d.count() };
+}
+
+/** Import from a deck host by URL. Archidekt works (public JSON); Moxfield needs text or an approved UA. */
+export async function importUrl(url: string, opts: { name?: string; slug?: string; force?: boolean } = {}) {
+  let d: Deck;
+  if (url.includes("archidekt.com")) d = await archidekt.pull(url, { slug: opts.slug, name: opts.name });
+  else if (url.includes("moxfield.com")) {
+    try {
+      d = await moxfield.pull(url, opts.slug);
+    } catch (e) {
+      if (e instanceof moxfield.MoxfieldUnavailable) throw new BadRequest(`${e.message} Export the deck from Moxfield as text and import that with source_url=${url}.`);
+      throw e;
+    }
+    if (opts.name) d.name = opts.name;
+  } else throw new BadRequest("Only archidekt.com and moxfield.com URLs are supported; paste text for other sites.");
+  if (exists(d) && !opts.force) throw new BadRequest(`Deck '${d.slug}' exists (pass force=true to overwrite)`);
+  d.save();
+  return { slug: d.slug, name: d.name, commanders: d.commanders, cards: d.count(), sources: d.sources };
+}
+
+export function deleteDeck(ref: string) {
+  const d = load(ref);
+  unlinkSync(d.path);
+  return { deleted: d.slug };
+}
+
+export function renameDeck(ref: string, name: string) {
+  const d = load(ref);
+  d.name = name;
+  d.log("rename", [], "all", name);
+  d.save();
+  return { slug: d.slug, name: d.name };
+}
+
+export async function addCards(ref: string, list: string[] | string, opts: { board?: string; reason?: string } = {}) {
+  const d = load(ref);
+  const b = board(opts.board ?? "mainboard");
+  const wanted = names(list);
+  const { found, missing } = await scryfall.collection(wanted);
+  const canonical = wanted.filter((n) => found[n]).map((n) => found[n].name);
+  if (canonical.length) {
+    d.add(canonical, b, 1, opts.reason ?? "");
+    d.save();
+  }
+  return { added: canonical, not_found: missing, board: b, count: d.count() };
+}
+
+export function removeCards(ref: string, list: string[] | string, opts: { board?: string; reason?: string } = {}) {
+  const d = load(ref);
+  const b = board(opts.board ?? "mainboard");
+  const [removed, missing] = d.remove(names(list), b, opts.reason ?? "");
+  if (removed.length) d.save();
+  return { removed, not_in_board: missing, board: b, count: d.count() };
+}
+
+export function moveCards(ref: string, list: string[] | string, opts: { src?: string; dst?: string; reason?: string } = {}) {
+  const d = load(ref);
+  const src = board(opts.src ?? "maybeboard"), dst = board(opts.dst ?? "mainboard");
+  const moved = d.move(names(list), src, dst, opts.reason ?? "");
+  if (moved.length) d.save();
+  return { moved, from: src, to: dst, count: d.count() };
+}
+
+/** Set an exact count (0 removes). Used by the web editor's +/- buttons. */
+export async function setQuantity(ref: string, name: string, qty: number, opts: { board?: string; reason?: string } = {}) {
+  const d = load(ref);
+  const b = board(opts.board ?? "mainboard");
+  if (!Number.isInteger(qty) || qty < 0) throw new BadRequest("qty must be a whole number >= 0");
+  let key = Object.keys(d.boards[b]).find((k) => k.toLowerCase() === name.toLowerCase());
+  if (key === undefined) {
+    const { found, missing } = await scryfall.collection([name]);
+    if (missing.length) return { not_found: missing, count: d.count() };
+    key = found[name].name;
+  }
+  const have = d.boards[b][key] ?? 0;
+  if (qty > have) d.add([key], b, qty - have, opts.reason ?? "");
+  else if (qty < have) {
+    if (qty === 0) delete d.boards[b][key];
+    else d.boards[b][key] = qty;
+    d.log("remove", Array(have - qty).fill(key), b, opts.reason ?? "");
+  }
+  if (qty !== have) d.save();
+  return { name: key, board: b, qty, count: d.count() };
+}
+
+export async function setCommanders(ref: string, list: string[] | string) {
+  const d = load(ref);
+  const wanted = names(list);
+  const { found, missing } = await scryfall.collection(wanted);
+  if (missing.length) throw new BadRequest(`Unknown card name(s): ${missing.join(", ")}`);
+  const next = wanted.map((c) => found[c].name);
+  if (next.length > 2) throw new BadRequest("A deck has at most two commanders (partners / background).");
+  const main = d.boards.mainboard;
+  for (const c of d.commanders) if (!next.includes(c)) main[c] = (main[c] ?? 0) + 1; // former commanders return to the 99
+  for (const c of next) {
+    if (c in main) {
+      main[c] -= 1; // new commanders leave the 99 (one copy)
+      if (main[c] <= 0) delete main[c];
+    }
+  }
+  d.commanders = next;
+  d.log("set-commander", d.commanders, "commanders", "");
+  d.save();
+  return { commanders: d.commanders, count: d.count() };
+}
+
+export function setNotes(ref: string, text: string, append = false) {
+  const d = load(ref);
+  d.notes = (d.notes && append ? d.notes + "\n" : "") + text;
+  d.save();
+  return { notes: d.notes };
+}
+
+export function history(ref: string, n = 20) {
+  return load(ref).history.slice(-n);
+}
+
+export async function analyze(ref: string, roleCards = false) {
+  const res = await analysis.analyze(load(ref));
+  if (!roleCards) delete res.role_cards;
+  return res;
+}
+
+export function diff(ref: string) {
+  const d = load(ref);
+  if (!d.remote) return { error: "No remote snapshot. Import with a source URL or mark it synced first." };
+  return diffBoards(d.remote, d.boardsWithCommanders());
+}
+
+// ---------------- blocks (overlapping card groups that each serve one goal) ----------------
+
+/** Blocks with their live members (cards no longer in the deck are hidden), plus untagged cards. */
+export function getBlocks(ref: string) {
+  const d = load(ref);
+  const present = inDeck(d);
+  const have = new Set(present);
+  const blocks = d.blocks.map((b) => {
+    const cs = b.cards.filter((c) => have.has(c));
+    return { ...b, cards: cs, count: cs.length };
+  });
+  const tagged = new Set(blocks.flatMap((b) => b.cards));
+  const cardBlocks: Record<string, string[]> = {};
+  for (const c of present) {
+    const of = d.blocksOf(c);
+    if (of.length) cardBlocks[c] = of;
+  }
+  return { blocks, untagged: present.filter((c) => !tagged.has(c)), card_blocks: cardBlocks };
+}
+
+function resolveMembers(d: Deck, list: string[] | string | undefined): [string[], string[]] {
+  const lower = new Map(inDeck(d).map((c) => [c.toLowerCase(), c]));
+  const ok: string[] = [], missing: string[] = [];
+  for (const c of names(list)) {
+    const k = lower.get(c.toLowerCase());
+    if (k) ok.push(k);
+    else missing.push(c);
+  }
+  return [ok, missing];
+}
+
+export interface BlockSpec {
+  name: string;
+  purpose?: string;
+  cards?: string[];
+}
+
+/**
+ * Write several blocks at once. `suggested` (the default, for agents) marks them as suggestions the user
+ * accepts or dismisses; `replace_suggested` first drops earlier suggestions. Accepted blocks are never
+ * overwritten here: a matching name is reported in `conflicts` (use editBlock for those).
+ */
+export function setBlocks(ref: string, specs: BlockSpec[], opts: { suggested?: boolean; replace_suggested?: boolean } = {}) {
+  const { suggested = true, replace_suggested = true } = opts;
+  const d = load(ref);
+  if (replace_suggested) d.blocks = d.blocks.filter((b) => !b.suggested);
+  const written: string[] = [], conflicts: string[] = [];
+  const notInDeck: Record<string, string[]> = {};
+  for (const spec of specs) {
+    const name = (spec.name ?? "").trim();
+    if (!name) continue;
+    const existing = d.block(name);
+    if (existing && !existing.suggested) {
+      conflicts.push(name);
+      continue;
+    }
+    const [members, missing] = resolveMembers(d, spec.cards);
+    if (missing.length) notInDeck[name] = missing;
+    d.upsertBlock(name, { purpose: spec.purpose ?? "", cards: members, suggested });
+    written.push(name);
+  }
+  d.log("blocks", written, "blocks", `${suggested ? "suggested" : "set"} ${written.length} block(s)`);
+  d.save();
+  const out = getBlocks(ref);
+  return { written, conflicts, not_in_deck: notInDeck, untagged: out.untagged, block_count: out.blocks.length };
+}
+
+/** Change one block: purpose, name, members, or accept a suggestion. Creates the block if it is new. */
+export function editBlock(ref: string, name: string, opts: { purpose?: string | null; rename?: string | null; add?: string[] | null; remove?: string[] | null; accept?: boolean | null } = {}) {
+  const d = load(ref);
+  const b: Block = d.block(name) ?? d.upsertBlock(name, { suggested: false });
+  if (opts.rename && opts.rename.trim().toLowerCase() !== b.name.toLowerCase()) {
+    if (d.block(opts.rename)) throw new BadRequest(`A block named '${opts.rename}' already exists`);
+    b.name = opts.rename.trim();
+  }
+  if (opts.purpose != null) b.purpose = opts.purpose;
+  const [added, missing] = resolveMembers(d, opts.add ?? []);
+  for (const c of added) if (!b.cards.includes(c)) b.cards.push(c);
+  const rm = new Set(names(opts.remove ?? []).map((c) => c.toLowerCase()));
+  b.cards = b.cards.filter((c) => !rm.has(c.toLowerCase()));
+  if (opts.accept != null) b.suggested = !opts.accept;
+  d.log("blocks", [b.name], "blocks", "edited block");
+  d.save();
+  return { block: b, not_in_deck: missing };
+}
+
+export function deleteBlock(ref: string, name: string) {
+  const d = load(ref);
+  const b = d.block(name);
+  if (!b) throw new NotFound(`No block '${name}'`);
+  d.blocks = d.blocks.filter((x) => x !== b);
+  d.log("blocks", [b.name], "blocks", "deleted block");
+  d.save();
+  return { deleted: b.name };
+}
+
+/** Accept named suggestions (all of them when `accept` is omitted); optionally drop the rest. */
+export function reviewSuggestions(ref: string, opts: { accept?: string[] | null; dismiss_rest?: boolean } = {}) {
+  const d = load(ref);
+  const wanted = opts.accept != null ? new Set(opts.accept.map((n) => n.toLowerCase())) : null;
+  const kept: string[] = [], dropped: string[] = [];
+  d.blocks = d.blocks.filter((b) => {
+    if (!b.suggested) return true;
+    if (!wanted || wanted.has(b.name.toLowerCase())) {
+      b.suggested = false;
+      kept.push(b.name);
+      return true;
+    }
+    if (opts.dismiss_rest) {
+      dropped.push(b.name);
+      return false;
+    }
+    return true;
+  });
+  d.log("blocks", kept, "blocks", `accepted ${kept.length}, dismissed ${dropped.length} suggested block(s)`);
+  d.save();
+  return { accepted: kept, dismissed: dropped };
+}
+
+/** Compact text of every card in the deck (commanders + mainboard) for reading the whole list at once. */
+export async function deckOracle(ref: string, maxText = 350) {
+  const d = load(ref);
+  const present = inDeck(d);
+  const { found, missing } = await scryfall.collection(present);
+  const lines: string[] = [];
+  for (const n of present) {
+    const c = found[n];
+    if (!c) continue;
+    let text = (c.oracle_text ?? "").replaceAll("\n", " / ");
+    if (text.length > maxText) text = text.slice(0, maxText) + "…";
+    const tag = d.commanders.includes(n) ? " [COMMANDER]" : "";
+    lines.push(`${d.boards.mainboard[n] ?? 1}x ${n}${tag} | ${c.mana_cost || "-"} | ${c.type_line} | ${text}`);
+  }
+  return { deck: d.slug, notes: d.notes, cards: lines, not_found: missing };
+}
+
+// ---------------- combos (Commander Spellbook) ----------------
+
+/**
+ * Combos in the deck (mainboard + commanders), near-misses, and Spellbook's bracket estimate.
+ *   included: every combo whose pieces are all present, with power flags (two-card, lock, extra turns...)
+ *   maybeboard_completes: near-misses whose missing pieces are all on the maybeboard (possible accidental combos)
+ *   almost: combos one card away, most popular first
+ */
+export async function combos(ref: string, almostLimit = 40) {
+  const d = load(ref);
+  const main = { ...d.boards.mainboard };
+  const found = await spellbook.findCombos([...d.commanders], main);
+  let est: Omit<spellbook.BracketEstimate, "combo_flags"> & { combo_flags?: Record<string, spellbook.ComboFlags> };
+  try {
+    est = await spellbook.estimateBracket([...d.commanders], main);
+  } catch (e) {
+    if (!(e instanceof HttpError)) throw e;
+    est = { tag: null, label: null, game_changers: [], mass_land_denial: [], extra_turns: [], banned: [] };
+  }
+  const flags = est.combo_flags ?? {};
+  delete est.combo_flags;
+  for (const c of found.included) c.flags = flags[c.id] ?? {};
+  const maybe = new Set(Object.keys(d.boards.maybeboard));
+  const almost = [...found.almost].sort((a, b) => b.popularity - a.popularity);
+  const completes = almost.filter((c) => c.missing.length && c.missing.every((m) => maybe.has(m)));
+  // most dangerous first: two-card combos, then ones that win the game, then fewest pieces
+  const included = [...found.included].sort(
+    (a, b) => Number(!a.flags?.two_card) - Number(!b.flags?.two_card) || Number(!a.wins) - Number(!b.wins) || a.cards.length - b.cards.length,
+  );
+  return {
+    deck: d.slug,
+    identity: found.identity,
+    bracket_estimate: est,
+    included,
+    maybeboard_completes: completes,
+    almost: almost.filter((c) => !completes.includes(c)).slice(0, almostLimit),
+    almost_total: almost.length,
+    almost_other_colors: found.almost_other_colors,
+    source: { name: "Commander Spellbook", url: spellbook.SITE },
+  };
+}
+
+// ---------------- recommendations ----------------
+
+export async function recommendCards(opts: {
+  deck?: string | null; commanders?: string[] | null; colors?: string | null; themes?: string[] | null; queries?: string[] | null;
+  roles?: string[] | null; types?: string[] | null; text?: string | null; max_usd?: number | null; no_game_changers?: boolean;
+  new_only?: boolean; since?: string | null; include_lands?: boolean; budget_page?: string | null; limit?: number; with_text?: boolean;
+} = {}) {
+  const bad = (opts.roles ?? []).filter((r) => !analysis.ROLES.includes(r));
+  if (bad.length) throw new BadRequest(`Unknown role(s) ${bad.join(", ")}; valid: ${analysis.ROLES.join(", ")}`);
+  if (opts.text) {
+    try { new RegExp(opts.text); } catch { throw new BadRequest(`Invalid text regex: ${opts.text}`); }
+  }
+  const res = await recommend.recommend({
+    commanders: [...(opts.commanders ?? [])], colors: opts.colors, themes: [...(opts.themes ?? [])], queries: [...(opts.queries ?? [])],
+    deck: opts.deck ? load(opts.deck) : null, limit: opts.limit ?? 60, max_usd: opts.max_usd, no_game_changers: opts.no_game_changers,
+    types: [...(opts.types ?? [])], roles: [...(opts.roles ?? [])], text: opts.text, new_only: opts.new_only, since: opts.since,
+    include_lands: opts.include_lands ?? true, budget_page: opts.budget_page,
+  });
+  if (opts.with_text === false) for (const c of res.candidates) delete c.oracle_text;
+  return res;
+}
+
+export const findCommanders = recommend.findCommanders;
+
+// ---------------- EDHREC passthrough ----------------
+
+export async function edhrecCommander(commanders: string[] | string, opts: { theme?: string | null; budget?: string | null; per_list?: number } = {}) {
+  return edhrec.summarizePage(await edhrec.commander(commanders, opts.theme, opts.budget), opts.per_list ?? 15);
+}
+export async function edhrecTheme(slug: string, opts: { colors?: string | null; per_list?: number } = {}) {
+  return edhrec.summarizePage(await edhrec.theme(slug, opts.colors), opts.per_list ?? 20);
+}
+export const edhrecThemes = (limit = 500) => edhrec.listThemes(limit);
+export const edhrecAverage = (commanders: string[] | string, budget?: string | null) => edhrec.averageDeck(commanders, budget);
+export const edhrecCombos = (commanders: string[] | string, limit = 20) => edhrec.combos(commanders, limit);
+
+// ---------------- publishing ----------------
+
+/** Text + diff for pasting into Moxfield's Bulk Edit (or any host's text import). */
+export const publishPlan = (ref: string) => moxfield.publishPlan(load(ref));
+
+export function markSynced(ref: string) {
+  const d = load(ref);
+  moxfield.markSynced(d);
+  d.save();
+  return { synced: d.slug };
+}
+
+export function linkSource(ref: string, url: string) {
+  const d = load(ref);
+  if (url.includes("moxfield.com")) {
+    d.moxfieldId = moxfield.publicId(url);
+    d.sources.moxfield = moxfield.deckUrl(d.moxfieldId);
+  } else if (url.includes("archidekt.com")) d.sources.archidekt = archidekt.deckUrl(archidekt.deckId(url));
+  else d.sources.url = url;
+  d.save();
+  return { slug: d.slug, sources: d.sources };
+}
