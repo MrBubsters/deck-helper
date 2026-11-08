@@ -18,7 +18,7 @@ The MCP server, web API and in-app agent need the optional extras installed belo
 ## 1. Clone and install
 
 ```bash
-git clone <repo-url> deck-helper
+git clone git@github.com:MrBubsters/deck-helper.git   # or https://github.com/MrBubsters/deck-helper.git
 cd deck-helper
 
 # Python: virtualenv + editable install with all extras (mcp, fastapi, uvicorn, anthropic)
