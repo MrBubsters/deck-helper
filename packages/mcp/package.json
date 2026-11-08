@@ -1,0 +1,19 @@
+{
+  "name": "@deck-helper/mcp",
+  "version": "0.3.0",
+  "description": "deck-helper MCP server: Commander deckbuilding tools (Scryfall, EDHREC, Commander Spellbook, local decks) for any MCP client.",
+  "type": "module",
+  "license": "MIT",
+  "bin": { "dh-mcp": "./src/main.ts" },
+  "exports": { ".": "./src/server.ts" },
+  "files": ["src"],
+  "scripts": {
+    "start": "node src/main.ts",
+    "test": "node --test test/*.test.ts",
+    "typecheck": "tsc -p ."
+  },
+  "dependencies": {
+    "@deck-helper/core": "0.3.0",
+    "@modelcontextprotocol/sdk": "^1.32.2"
+  }
+}
