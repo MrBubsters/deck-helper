@@ -354,9 +354,9 @@ input[type="checkbox"] { accent-color: var(--accent); width: 15px; height: 15px;
 /* Text view: dense name + cost rows in CSS columns, so a whole deck fits on a laptop screen without scrolling. */
 .text-cols { column-width: 18.5rem; column-gap: 2rem; column-rule: 1px solid var(--line); padding: 0 1.25rem 0.8rem; }
 .board-split .text-cols { padding-top: 0.2rem; }
-.text-group { padding-bottom: 1.1rem; }
+.text-group { padding-bottom: 2.2rem; }
 .text-group-head { break-inside: avoid; }
-.text-group h4 { margin: 0 0 0.45rem; padding-top: 0.5rem; font-size: 0.66rem; letter-spacing: 0.12em; }
+.text-group h4 { margin: 0 0 0.45rem; padding-top: 0.5rem; font-size: 1.05rem; letter-spacing: 0.1em; }
 .text-group h4::after { content: ""; flex: 1; height: 1px; background: linear-gradient(90deg, var(--line-2), transparent); }
 .text-row {
   display: flex; align-items: center; gap: 0.4rem; padding: 0.22rem 0.4rem; margin: 0 -0.4rem; border-radius: 4px;
