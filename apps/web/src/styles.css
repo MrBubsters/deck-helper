@@ -352,7 +352,7 @@ input[type="checkbox"] { accent-color: var(--accent); width: 15px; height: 15px;
 .list tr:hover .row-actions { opacity: 1; }
 .row-actions button { margin-left: 0.2rem; }
 /* Text view: dense name + cost rows in CSS columns, so a whole deck fits on a laptop screen without scrolling. */
-.text-cols { column-width: 16rem; column-gap: 2rem; column-rule: 1px solid var(--line); padding: 0 1.25rem 0.8rem; }
+.text-cols { column-width: 18.5rem; column-gap: 2rem; column-rule: 1px solid var(--line); padding: 0 1.25rem 0.8rem; }
 .board-split .text-cols { padding-top: 0.2rem; }
 .text-group { padding-bottom: 1.1rem; }
 .text-group-head { break-inside: avoid; }
@@ -360,12 +360,12 @@ input[type="checkbox"] { accent-color: var(--accent); width: 15px; height: 15px;
 .text-group h4::after { content: ""; flex: 1; height: 1px; background: linear-gradient(90deg, var(--line-2), transparent); }
 .text-row {
   display: flex; align-items: center; gap: 0.4rem; padding: 0.22rem 0.4rem; margin: 0 -0.4rem; border-radius: 4px;
-  font-size: 0.88rem; line-height: 1.35; cursor: pointer; break-inside: avoid;
+  font-size: 15px; line-height: 1.35; cursor: pointer; break-inside: avoid;
 }
 .text-row:hover, .text-row.active { background: var(--bg-2); }
 .text-row.active { box-shadow: inset 2px 0 0 var(--accent); }
-.text-row .qty { flex: none; min-width: 1.1em; color: var(--muted); font-variant-numeric: tabular-nums; font-size: 0.78rem; }
-.text-row .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.text-row .qty { flex: none; min-width: 1.1em; color: var(--muted); font-variant-numeric: tabular-nums; }
+.text-row .name { flex: 1; min-width: 0; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .text-row .mana-cost { flex: none; }
 
 /* ---------- detail pane ---------- */
