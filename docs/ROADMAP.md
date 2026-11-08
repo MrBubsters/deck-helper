@@ -65,6 +65,8 @@ Done (0.2.1):
 1. **Permissions and risk.** Email Archidekt (read API in a distributed tool, attribution) and EDHREC
    (`json.edhrec.com` is their site's internal data, not a public API). Add a fallback ranking that uses
    only Scryfall `edhrec_rank` + role heuristics so recommendations still work if EDHREC closes the door.
+   Confirm Commander Spellbook's expectations for the combo API (`backend.commanderspellbook.com`, open and
+   keyless; we cache for a day and credit them in the UI) before a public release.
 2. **Web editor polish.** Drag cards between boards; keyboard shortcuts; set/printing picker (Scryfall
    `/cards/search?q=!"name"&unique=prints`); group-by (type/cmc/color/role); bulk paste into an existing deck;
    undo via history; light theme.
