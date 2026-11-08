@@ -54,6 +54,21 @@ export interface DeckJson {
   history?: HistoryEntry[];
 }
 
+/** A deck file as written by save(): every field present. */
+export interface DeckFile {
+  schema: number;
+  name: string;
+  format: string;
+  commanders: string[];
+  moxfield_id: string | null;
+  boards: Record<Board, Record<string, number>>;
+  remote: BoardMap | null;
+  notes: string;
+  sources: Record<string, string>;
+  blocks: Block[];
+  history: HistoryEntry[];
+}
+
 export class DeckNotFound extends Error {
   override name = "DeckNotFound";
 }
@@ -156,7 +171,7 @@ export class Deck {
     return join(config.decksDir, `${this.slug}.json`);
   }
 
-  toJSON(): DeckJson & { schema: number } {
+  toJSON(): DeckFile {
     return {
       schema: DECK_SCHEMA,
       name: this.name,
