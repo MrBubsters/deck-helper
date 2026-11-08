@@ -1,0 +1,265 @@
+import { useMemo, useState } from "react";
+import { api } from "../api";
+import type { Board, Card, Deck } from "../types";
+import { TYPE_ORDER, primaryType } from "../util";
+import type { DeckOps } from "./DeckView";
+import CardTile from "./CardTile";
+import CardDetail from "./CardDetail";
+import CardNameInput from "./CardNameInput";
+
+type Group = { type: string; entries: { name: string; qty: number; card?: Card }[] };
+
+function groupBoard(deck: Deck, board: Board): Group[] {
+  const groups = new Map<string, Group>();
+  for (const [name, qty] of Object.entries(deck.boards[board] || {})) {
+    const card = deck.cards?.[name];
+    const t = primaryType(card);
+    if (!groups.has(t)) groups.set(t, { type: t, entries: [] });
+    groups.get(t)!.entries.push({ name, qty, card });
+  }
+  for (const g of groups.values()) g.entries.sort((a, b) => (a.card?.cmc ?? 99) - (b.card?.cmc ?? 99) || a.name.localeCompare(b.name));
+  return TYPE_ORDER.filter((t) => groups.has(t)).map((t) => groups.get(t)!);
+}
+
+/** Legendary creatures, Backgrounds, and anything whose text says it can be your commander. */
+function isCommanderCandidate(card?: Card): boolean {
+  if (!card) return false;
+  const front = (card.type_line || "").split("//")[0];
+  if (/can be your commander/i.test(card.oracle_text || "")) return true;
+  return front.includes("Legendary") && (front.includes("Creature") || front.includes("Background"));
+}
+
+function groupByBlock(deck: Deck): Group[] {
+  const main = deck.boards.mainboard || {};
+  const out: Group[] = [];
+  const tagged = new Set<string>();
+  for (const b of deck.blocks || []) {
+    const entries = b.cards.filter((n) => n in main).map((n) => ({ name: n, qty: main[n], card: deck.cards?.[n] }));
+    entries.forEach((e) => tagged.add(e.name));
+    if (entries.length) out.push({ type: b.suggested ? `${b.name} (suggested)` : b.name, entries });
+  }
+  const rest = Object.keys(main).filter((n) => !tagged.has(n)).map((n) => ({ name: n, qty: main[n], card: deck.cards?.[n] }));
+  if (rest.length) out.push({ type: "Untagged", entries: rest });
+  for (const g of out) g.entries.sort((a, b) => (a.card?.cmc ?? 99) - (b.card?.cmc ?? 99) || a.name.localeCompare(b.name));
+  return out;
+}
+
+function BlockChips({ deck, name, ops }: { deck: Deck; name: string; ops: DeckOps }) {
+  const [newBlock, setNewBlock] = useState("");
+  const toggle = async (block: string, on: boolean) => {
+    await api.editBlock(deck.slug, on ? { name: block, add: [name] } : { name: block, remove: [name] });
+    await ops.refresh();
+  };
+  return (
+    <div className="block-chips">
+      <h4>Blocks</h4>
+      <div className="row gap wrap">
+        {(deck.blocks || []).map((b) => {
+          const on = b.cards.includes(name);
+          return (
+            <button key={b.name} className={`chip-toggle ${on ? "on" : ""} ${b.suggested ? "suggested" : ""}`} title={b.purpose} onClick={() => toggle(b.name, !on)}>
+              {on ? "✓ " : "+ "}{b.name}
+            </button>
+          );
+        })}
+      </div>
+      <form
+        className="row gap"
+        onSubmit={async (e) => {
+          e.preventDefault();
+          if (newBlock.trim()) {
+            await toggle(newBlock.trim(), true);
+            setNewBlock("");
+          }
+        }}
+      >
+        <input className="grow" value={newBlock} onChange={(e) => setNewBlock(e.target.value)} placeholder="New block…" />
+      </form>
+    </div>
+  );
+}
+
+export default function CardsTab({ deck, ops }: { deck: Deck; ops: DeckOps }) {
+  const [selected, setSelected] = useState<{ name: string; board: Board | "commanders" } | null>(null);
+  const [addName, setAddName] = useState("");
+  const [addBoard, setAddBoard] = useState<Board>("mainboard");
+  const [view, setView] = useState<"grid" | "list">("grid");
+  const [groupBy, setGroupBy] = useState<"type" | "block">("type");
+
+  const main = useMemo(() => (groupBy === "block" ? groupByBlock(deck) : groupBoard(deck, "mainboard")), [deck, groupBy]);
+  const maybe = useMemo(() => groupBoard(deck, "maybeboard"), [deck]);
+  const side = useMemo(() => groupBoard(deck, "sideboard"), [deck]);
+
+  const submitAdd = async (name: string) => {
+    if (!name.trim()) return;
+    await ops.add([name.trim()], addBoard);
+    setAddName("");
+  };
+
+  const selCard = selected ? deck.cards?.[selected.name] : undefined;
+  const candidates = useMemo(
+    () => Object.keys(deck.boards.mainboard).filter((n) => isCommanderCandidate(deck.cards?.[n])).sort().slice(0, 12),
+    [deck],
+  );
+
+  const tileActions = (name: string, qty: number, board: Board) => (
+    <>
+      <button title="Remove one" onClick={() => ops.setQty(name, qty - 1, board)}>−</button>
+      <span>{qty}</span>
+      <button title="Add one" onClick={() => ops.setQty(name, qty + 1, board)}>+</button>
+      {board === "mainboard" ? (
+        <button title="Move to maybeboard" onClick={() => ops.move([name], "mainboard", "maybeboard")}>→ maybe</button>
+      ) : (
+        <button title="Move to mainboard" onClick={() => ops.move([name], board, "mainboard")}>→ main</button>
+      )}
+    </>
+  );
+
+  const renderGroups = (groups: Group[], board: Board) =>
+    groups.map((g) => (
+      <section key={g.type} className="group">
+        <h4>
+          {g.type} <span className="muted">{g.entries.reduce((s, e) => s + e.qty, 0)}</span>
+        </h4>
+        {view === "grid" ? (
+          <div className="grid">
+            {g.entries.map((e) => (
+              <CardTile
+                key={e.name}
+                name={e.name}
+                card={e.card}
+                qty={e.qty}
+                onClick={() => setSelected({ name: e.name, board })}
+                actions={tileActions(e.name, e.qty, board)}
+              />
+            ))}
+          </div>
+        ) : (
+          <table className="list">
+            <tbody>
+              {g.entries.map((e) => (
+                <tr key={e.name} className={selected?.name === e.name ? "active" : ""} onClick={() => setSelected({ name: e.name, board })}>
+                  <td className="qty">{e.qty}</td>
+                  <td className="name">{e.name}</td>
+                  <td className="muted">{e.card?.mana_cost}</td>
+                  <td className="muted">{e.card?.type_line}</td>
+                  <td className="muted right">{e.card?.usd != null ? `$${e.card.usd.toFixed(2)}` : ""}</td>
+                  <td className="row-actions">{tileActions(e.name, e.qty, board)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </section>
+    ));
+
+  return (
+    <div className={`cards-tab ${selected ? "with-detail" : ""}`}>
+      <div className="cards-main">
+        <div className="toolbar">
+          <div className="add-box">
+            <CardNameInput value={addName} onChange={setAddName} onSubmit={submitAdd} placeholder="Add a card… (Enter)" />
+            <select value={addBoard} onChange={(e) => setAddBoard(e.target.value as Board)}>
+              <option value="mainboard">to mainboard</option>
+              <option value="maybeboard">to maybeboard</option>
+              <option value="sideboard">to sideboard</option>
+            </select>
+            <button className="btn primary" onClick={() => submitAdd(addName)}>Add</button>
+          </div>
+          <div className="seg" title="Group cards by">
+            <button className={groupBy === "type" ? "active" : ""} onClick={() => setGroupBy("type")}>Type</button>
+            <button className={groupBy === "block" ? "active" : ""} onClick={() => setGroupBy("block")}>Block</button>
+          </div>
+          <div className="seg">
+            <button className={view === "grid" ? "active" : ""} onClick={() => setView("grid")}>Art</button>
+            <button className={view === "list" ? "active" : ""} onClick={() => setView("list")}>List</button>
+          </div>
+        </div>
+
+        {deck.not_found && deck.not_found.length > 0 && (
+          <div className="banner warn">Not recognised on Scryfall: {deck.not_found.join(", ")}. Fix the spelling or remove them.</div>
+        )}
+
+        {deck.commanders.length === 0 && (
+          <div className="banner warn">
+            <div><b>No commander set.</b> Pick one from the deck (it moves out of the 99), or click any card and choose “Make commander”.</div>
+            {candidates.length > 0 && (
+              <div className="row gap wrap" style={{ marginTop: "0.5rem" }}>
+                {candidates.map((n) => (
+                  <button key={n} className="btn small" onClick={() => ops.setCommanders([n])}>{n}</button>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
+        {deck.commanders.length > 0 && (
+          <section className="group">
+            <h4>Commander</h4>
+            <div className="grid">
+              {deck.commanders.map((c) => (
+                <CardTile key={c} name={c} card={deck.cards?.[c]} badge="CMDR" onClick={() => setSelected({ name: c, board: "commanders" })} />
+              ))}
+            </div>
+          </section>
+        )}
+
+        {renderGroups(main, "mainboard")}
+
+        {maybe.length > 0 && (
+          <div className="board-split">
+            <h3>Maybeboard <span className="muted">{Object.values(deck.boards.maybeboard).reduce((a, b) => a + b, 0)}</span></h3>
+            {renderGroups(maybe, "maybeboard")}
+          </div>
+        )}
+        {side.length > 0 && (
+          <div className="board-split">
+            <h3>Sideboard</h3>
+            {renderGroups(side, "sideboard")}
+          </div>
+        )}
+      </div>
+
+      {selected && (
+        <CardDetail
+          name={selected.name}
+          card={selCard}
+          onClose={() => setSelected(null)}
+          extra={selected.board === "mainboard" || selected.board === "commanders" ? <BlockChips deck={deck} name={selected.name} ops={ops} /> : undefined}
+          actions={
+            selected.board === "commanders" ? (
+              <button
+                className="btn"
+                onClick={() => { ops.setCommanders(deck.commanders.filter((c) => c !== selected.name)); setSelected(null); }}
+              >
+                Remove as commander (back to the 99)
+              </button>
+            ) : (
+              <>
+                {selected.board === "mainboard" && isCommanderCandidate(selCard) && (
+                  <>
+                    <button className="btn primary" onClick={() => { ops.setCommanders([selected.name]); setSelected(null); }}>
+                      {deck.commanders.length ? "Replace commander with this" : "Make commander"}
+                    </button>
+                    {deck.commanders.length === 1 && (
+                      <button className="btn" onClick={() => { ops.setCommanders([...deck.commanders, selected.name]); setSelected(null); }}>
+                        Add as partner / background
+                      </button>
+                    )}
+                  </>
+                )}
+                {selected.board !== "mainboard" && (
+                  <button className="btn primary" onClick={() => ops.move([selected.name], selected.board as Board, "mainboard")}>Move to mainboard</button>
+                )}
+                {selected.board !== "maybeboard" && (
+                  <button className="btn" onClick={() => ops.move([selected.name], selected.board as Board, "maybeboard")}>Move to maybeboard</button>
+                )}
+                <button className="btn danger" onClick={() => { ops.remove([selected.name], selected.board as Board); setSelected(null); }}>Remove</button>
+              </>
+            )
+          }
+        />
+      )}
+    </div>
+  );
+}

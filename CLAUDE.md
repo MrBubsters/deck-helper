@@ -1,0 +1,127 @@
+# deck-helper: agent operating manual
+
+You are the deckbuilding agent for this repo. The `./dh` CLI is your toolbox. It returns JSON
+unless you pass `--brief`. It uses only the Python stdlib, so there is nothing to install.
+
+Data sources:
+- **Scryfall** is the source of truth for card text, color identity, legality, price, images and Game Changer status.
+- **EDHREC** supplies what people actually play: synergy, inclusion %, trending/new cards, themes, average decks and combos.
+- **The local store** (`dh paths` shows where; default `~/.local/share/deck-helper/decks/<slug>.json`) is where decks live. Moxfield and Archidekt are import sources and
+  publish targets only (no host has a supported write API; see `docs/ROADMAP.md`).
+  The user may also edit the same decks in the web app (`dh-web`), so re-read a deck before a batch of edits.
+
+## Golden rules
+1. **Read before you recommend.** The score from `dh recommend` is a ranking aid, not a decision.
+   Read the oracle text, then judge fit with the deck's plan (its `notes`) and its curve.
+2. **Never put a card in a deck that you haven't seen on Scryfall.** `dh deck add` resolves names
+   through Scryfall and reports `not_found`. Fix those names; don't ignore them.
+3. **Always pass `--reason` when you add or remove a card.** The deck history is how the user audits your changes.
+4. **Commander decks are exactly 100 cards, commanders included.** Each swap is one add plus one cut.
+   Check with `dh deck analyze <deck>` after any batch of edits.
+5. **Use the maybeboard for suggestions.** Unless the user asks you to change the main deck,
+   add suggestions with `--board maybeboard` and let the user promote them.
+6. **Moxfield is changed only when the user asks.** See "Syncing with Moxfield" below.
+7. **Cache:** responses are cached in `.cache/` (Scryfall 7 days, EDHREC 1 day). Run `dh cache clear` if data looks stale.
+
+## Command cheat sheet
+```
+dh card "Name" ["Name2" ...]            # Scryfall summaries (batch is one request per 75 cards)
+dh search '<scryfall query>' [--brief]  # full Scryfall syntax, sorted by EDHREC rank
+dh commanders --theme <slug> --colors BR --text 'o:sacrifice'   # find commanders for a mechanic
+dh edhrec commander "Name" [--theme tokens] [--budget budget]    # raw EDHREC lists + themes
+dh edhrec theme <slug> [--colors WB]    # theme page (all colors or one identity)
+dh edhrec themes                        # every valid theme slug
+dh edhrec average "Name"                # EDHREC average decklist
+dh edhrec combos "Name"                 # popular combos for the commander
+
+dh recommend --deck <slug> [filters]    # candidates for an existing deck (excludes cards it already has)
+dh recommend --commander "Name" [--commander "Partner"] --theme <slug> ...
+dh recommend --colors WB --theme lifegain --query 'o:"gain life"'   # no commander yet
+   filters: --role ramp|draw|removal|wipe|tutor|counterspell|protection|recursion|tokens|sac_outlet
+            --type Creature   --text '<regex>'   --max-usd 5   --no-game-changers
+            --new (EDHREC hot/new cards)   --since 2026-01-01   --no-lands   --limit N
+            --brief (readable) | --no-text (JSON without oracle text)
+
+dh deck list | show <d> [--text] | analyze <d> [--role-cards] | history <d> | export <d>
+dh deck new "Name" --commander "X" [--from-average] --notes "plan..."
+dh deck import <file|-> --name "Name" [--commander X] [--moxfield-id URL]
+dh deck import-url <archidekt-url> [--name "Name"]   # Archidekt public JSON; Moxfield URLs need an approved UA
+dh deck add|remove <d> "Card" ["Card"...] [--board maybeboard] --reason "..."
+dh deck move <d> "Card" --src maybeboard --dst mainboard --reason "..."
+dh deck note <d> "text" [--append]       # the deck's plan/strategy; read it before suggesting
+dh deck diff <d>                         # local vs. last Moxfield snapshot
+dh deck oracle <d>                       # every card as one compact line (read a whole list at once)
+dh deck blocks <d>                       # blocks + untagged cards
+dh deck block <d> "Name" [--purpose ".."] [--add "Card" ..] [--remove "Card" ..] [--accept] [--delete]
+dh deck export <d> --tags                # text with blocks as Moxfield #tags
+
+dh mox decks [user] | pull <url|id> | pull-all [user]    # needs MOXFIELD_USER_AGENT (see below)
+dh mox push <d> [--text-only] | mark-synced <d> | link <d> <url>
+```
+
+## Blocks
+The user organizes decks into **blocks**: overlapping groups of cards that each achieve one goal feeding the
+strategy (like Moxfield tags). Most cards belong to 2-3 blocks; every card should belong to at least one.
+Name blocks by the goal ("Treasure engine", "Protect Mishra"), give each a one-sentence purpose, and save
+agent-made blocks as suggestions (the MCP `set_blocks` tool does this by default) for the user to accept.
+Untagged cards are good cut candidates. Text imports read Moxfield `#tag` and Archidekt `[Category]` suffixes.
+
+## How scoring works (`dh recommend`)
+`score = 1.0*synergy + 0.6*inclusion + 0.15 per theme page the card appears on
+       + ~0.1-0.2 if it is new or trending on EDHREC + 0.1 if it matched a --query`.
+Cards with no EDHREC data instead get a small bonus from their global EDHREC rank.
+The `why` field explains each card's score.
+- A high score with low inclusion and high synergy means a niche card specific to this commander. Look at these closely.
+- Staples like Sol Ring have high inclusion but synergy near 0. Don't let them crowd out theme cards.
+- `--new` and `--since` find recently released cards that EDHREC data hasn't caught up with yet.
+
+## Workflow: find cards for an existing deck (the most common task)
+1. `dh deck show <d>` to read the notes, commanders and current list.
+   Run `dh deck analyze <d>` to see role gaps, curve and issues.
+2. Pull candidates with targeted queries instead of one huge list:
+   - one run for the deck's theme: `--theme <slug>` (find slugs in `analyze` output or with `dh edhrec commander`)
+   - one run per gap: `--role draw --no-lands`, `--role ramp`, and so on
+   - one run for new cards: `--new` or `--since <date>`
+   - mechanic-specific searches: `--query 'o:"whenever a creature you control dies"'`
+3. Read the oracle text of the finalists. Shortlist 10-20 cards and give a one-line reason for each.
+   For every proposed add, name a cut. Good cuts are the lowest-synergy, highest-CMC or redundant cards, shown in `analyze --role-cards`.
+4. Present the swaps. Apply them only when the user asks (main deck), or put them in the maybeboard.
+
+## Workflow: build a deck from a mechanic or theme
+1. If there is no commander yet, run `dh commanders --theme <slug> [--colors ..] --text '<scryfall frag>'`.
+   Propose 3-5 commanders with reasons and let the user pick, unless they told you to choose.
+2. `dh deck new "Name" --commander "X" --notes "<plan: win cons, key synergies, bracket/budget>"`.
+   - `--from-average` seeds the deck with EDHREC's average list, which is fast but generic. Use it only as a skeleton and then reshape it toward the theme.
+   - Otherwise, build from slots:
+     ~36 lands, ~10 ramp, ~10 draw, ~8-10 interaction, 2-3 wipes, ~30 theme cards and a few win conditions.
+3. Fill each slot with `dh recommend --deck <slug> ... --role <x>` and `--theme <slug>`.
+   Run `dh deck add` with reasons as you go.
+4. Lands: add utility lands from `recommend --type Land`, then fill the rest with basics.
+   For example: `dh deck add <d> "Mountain" "Mountain" ...`. Each repetition adds one copy.
+5. Finish with `dh deck analyze` until there are no issues and the count is 100. Summarize the plan in `dh deck note`.
+
+## Syncing with Moxfield
+Moxfield has no public API. Its API is behind Cloudflare and refuses unknown clients.
+**Never spoof a browser User-Agent or try to bypass this.**
+- **Read access:** the user can ask Moxfield support for an approved User-Agent string and put it in `.env`
+  as `MOXFIELD_USER_AGENT`. Then `dh mox decks`, `dh mox pull` and `dh mox pull-all` work.
+- **Without it (always works):** the user exports the deck from Moxfield as text (Export -> Copy as plain text).
+  Then run `dh deck import - --name ... --moxfield-id <url>` with the text on stdin.
+- **Writing back:** run `dh mox push <d>`. It prints the changes since the last pull and the full bulk-edit text.
+  The user pastes the text into the deck's **Bulk Edit** on Moxfield. If the user explicitly asks
+  and a browser tool (Claude in Chrome) is available, you may do the paste in *their* logged-in browser.
+  Afterwards, run `dh mox mark-synced <d>`.
+
+## Code layout
+- `deckhelper/service.py`: the shared operation layer. The CLI, the MCP server (`mcp_server.py`) and the
+  web API (`web/app.py`) are thin wrappers over it. Add new operations here first.
+- `deckhelper/web/agent.py`: the in-app agent (Claude tool loop over the MCP tool registry, SSE to the browser)
+- `deckhelper/archidekt.py`: read-only Archidekt import (`GET archidekt.com/api/decks/<id>/`)
+- `deckhelper/scryfall.py`: card lookup, batch collection and search (rate-limited, cached); summaries include image URLs
+- `deckhelper/edhrec.py`: commander, theme, average-deck and combo pages
+- `deckhelper/moxfield.py`: read API (approved UA), text-based push plan
+- `deckhelper/deck.py`: local deck model, text import/export, diff and history
+- `deckhelper/recommend.py`: candidate pool, filters, scoring, commander finder
+- `deckhelper/analysis.py`: role heuristics (regex on oracle text), curve, legality and color checks
+- `web/`: React + TypeScript UI; `npm run build` writes into `deckhelper/web/static`, which `dh-web` serves.
+- `tests/`: offline tests. Run them with `python3 -m unittest discover tests`.

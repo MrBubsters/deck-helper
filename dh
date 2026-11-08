@@ -1,0 +1,3 @@
+#!/usr/bin/env bash
+# Convenience wrapper: ./dh <command> ...
+cd "$(dirname "$0")" && exec python3 -m deckhelper "$@"

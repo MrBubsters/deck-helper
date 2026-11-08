@@ -1,0 +1,163 @@
+import { useCallback, useEffect, useState } from "react";
+import { api } from "../api";
+import type { Board, Deck } from "../types";
+import { money } from "../util";
+import { useToast } from "./Toast";
+import CardsTab from "./CardsTab";
+import AnalyzeTab from "./AnalyzeTab";
+import RecommendTab from "./RecommendTab";
+import HistoryTab from "./HistoryTab";
+import PublishTab from "./PublishTab";
+import AgentPanel from "./AgentPanel";
+import BlocksTab from "./BlocksTab";
+import { agentApi } from "../api";
+
+type Tab = "cards" | "blocks" | "analyze" | "recommend" | "history" | "publish";
+
+export interface DeckOps {
+  add: (names: string[], board: Board, reason?: string) => Promise<void>;
+  remove: (names: string[], board: Board, reason?: string) => Promise<void>;
+  move: (names: string[], src: Board, dst: Board, reason?: string) => Promise<void>;
+  setQty: (name: string, qty: number, board: Board) => Promise<void>;
+  setCommanders: (names: string[]) => Promise<void>;
+  refresh: () => Promise<void>;
+}
+
+export default function DeckView({ slug, onChanged, onDeleted }: { slug: string; onChanged: () => void; onDeleted: () => void }) {
+  const [deck, setDeck] = useState<Deck | null>(null);
+  const [tab, setTab] = useState<Tab>("cards");
+  const [editingNotes, setEditingNotes] = useState(false);
+  const [notesDraft, setNotesDraft] = useState("");
+  const [showAgent, setShowAgent] = useState(() => localStorage.getItem("dh.agent") === "1");
+  useEffect(() => { try { localStorage.setItem("dh.agent", showAgent ? "1" : "0"); } catch { /* ignore */ } }, [showAgent]);
+  const [agentRequest, setAgentRequest] = useState<{ text: string; nonce: number } | null>(null);
+  const [agentAvailable, setAgentAvailable] = useState(false);
+  useEffect(() => { agentApi.status().then((s) => setAgentAvailable(s.available)).catch(() => setAgentAvailable(false)); }, []);
+  const askAgent = (text: string) => { setShowAgent(true); setAgentRequest({ text, nonce: Date.now() }); };
+  const toast = useToast();
+
+  const refresh = useCallback(async () => {
+    try {
+      const d = await api.getDeck(slug);
+      setDeck(d);
+      onChanged();
+    } catch (e) {
+      toast.error((e as Error).message);
+    }
+  }, [slug, onChanged, toast]);
+
+  useEffect(() => {
+    refresh();
+  }, [refresh]);
+
+  const run = async (p: Promise<{ not_found?: string[]; not_in_board?: string[] }>) => {
+    try {
+      const r = await p;
+      if (r.not_found?.length) toast.error(`Not found on Scryfall: ${r.not_found.join(", ")}`);
+      if (r.not_in_board?.length) toast.error(`Not in that board: ${r.not_in_board.join(", ")}`);
+      await refresh();
+    } catch (e) {
+      toast.error((e as Error).message);
+    }
+  };
+
+  const ops: DeckOps = {
+    add: (names, board, reason = "added in web editor") => run(api.addCards(slug, names, board, reason)),
+    remove: (names, board, reason = "removed in web editor") => run(api.removeCards(slug, names, board, reason)),
+    move: (names, src, dst, reason = "moved in web editor") => run(api.moveCards(slug, names, src, dst, reason)),
+    setQty: (name, qty, board) => run(api.setQty(slug, name, qty, board, "quantity changed in web editor")),
+    setCommanders: (names) => run(api.patchDeck(slug, { commanders: names }) as Promise<object>),
+    refresh,
+  };
+
+  if (!deck) return <div className="pad muted">Loading…</div>;
+
+  const commanderCards = deck.commanders.map((c) => deck.cards?.[c]);
+  const banner = commanderCards[0]?.images?.art_crop;
+  const price =
+    Object.entries(deck.boards.mainboard).reduce((s, [n, q]) => s + (deck.cards?.[n]?.usd || 0) * q, 0) +
+    commanderCards.reduce((s, c) => s + (c?.usd || 0), 0);
+  const ci = Array.from(new Set(commanderCards.flatMap((c) => c?.color_identity || []))).join("");
+
+  const saveNotes = async () => {
+    try {
+      await api.patchDeck(slug, { notes: notesDraft });
+      setEditingNotes(false);
+      await refresh();
+    } catch (e) {
+      toast.error((e as Error).message);
+    }
+  };
+
+  const del = async () => {
+    if (!confirm(`Delete "${deck.name}" from the local store? This cannot be undone.`)) return;
+    try {
+      await api.deleteDeck(slug);
+      onDeleted();
+    } catch (e) {
+      toast.error((e as Error).message);
+    }
+  };
+
+  return (
+    <div className="deck">
+      <header className="deck-header" style={banner ? { backgroundImage: `url(${banner})` } : undefined}>
+        <div className="deck-header-inner">
+          <div className="deck-title">
+            <h1>{deck.name}</h1>
+            <div className="deck-meta">
+              <span className="commanders">{deck.commanders.join(" / ") || "No commander set"}</span>
+              {ci && <span className="ci">{ci.split("").map((c) => <i key={c} className={`pip pip-${c.toLowerCase()}`}>{c}</i>)}</span>}
+              <span className={`count ${deck.card_count === 100 ? "ok" : "warn"}`}>{deck.card_count}/100</span>
+              <span className="muted">{money(price)} est.</span>
+              {Object.entries(deck.sources).map(([k, v]) => (
+                <a key={k} href={v} target="_blank" rel="noreferrer" className="source-link">
+                  {k} ↗
+                </a>
+              ))}
+            </div>
+          </div>
+          <div className="deck-notes" onDoubleClick={() => { setNotesDraft(deck.notes); setEditingNotes(true); }}>
+            {editingNotes ? (
+              <>
+                <textarea autoFocus rows={4} value={notesDraft} onChange={(e) => setNotesDraft(e.target.value)} />
+                <div className="row gap">
+                  <button className="btn small primary" onClick={saveNotes}>Save</button>
+                  <button className="btn small" onClick={() => setEditingNotes(false)}>Cancel</button>
+                </div>
+              </>
+            ) : (
+              <>
+                <div className="notes-text">{deck.notes || <span className="muted">No plan written yet. Double-click to add the deck's plan.</span>}</div>
+                <button className="btn small ghost" onClick={() => { setNotesDraft(deck.notes); setEditingNotes(true); }}>Edit plan</button>
+              </>
+            )}
+          </div>
+        </div>
+      </header>
+
+      <div className="tabs deck-tabs">
+        {(["cards", "blocks", "analyze", "recommend", "history", "publish"] as Tab[]).map((t) => (
+          <button key={t} className={`tab ${tab === t ? "active" : ""}`} onClick={() => setTab(t)}>
+            {t[0].toUpperCase() + t.slice(1)}
+          </button>
+        ))}
+        <span className="spacer" />
+        <button className={`btn small ${showAgent ? "primary" : ""}`} onClick={() => setShowAgent((v) => !v)}>✦ Agent</button>
+        <button className="btn small danger ghost" onClick={del}>Delete deck</button>
+      </div>
+
+      <div className={`deck-body ${showAgent ? "with-agent" : ""}`}>
+        <div className="deck-content">
+          {tab === "cards" && <CardsTab deck={deck} ops={ops} />}
+          {tab === "blocks" && <BlocksTab deck={deck} ops={ops} agentAvailable={agentAvailable} onAskAgent={askAgent} />}
+          {tab === "analyze" && <AnalyzeTab deck={deck} ops={ops} />}
+          {tab === "recommend" && <RecommendTab deck={deck} ops={ops} />}
+          {tab === "history" && <HistoryTab slug={slug} />}
+          {tab === "publish" && <PublishTab deck={deck} onChanged={refresh} />}
+        </div>
+        {showAgent && <AgentPanel key={slug} deck={deck} ops={ops} request={agentRequest} onClose={() => setShowAgent(false)} />}
+      </div>
+    </div>
+  );
+}

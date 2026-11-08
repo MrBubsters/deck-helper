@@ -1,0 +1,141 @@
+import type { Analysis, Board, BlocksResult, Candidate, Card, Deck, DeckSummary, HistoryEntry, PublishPlan, RecommendResult } from "./types";
+
+export class ApiError extends Error {
+  status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
+async function req<T>(path: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(path, {
+    ...init,
+    headers: { "Content-Type": "application/json", ...(init?.headers || {}) },
+  });
+  const text = await res.text();
+  if (!res.ok) {
+    let msg = text;
+    try {
+      const j = JSON.parse(text);
+      msg = j.message || j.detail || (j.error ? `${j.error}${j.status ? ` (${j.status})` : ""}` : text);
+    } catch {
+      /* plain text */
+    }
+    throw new ApiError(res.status, msg || `HTTP ${res.status}`);
+  }
+  const ct = res.headers.get("content-type") || "";
+  return (ct.includes("json") ? JSON.parse(text) : text) as T;
+}
+
+const post = <T,>(path: string, body: unknown) => req<T>(path, { method: "POST", body: JSON.stringify(body) });
+const put = <T,>(path: string, body: unknown) => req<T>(path, { method: "PUT", body: JSON.stringify(body) });
+const patch = <T,>(path: string, body: unknown) => req<T>(path, { method: "PATCH", body: JSON.stringify(body) });
+
+export interface MutationResult {
+  added?: string[];
+  removed?: string[];
+  moved?: string[];
+  not_found?: string[];
+  not_in_board?: string[];
+  count: number;
+}
+
+export const api = {
+  listDecks: () => req<{ decks: DeckSummary[] }>("/api/decks").then((r) => r.decks),
+  getDeck: (slug: string) => req<Deck>(`/api/decks/${encodeURIComponent(slug)}?cards=true&history=20`),
+  createDeck: (b: { name: string; commanders?: string[]; notes?: string; from_average?: boolean }) =>
+    post<{ slug: string }>("/api/decks", b),
+  importText: (b: { text: string; name: string; source_url?: string; commanders?: string[] }) =>
+    post<{ slug: string }>("/api/decks/import-text", b),
+  importUrl: (b: { url: string; name?: string }) => post<{ slug: string }>("/api/decks/import-url", b),
+  deleteDeck: (slug: string) => req<{ deleted: string }>(`/api/decks/${slug}`, { method: "DELETE" }),
+  patchDeck: (slug: string, b: { name?: string; notes?: string; commanders?: string[] }) => patch<unknown>(`/api/decks/${slug}`, b),
+  deckText: (slug: string, maybe = true, tags = false) => req<string>(`/api/decks/${slug}/text?maybe=${maybe}&tags=${tags}`),
+
+  getBlocks: (slug: string) => req<BlocksResult>(`/api/decks/${slug}/blocks`),
+  editBlock: (slug: string, b: { name: string; purpose?: string; rename?: string; add?: string[]; remove?: string[]; accept?: boolean }) =>
+    post<unknown>(`/api/decks/${slug}/blocks`, b),
+  deleteBlock: (slug: string, name: string) => req<unknown>(`/api/decks/${slug}/blocks/${encodeURIComponent(name)}`, { method: "DELETE" }),
+  reviewBlocks: (slug: string, b: { accept?: string[]; dismiss_rest?: boolean }) => post<unknown>(`/api/decks/${slug}/blocks/review`, b),
+
+  addCards: (slug: string, names: string[], board: Board, reason = "") =>
+    post<MutationResult>(`/api/decks/${slug}/cards`, { names, board, reason }),
+  removeCards: (slug: string, names: string[], board: Board, reason = "") =>
+    post<MutationResult>(`/api/decks/${slug}/cards/remove`, { names, board, reason }),
+  moveCards: (slug: string, names: string[], src: Board, dst: Board, reason = "") =>
+    post<MutationResult>(`/api/decks/${slug}/cards/move`, { names, src, dst, reason }),
+  setQty: (slug: string, name: string, qty: number, board: Board, reason = "") =>
+    put<MutationResult>(`/api/decks/${slug}/cards/qty`, { name, qty, board, reason }),
+
+  analyze: (slug: string) => req<Analysis>(`/api/decks/${slug}/analyze?role_cards=true`),
+  history: (slug: string, n = 100) => req<{ history: HistoryEntry[] }>(`/api/decks/${slug}/history?n=${n}`).then((r) => r.history),
+  publish: (slug: string) => req<PublishPlan>(`/api/decks/${slug}/publish`),
+  markSynced: (slug: string) => post<unknown>(`/api/decks/${slug}/mark-synced`, {}),
+  link: (slug: string, url: string) => post<{ sources: Record<string, string> }>(`/api/decks/${slug}/link`, { url }),
+
+  cards: (names: string[]) => req<{ cards: Card[]; not_found: string[] }>(`/api/cards?names=${encodeURIComponent(names.join(";"))}`),
+  search: (q: string, limit = 60) => req<{ cards: Card[] }>(`/api/search?q=${encodeURIComponent(q)}&limit=${limit}`).then((r) => r.cards),
+  autocomplete: (q: string) => req<{ names: string[] }>(`/api/autocomplete?q=${encodeURIComponent(q)}`).then((r) => r.names),
+
+  recommend: (b: Record<string, unknown>) => post<RecommendResult>("/api/recommend", b),
+  themes: () => req<{ themes: { theme: string; slug: string; num_decks: number }[] }>("/api/edhrec/themes").then((r) => r.themes),
+};
+
+export interface AgentModel {
+  id: string;
+  label: string;
+  note: string;
+}
+
+export interface AgentStatus {
+  available: boolean;
+  model?: string;
+  models?: AgentModel[];
+  effort?: string;
+  reason?: string;
+  hint?: string;
+}
+
+export type AgentEvent =
+  | { type: "text"; text: string }
+  | { type: "thinking"; text: string }
+  | { type: "tool_start"; name: string }
+  | { type: "tool_use"; id: string; name: string; input: unknown }
+  | { type: "tool_result"; id: string; name: string; ok: boolean; preview: string }
+  | { type: "deck_changed" }
+  | { type: "error"; message: string }
+  | { type: "done"; usage: { input: number; output: number; cache_read: number }; model: string };
+
+export const agentApi = {
+  status: () => req<{ agent: AgentStatus }>("/api/config").then((r) => r.agent),
+  session: (deck: string) => post<{ id: string }>("/api/agent/sessions", { deck }),
+  /** Streams SSE events from the agent; resolves when the stream ends. */
+  chat: async (sid: string, text: string, model: string | undefined, signal: AbortSignal, onEvent: (e: AgentEvent) => void) => {
+    const res = await fetch(`/api/agent/sessions/${sid}/messages`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text, model }),
+      signal,
+    });
+    if (!res.ok || !res.body) throw new ApiError(res.status, (await res.text()) || `HTTP ${res.status}`);
+    const reader = res.body.getReader();
+    const dec = new TextDecoder();
+    let buf = "";
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buf += dec.decode(value, { stream: true });
+      let idx: number;
+      while ((idx = buf.indexOf("\n\n")) >= 0) {
+        const chunk = buf.slice(0, idx);
+        buf = buf.slice(idx + 2);
+        for (const line of chunk.split("\n")) {
+          if (line.startsWith("data: ")) onEvent(JSON.parse(line.slice(6)) as AgentEvent);
+        }
+      }
+    }
+  },
+};
+
+export type { Candidate };

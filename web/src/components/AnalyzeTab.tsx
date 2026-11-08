@@ -1,0 +1,90 @@
+import { useEffect, useState } from "react";
+import { api } from "../api";
+import { ROLE_TARGETS, type Analysis, type Deck } from "../types";
+import { money } from "../util";
+import type { DeckOps } from "./DeckView";
+import { useToast } from "./Toast";
+
+export default function AnalyzeTab({ deck }: { deck: Deck; ops: DeckOps }) {
+  const [a, setA] = useState<Analysis | null>(null);
+  const toast = useToast();
+  useEffect(() => {
+    api.analyze(deck.slug).then(setA).catch((e) => toast.error(e.message));
+  }, [deck, toast]);
+
+  if (!a) return <div className="pad muted">Analyzing…</div>;
+
+  const curveKeys = ["0", "1", "2", "3", "4", "5", "6", "7"];
+  const maxCurve = Math.max(1, ...curveKeys.map((k) => a.curve[k] || 0));
+  const roleNames = Array.from(new Set([...Object.keys(ROLE_TARGETS), ...Object.keys(a.roles)])).filter((r) => r !== "land");
+
+  return (
+    <div className="analyze">
+      <div className="panel">
+        <h3>Mana curve <span className="muted">avg {a.avg_cmc_nonland} (nonland)</span></h3>
+        <div className="curve">
+          {curveKeys.map((k) => (
+            <div key={k} className="bar-col">
+              <div className="bar" style={{ height: `${((a.curve[k] || 0) / maxCurve) * 100}%` }}>
+                <span>{a.curve[k] || ""}</span>
+              </div>
+              <div className="bar-label">{k === "7" ? "7+" : k}</div>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      <div className="panel">
+        <h3>Roles</h3>
+        <table className="roles">
+          <tbody>
+            <tr>
+              <td>Lands</td>
+              <td className="num">{a.types.Land || 0}</td>
+              <td className="muted">target {ROLE_TARGETS.land[0]}–{ROLE_TARGETS.land[1]}</td>
+              <td>{a.role_gaps.land && <span className="tag warn">{a.role_gaps.land}</span>}</td>
+            </tr>
+            {roleNames.map((r) => (
+              <tr key={r}>
+                <td>{r.replace("_", " ")}</td>
+                <td className="num">{a.roles[r] || 0}</td>
+                <td className="muted">{ROLE_TARGETS[r] ? `target ${ROLE_TARGETS[r][0]}–${ROLE_TARGETS[r][1]}` : ""}</td>
+                <td>
+                  {a.role_gaps[r] && <span className="tag warn">{a.role_gaps[r]}</span>}
+                  {a.role_cards?.[r] && <details className="inline"><summary className="muted small">{a.role_cards[r].length} cards</summary><div className="small">{a.role_cards[r].join(", ")}</div></details>}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        <p className="muted small">Role tags are regex heuristics on oracle text, good for counting, not for judging a card.</p>
+      </div>
+
+      <div className="panel">
+        <h3>Types</h3>
+        <div className="chips">
+          {Object.entries(a.types).map(([t, n]) => (
+            <span key={t} className="chip">{t} <b>{n}</b></span>
+          ))}
+        </div>
+        <h3>Summary</h3>
+        <div className="kv">
+          <span>Cards <b className={a.card_count === 100 ? "ok" : "warn"}>{a.card_count}</b></span>
+          <span>Color identity <b>{a.color_identity || "C"}</b></span>
+          <span>Est. price <b>{money(a.est_price_usd)}</b></span>
+          <span>Game Changers <b>{a.game_changers.length}</b></span>
+        </div>
+        {a.game_changers.length > 0 && <div className="small muted">{a.game_changers.join(", ")}</div>}
+      </div>
+
+      <div className="panel">
+        <h3>Issues</h3>
+        {a.issues.length === 0 ? <div className="ok">No issues. Deck is legal and 100 cards.</div> : (
+          <ul className="issues">
+            {a.issues.map((i, k) => <li key={k}>{i}</li>)}
+          </ul>
+        )}
+      </div>
+    </div>
+  );
+}

@@ -1,0 +1,27 @@
+# secrets / local config
+.env
+.env.*
+!.env.example
+.claude/settings.local.json
+
+# python
+__pycache__/
+*.pyc
+.venv/
+*.egg-info/
+build/
+dist/
+
+# web
+web/node_modules/
+deckhelper/web/static/
+
+# local data (decks live in ~/.local/share/deck-helper by default)
+.cache/
+.devdata/
+decks/
+
+# editors / OS
+.vscode/
+.idea/
+.DS_Store

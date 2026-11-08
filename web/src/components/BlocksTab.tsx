@@ -1,0 +1,186 @@
+import { useEffect, useState } from "react";
+import { api } from "../api";
+import type { Block, BlocksResult, Deck } from "../types";
+import type { DeckOps } from "./DeckView";
+import CardTile from "./CardTile";
+import { useToast } from "./Toast";
+
+export const SUGGEST_BLOCKS_PROMPT =
+  "Suggest blocks for this deck: overlapping groups of cards that each achieve one goal feeding the overall strategy. " +
+  "Read the plan and every card first. Most cards should be in 2-3 blocks and every card in at least one. " +
+  "Save them as suggestions with set_blocks, then give me a short overview.";
+
+interface Props {
+  deck: Deck;
+  ops: DeckOps;
+  agentAvailable: boolean;
+  onAskAgent: (prompt: string) => void;
+}
+
+export default function BlocksTab({ deck, ops, agentAvailable, onAskAgent }: Props) {
+  const [data, setData] = useState<BlocksResult | null>(null);
+  const [newName, setNewName] = useState("");
+  const toast = useToast();
+
+  const load = () => api.getBlocks(deck.slug).then(setData).catch((e) => toast.error(e.message));
+  useEffect(() => {
+    load();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [deck]);
+
+  const act = async (p: Promise<unknown>) => {
+    try {
+      await p;
+      await ops.refresh(); // reloads the deck, which reloads this tab
+    } catch (e) {
+      toast.error((e as Error).message);
+    }
+  };
+
+  if (!data) return <div className="pad muted">Loading…</div>;
+
+  const suggested = data.blocks.filter((b) => b.suggested);
+  const deckCards = [...deck.commanders, ...Object.keys(deck.boards.mainboard)].sort();
+  const overlap = (name: string) => data.card_blocks[name]?.length || 0;
+
+  return (
+    <div className="blocks">
+      <div className="blocks-bar">
+        <div>
+          <b>{data.blocks.length}</b> blocks · <b>{data.untagged.length}</b> untagged cards
+          <div className="muted small">Blocks are overlapping groups of cards that each achieve one goal. Most cards belong to several.</div>
+        </div>
+        <div className="row gap wrap">
+          {suggested.length > 0 && (
+            <>
+              <button className="btn primary" onClick={() => act(api.reviewBlocks(deck.slug, {}))}>Accept {suggested.length} suggestion{suggested.length > 1 ? "s" : ""}</button>
+              <button className="btn" onClick={() => act(api.reviewBlocks(deck.slug, { accept: [], dismiss_rest: true }))}>Dismiss suggestions</button>
+            </>
+          )}
+          <button
+            className="btn"
+            disabled={!agentAvailable}
+            title={agentAvailable ? "" : "Configure the agent first (see the Agent panel)"}
+            onClick={() => onAskAgent(SUGGEST_BLOCKS_PROMPT)}
+          >
+            ✦ Suggest blocks with AI
+          </button>
+        </div>
+      </div>
+
+      {data.blocks.length === 0 && (
+        <div className="pad muted">
+          No blocks yet. Ask the agent to suggest some, create one below, or import a list with Moxfield <code>#tags</code> /
+          Archidekt categories.
+        </div>
+      )}
+
+      {data.blocks.map((b) => (
+        <BlockSection key={b.name} slug={deck.slug} block={b} deck={deck} deckCards={deckCards} overlap={overlap} act={act} />
+      ))}
+
+      <form
+        className="row gap pad-h new-block"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (newName.trim()) act(api.editBlock(deck.slug, { name: newName.trim(), accept: true })).then(() => setNewName(""));
+        }}
+      >
+        <input value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="New block name, e.g. Treasure engine" />
+        <button className="btn" type="submit">Create block</button>
+      </form>
+
+      {data.untagged.length > 0 && (
+        <section className="block untagged">
+          <div className="block-head">
+            <h3>Untagged <span className="muted">{data.untagged.length}</span></h3>
+            <span className="muted small">Cards that don't serve a block yet. Good candidates to cut, or a sign a block is missing.</span>
+          </div>
+          <div className="grid sm-grid">
+            {data.untagged.map((n) => (
+              <CardTile key={n} name={n} card={deck.cards?.[n]} size="sm" />
+            ))}
+          </div>
+        </section>
+      )}
+    </div>
+  );
+}
+
+function BlockSection({ slug, block, deck, deckCards, overlap, act }: {
+  slug: string;
+  block: Block;
+  deck: Deck;
+  deckCards: string[];
+  overlap: (n: string) => number;
+  act: (p: Promise<unknown>) => Promise<void>;
+}) {
+  const [editing, setEditing] = useState(false);
+  const [name, setName] = useState(block.name);
+  const [purpose, setPurpose] = useState(block.purpose);
+  const [adding, setAdding] = useState("");
+  const listId = `cards-${slug}-${block.name}`.replace(/\W+/g, "-");
+
+  const save = () =>
+    act(api.editBlock(slug, { name: block.name, rename: name !== block.name ? name : undefined, purpose })).then(() => setEditing(false));
+
+  return (
+    <section className={`block ${block.suggested ? "suggested" : ""}`}>
+      <div className="block-head">
+        {editing ? (
+          <div className="block-edit">
+            <input value={name} onChange={(e) => setName(e.target.value)} />
+            <input className="grow" value={purpose} onChange={(e) => setPurpose(e.target.value)} placeholder="What this block achieves for the strategy" />
+            <button className="btn small primary" onClick={save}>Save</button>
+            <button className="btn small" onClick={() => setEditing(false)}>Cancel</button>
+          </div>
+        ) : (
+          <>
+            <h3>
+              {block.name} <span className="muted">{block.cards.length}</span>
+              {block.suggested && <span className="tag gc">suggested</span>}
+            </h3>
+            <span className="block-purpose muted">{block.purpose || <i>No purpose written.</i>}</span>
+            <span className="spacer" />
+            <div className="row gap">
+              {block.suggested && (
+                <>
+                  <button className="btn small primary" onClick={() => act(api.editBlock(slug, { name: block.name, accept: true }))}>Accept</button>
+                  <button className="btn small" onClick={() => act(api.deleteBlock(slug, block.name))}>Dismiss</button>
+                </>
+              )}
+              <button className="btn small ghost" onClick={() => setEditing(true)}>Edit</button>
+              {!block.suggested && (
+                <button className="btn small ghost danger" onClick={() => confirm(`Delete block "${block.name}"? The cards stay in the deck.`) && act(api.deleteBlock(slug, block.name))}>Delete</button>
+              )}
+            </div>
+          </>
+        )}
+      </div>
+      <div className="grid sm-grid">
+        {block.cards.map((n) => (
+          <CardTile
+            key={n}
+            name={n}
+            card={deck.cards?.[n]}
+            size="sm"
+            badge={overlap(n) > 1 ? `${overlap(n)} blocks` : undefined}
+            actions={<button title="Remove from this block" onClick={() => act(api.editBlock(slug, { name: block.name, remove: [n] }))}>remove</button>}
+          />
+        ))}
+        <form
+          className="add-to-block"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (adding.trim()) act(api.editBlock(slug, { name: block.name, add: [adding.trim()] })).then(() => setAdding(""));
+          }}
+        >
+          <input list={listId} value={adding} onChange={(e) => setAdding(e.target.value)} placeholder="+ add card" />
+          <datalist id={listId}>
+            {deckCards.filter((c) => !block.cards.includes(c)).map((c) => <option key={c} value={c} />)}
+          </datalist>
+        </form>
+      </div>
+    </section>
+  );
+}
