@@ -315,6 +315,9 @@ input[type="checkbox"] { accent-color: var(--accent); width: 15px; height: 15px;
 .cards-tab, .rec { display: grid; grid-template-columns: 1fr; }
 .cards-tab.with-detail, .rec.with-detail { grid-template-columns: 1fr 350px; }
 .cards-main, .rec-main { min-width: 0; }
+.scale { display: inline-flex; align-items: center; gap: 0.5rem; color: var(--muted); font-size: 0.85rem; }
+.scale input { width: 7rem; accent-color: var(--accent); }
+.scale-val { min-width: 2.6em; text-align: right; font-variant-numeric: tabular-nums; color: var(--text-2); }
 .toolbar { display: flex; justify-content: space-between; align-items: center; gap: 0.75rem 1rem; padding: 1.1rem 1.25rem; flex-wrap: wrap; }
 .add-box { display: flex; gap: 0.5rem; flex: 1; max-width: 640px; min-width: 280px; }
 .add-box .ac { flex: 1; }
@@ -324,7 +327,7 @@ input[type="checkbox"] { accent-color: var(--accent); width: 15px; height: 15px;
 .group h4::after { content: ""; flex: 1; height: 1px; background: linear-gradient(90deg, var(--line-2), transparent); }
 .board-split { border-top: 1px solid var(--line); margin-top: 1.4rem; padding-top: 0.6rem; background: linear-gradient(180deg, rgba(255, 255, 255, 0.015), transparent 200px); }
 .board-split h3 { padding: 0.6rem 1.25rem 0; }
-.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(var(--tile-w), 1fr)); gap: 0.75rem; }
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(calc(var(--tile-w) * var(--scale, 1)), 1fr)); gap: 0.75rem; }
 .tile { position: relative; }
 .tile.dim { opacity: 0.5; }
 .tile-img {
@@ -347,7 +350,7 @@ input[type="checkbox"] { accent-color: var(--accent); width: 15px; height: 15px;
 .tile-actions button:hover, .row-actions button:hover { border-color: var(--accent); color: var(--accent-2); }
 .tile-actions button:disabled { opacity: 0.5; cursor: default; }
 .tile-actions span { font-size: 0.8rem; align-self: center; min-width: 1.2em; text-align: center; font-variant-numeric: tabular-nums; }
-.list { width: 100%; border-collapse: collapse; }
+.list { width: 100%; border-collapse: collapse; font-size: calc(1em * var(--scale, 1)); }
 .list td { padding: 0.45rem 0.55rem; border-bottom: 1px solid var(--line); }
 .list tr { cursor: pointer; }
 .list tr:hover, .list tr.active { background: var(--bg-2); }
@@ -357,7 +360,7 @@ input[type="checkbox"] { accent-color: var(--accent); width: 15px; height: 15px;
 .list tr:hover .row-actions { opacity: 1; }
 .row-actions button { margin-left: 0.2rem; }
 /* Text view: dense name + cost rows in CSS columns, so a whole deck fits on a laptop screen without scrolling. */
-.text-cols { column-width: 18.5rem; column-gap: 2rem; column-rule: 1px solid var(--line); padding: 0 1.25rem 0.8rem; }
+.text-cols { column-width: calc(18.5rem * var(--scale, 1)); column-gap: 2rem; column-rule: 1px solid var(--line); padding: 0 1.25rem 0.8rem; }
 .board-split .text-cols { padding-top: 0.2rem; }
 .text-group { padding-bottom: 2.2rem; }
 .text-group-head { break-inside: avoid; }
@@ -365,7 +368,7 @@ input[type="checkbox"] { accent-color: var(--accent); width: 15px; height: 15px;
 .text-group h4::after { content: ""; flex: 1; height: 1px; background: linear-gradient(90deg, var(--line-2), transparent); }
 .text-row {
   display: flex; align-items: center; gap: 0.4rem; padding: 0.22rem 0.4rem; margin: 0 -0.4rem; border-radius: 4px;
-  font-size: 15px; line-height: 1.35; cursor: pointer; break-inside: avoid;
+  font-size: calc(15px * var(--scale, 1)); line-height: 1.35; cursor: pointer; break-inside: avoid;
 }
 .text-row:hover, .text-row.active { background: var(--bg-2); }
 .text-row.active { box-shadow: inset 2px 0 0 var(--accent); }

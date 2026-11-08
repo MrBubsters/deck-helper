@@ -8,6 +8,27 @@ import CardTile from "./CardTile";
 import CardDetail from "./CardDetail";
 import CardNameInput from "./CardNameInput";
 
+type View = "grid" | "list" | "text";
+const SCALE_MIN = 0.7;
+const SCALE_MAX = 2;
+// v2: Art's 100% is now 125% of the original tile size, so older saved values no longer mean the same thing.
+const SCALE_KEY = "dh.cardsScale.v2";
+/** What each view's displayed 100% is relative to the base CSS sizes. */
+const SCALE_BASE: Record<View, number> = { grid: 1.25, text: 1, list: 1 };
+
+/** Per-view scale (Art / Text / List), remembered in localStorage. */
+function loadScales(): Record<View, number> {
+  const out: Record<View, number> = { grid: 1, text: 1, list: 1 };
+  try {
+    const saved = JSON.parse(localStorage.getItem(SCALE_KEY) || "{}");
+    for (const v of Object.keys(out) as View[]) {
+      const n = Number(saved?.[v]);
+      if (n >= SCALE_MIN && n <= SCALE_MAX) out[v] = n;
+    }
+  } catch { /* storage unavailable or corrupt: use defaults */ }
+  return out;
+}
+
 /** Rows kept together with a group's header in the text view so a header is never stranded at a column's foot. */
 const TEXT_HEAD_ROWS = 3;
 
@@ -87,7 +108,16 @@ export default function CardsTab({ deck, ops }: { deck: Deck; ops: DeckOps }) {
   const [selected, setSelected] = useState<{ name: string; board: Board | "commanders" } | null>(null);
   const [addName, setAddName] = useState("");
   const [addBoard, setAddBoard] = useState<Board>("mainboard");
-  const [view, setView] = useState<"grid" | "list" | "text">("grid");
+  const [view, setView] = useState<View>("grid");
+  const [scales, setScales] = useState<Record<View, number>>(loadScales);
+  const scale = scales[view];
+  const effScale = scale * SCALE_BASE[view]; // what the CSS and mana symbols actually use
+  const setScale = (n: number) =>
+    setScales((prev) => {
+      const next = { ...prev, [view]: n };
+      try { localStorage.setItem(SCALE_KEY, JSON.stringify(next)); } catch { /* ignore */ }
+      return next;
+    });
   const [groupBy, setGroupBy] = useState<"type" | "block">("type");
 
   const main = useMemo(() => (groupBy === "block" ? groupByBlock(deck) : groupBoard(deck, "mainboard")), [deck, groupBy]);
@@ -129,7 +159,7 @@ export default function CardsTab({ deck, ops }: { deck: Deck; ops: DeckOps }) {
     >
       <span className="qty">{e.qty}</span>
       <span className="name">{e.name}</span>
-      <ManaCost cost={e.card?.mana_cost} size={12} />
+      <ManaCost cost={e.card?.mana_cost} size={12 * effScale} />
     </div>
   );
 
@@ -185,7 +215,7 @@ export default function CardsTab({ deck, ops }: { deck: Deck; ops: DeckOps }) {
                 <tr key={e.name} className={selected?.name === e.name ? "active" : ""} onClick={() => setSelected({ name: e.name, board })}>
                   <td className="qty">{e.qty}</td>
                   <td className="name">{e.name}</td>
-                  <td className="cost"><ManaCost cost={e.card?.mana_cost} size={13} /></td>
+                  <td className="cost"><ManaCost cost={e.card?.mana_cost} size={13 * effScale} /></td>
                   <td className="muted">{e.card?.type_line}</td>
                   <td className="muted right">{e.card?.usd != null ? `$${e.card.usd.toFixed(2)}` : ""}</td>
                   <td className="row-actions">{tileActions(e.name, e.qty, board)}</td>
@@ -199,7 +229,7 @@ export default function CardsTab({ deck, ops }: { deck: Deck; ops: DeckOps }) {
 
   return (
     <div className={`cards-tab ${selected ? "with-detail" : ""}`}>
-      <div className="cards-main">
+      <div className="cards-main" style={{ "--scale": effScale } as React.CSSProperties}>
         <div className="toolbar">
           <div className="add-box">
             <CardNameInput value={addName} onChange={setAddName} onSubmit={submitAdd} placeholder="Add a card… (Enter)" />
@@ -219,6 +249,20 @@ export default function CardsTab({ deck, ops }: { deck: Deck; ops: DeckOps }) {
             <button className={view === "text" ? "active" : ""} onClick={() => setView("text")} title="Compact multi-column list: name and mana cost">Text</button>
             <button className={view === "list" ? "active" : ""} onClick={() => setView("list")}>List</button>
           </div>
+          <label className="scale" title={`Size of the ${view === "grid" ? "Art" : view === "text" ? "Text" : "List"} view (each view remembers its own)`}>
+            Size
+            <input
+              type="range"
+              min={SCALE_MIN}
+              max={SCALE_MAX}
+              step={0.05}
+              value={scale}
+              onChange={(e) => setScale(Number(e.target.value))}
+              aria-label="Card size"
+            />
+            <span className="scale-val">{Math.round(scale * 100)}%</span>
+            <button className="btn small" onClick={() => setScale(1)} disabled={scale === 1} title="Reset to 100%">Reset</button>
+          </label>
         </div>
 
         {deck.not_found && deck.not_found.length > 0 && (
