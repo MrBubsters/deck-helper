@@ -188,6 +188,22 @@ def cmd_deck(a):
         return emit(d.history[-a.n:])
     if s == "oracle":
         return emit(service.deck_oracle(d.slug))
+    if s == "combos":
+        res = service.combos(d.slug, almost_limit=a.limit)
+        if not a.brief:
+            return emit(res)
+        est = res["bracket_estimate"]
+        print(f"Commander Spellbook estimate: {est.get('label')}  |  {len(res['included'])} combo(s) in deck, "
+              f"{res['almost_total']} one card away")
+        for c in res["included"]:
+            flags = [k for k, v in c.get("flags", {}).items() if v is True and k != "relevant"]
+            print(f"  IN  {' + '.join(x['name'] for x in c['cards'])}  ->  {'; '.join(c['produces'][:3])}"
+                  + (f"  [{', '.join(flags)}]" if flags else "") + f"  {c['url']}")
+        for c in res["maybeboard_completes"]:
+            print(f"  MAYBE completes: {' + '.join(x['name'] for x in c['cards'])}  ->  {'; '.join(c['produces'][:2])}")
+        for c in res["almost"]:
+            print(f"  +1  add {', '.join(c['missing'])}: {' + '.join(x['name'] for x in c['cards'])}  ->  {'; '.join(c['produces'][:2])}")
+        return
     if s == "blocks":
         return emit(service.get_blocks(d.slug))
     if s == "block":
@@ -327,6 +343,8 @@ def build_parser() -> argparse.ArgumentParser:
     x = ds.add_parser("diff"); x.add_argument("deck")
     x = ds.add_parser("history"); x.add_argument("deck"); x.add_argument("-n", type=int, default=20)
     x = ds.add_parser("oracle", help="Compact oracle text of every card in the deck"); x.add_argument("deck")
+    x = ds.add_parser("combos", help="Combos in the deck and one card away (Commander Spellbook)")
+    x.add_argument("deck"); x.add_argument("--limit", type=int, default=15); x.add_argument("--brief", action="store_true")
     x = ds.add_parser("blocks", help="Show the deck's blocks (overlapping goal groups) and untagged cards"); x.add_argument("deck")
     x = ds.add_parser("block", help="Create/edit/delete one block")
     x.add_argument("deck"); x.add_argument("name"); x.add_argument("--purpose"); x.add_argument("--rename")

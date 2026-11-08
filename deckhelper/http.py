@@ -28,6 +28,7 @@ _RATE = {
     "json.edhrec.com": 0.25,
     "api2.moxfield.com": 1.0,
     "archidekt.com": 1.0,
+    "backend.commanderspellbook.com": 0.5,
 }
 _last: dict[str, float] = {}
 _lock = threading.Lock()

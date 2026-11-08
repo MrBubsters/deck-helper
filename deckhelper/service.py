@@ -6,7 +6,8 @@ This is the product's API surface; the three front ends are thin wrappers over i
 
 from __future__ import annotations
 
-from . import analysis, archidekt, edhrec, moxfield, recommend, scryfall
+from . import analysis, archidekt, edhrec, moxfield, recommend, scryfall, spellbook
+from .http import HttpError
 from .deck import BOARDS, Deck, boards_with_commanders, diff_boards, slugify
 
 
@@ -398,6 +399,43 @@ def deck_oracle(ref: str, max_text: int = 350) -> dict:
         qty = d.boards["mainboard"].get(n, 1)
         lines.append(f"{qty}x {n}{tag} | {c.get('mana_cost') or '-'} | {c.get('type_line')} | {text}")
     return {"deck": d.slug, "notes": d.notes, "cards": lines, "not_found": missing}
+
+
+# ---------------- combos (Commander Spellbook) ----------------
+
+def combos(ref: str, almost_limit: int = 40) -> dict:
+    """Combos in the deck (mainboard + commanders), near-misses, and Spellbook's bracket estimate.
+
+    - included: every combo whose pieces are all in the deck, with power flags (two-card, lock, extra turns...)
+    - maybeboard_completes: near-misses where every missing piece is already on the maybeboard
+      (promoting those cards would add a combo, possibly by accident)
+    - almost: combos one card away, most popular first
+    """
+    d = _load(ref)
+    main = dict(d.boards["mainboard"])
+    found = spellbook.find_combos(list(d.commanders), main)
+    try:
+        est = spellbook.estimate_bracket(list(d.commanders), main)
+    except HttpError:
+        est = {"tag": None, "label": None, "combo_flags": {}}
+    flags = est.pop("combo_flags", {})
+    for c in found["included"]:
+        c["flags"] = flags.get(c["id"], {})
+    maybe = set(d.boards["maybeboard"])
+    almost = sorted(found["almost"], key=lambda c: -c["popularity"])
+    completes = [c for c in almost if c["missing"] and all(m in maybe for m in c["missing"])]
+    return {
+        "deck": d.slug,
+        "identity": found["identity"],
+        "bracket_estimate": est,
+        # most dangerous first: two-card combos, then ones that win the game, then fewest pieces
+        "included": sorted(found["included"], key=lambda c: (not c["flags"].get("two_card"), not c["wins"], len(c["cards"]))),
+        "maybeboard_completes": completes,
+        "almost": [c for c in almost if c not in completes][:almost_limit],
+        "almost_total": len(almost),
+        "almost_other_colors": found["almost_other_colors"],
+        "source": {"name": "Commander Spellbook", "url": spellbook.SITE},
+    }
 
 
 def history(ref: str, n: int = 20) -> list[dict]:

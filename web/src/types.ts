@@ -145,3 +145,53 @@ export type Role = (typeof ROLES)[number];
 export const ROLE_TARGETS: Record<string, [number, number]> = {
   land: [35, 38], ramp: [10, 12], draw: [10, 12], removal: [8, 12], wipe: [2, 4],
 };
+
+export interface ComboCard {
+  name: string;
+  image?: string | null;
+  zones: string[];
+  must_be_commander: boolean;
+  state: string;
+  in_deck: boolean;
+}
+
+export interface ComboFlags {
+  two_card?: boolean;
+  arguably_two_card?: boolean;
+  speed?: number;
+  lock?: boolean;
+  extra_turns?: boolean;
+  mass_land_denial?: boolean;
+  skip_turns?: boolean;
+  controls_opponents?: boolean;
+  relevant?: boolean;
+}
+
+export interface Combo {
+  id: string;
+  url: string;
+  cards: ComboCard[];
+  missing: string[];
+  requires: string[];
+  produces: string[];
+  wins: boolean;
+  infinite: boolean;
+  prerequisites: string[];
+  steps: string[];
+  mana_needed: string;
+  popularity: number;
+  bracket?: string;
+  flags?: ComboFlags;
+}
+
+export interface CombosResult {
+  deck: string;
+  identity: string;
+  bracket_estimate: { tag: string | null; label: string | null; game_changers?: string[]; mass_land_denial?: string[]; extra_turns?: string[]; banned?: string[] };
+  included: Combo[];
+  maybeboard_completes: Combo[];
+  almost: Combo[];
+  almost_total: number;
+  almost_other_colors: number;
+  source: { name: string; url: string };
+}

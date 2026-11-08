@@ -118,6 +118,11 @@ def deck_text(slug: str, maybe: bool = True, tags: bool = False):
     return service.deck_text(slug, include_maybe=maybe, tags=tags)
 
 
+@app.get("/api/decks/{slug}/combos")
+def deck_combos(slug: str, almost_limit: int = 40):
+    return service.combos(slug, almost_limit=almost_limit)
+
+
 @app.get("/api/decks/{slug}/blocks")
 def get_blocks(slug: str):
     return service.get_blocks(slug)
