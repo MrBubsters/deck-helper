@@ -6,32 +6,19 @@ How to get deck-helper running from a fresh clone, and how the pieces fit togeth
 
 | Tool | Version | Used for |
 |---|---|---|
-| Python | 3.10+ (3.12 tested) | core library, CLI, MCP server, web API |
-| Node.js + npm | Node 20+ (24 tested) | building the web UI |
+| Node.js + npm | Node 22.18+ (24 tested) | everything: runs TypeScript directly (type stripping), `node:sqlite`, `node --test` |
 | git | any recent | |
 
-On Debian/Ubuntu, `python3 -m venv` needs the `python3-venv` package (`sudo apt install python3-venv`).
-
-The core library (`deckhelper/` minus `web/` and `mcp_server.py`) uses only the Python standard library.
-The MCP server, web API and in-app agent need the optional extras installed below.
+There is no build step for the backend: Node runs the `.ts` files as-is. Only the web UI is bundled (Vite).
 
 ## 1. Clone and install
 
 ```bash
 git clone git@github.com:MrBubsters/deck-helper.git   # or https://github.com/MrBubsters/deck-helper.git
 cd deck-helper
-
-# Python: virtualenv + editable install with all extras (mcp, fastapi, uvicorn, anthropic)
-python3 -m venv .venv
-.venv/bin/pip install -e ".[mcp,web]"
-
-# Web UI
-cd web && npm install && cd ..
+npm install          # one install for the whole workspace
+npm run build        # builds the web UI into apps/web/dist
 ```
-
-An editable install (`-e`) means Python changes take effect on the next run without reinstalling.
-It also puts three commands in `.venv/bin/`: `dh`, `dh-mcp`, `dh-web`. (`./dh` in the repo root runs the
-CLI with your system Python and needs no install.)
 
 ## 2. Configure (optional)
 
@@ -47,40 +34,31 @@ cp .env.example ~/.config/deck-helper/.env    # or ./.env in the repo root; both
 | `DECKHELPER_DECKS_DIR`, `DECKHELPER_CACHE_DIR` | moving data | Defaults: `~/.local/share/deck-helper/decks`, `~/.cache/deck-helper`. |
 | `MOXFIELD_USER_AGENT` | Moxfield read API | Only with a User-Agent approved by Moxfield support. Never spoof a browser UA. |
 
-`./dh paths` prints where decks, cache and config resolve to.
-
-**Never commit `.env`.** It is git-ignored; keep it that way.
+`./dh paths` prints where decks, cache and config resolve to. **Never commit `.env`** (it is git-ignored).
 
 ## 3. Run it
 
-Two processes in development, so both Python and the UI hot-reload:
-
 ```bash
-# terminal 1: API on :8787, restarts on Python changes
-.venv/bin/dh-web --no-browser --reload
-
-# terminal 2: UI on :5173 with hot reload; /api is proxied to :8787
-cd web && npm run dev
+npm run web                               # http://127.0.0.1:8787 (serves the built UI + API)
+npm run web -- --host 0.0.0.0             # reachable from your phone on the same network (no login!)
 ```
 
-Open http://localhost:5173.
-
-For a production-style single process, build the UI into the Python package and let `dh-web` serve it:
+UI development, two terminals, both hot-reloading:
 
 ```bash
-cd web && npm run build && cd ..     # writes deckhelper/web/static/ (git-ignored)
-.venv/bin/dh-web                      # http://127.0.0.1:8787, opens a browser
+npm run dev:server -w @deck-helper/web    # API on :8787, restarts on server/core changes
+npm run dev                               # Vite on :5173, proxies /api to :8787
 ```
 
-API docs (OpenAPI/Swagger) are at http://127.0.0.1:8787/api/docs.
-
-### MCP server
+MCP server:
 
 ```bash
-.venv/bin/dh-mcp                      # stdio, for Claude Desktop / Claude Code
-.venv/bin/dh-mcp --http --port 8765   # streamable HTTP
-claude mcp add deck-helper -- "$PWD/.venv/bin/dh-mcp"
+npm run mcp                                           # stdio
+node packages/mcp/src/main.ts --http --port 8765      # streamable HTTP at /mcp
+claude mcp add deck-helper -- node "$PWD/packages/mcp/src/main.ts"
 ```
+
+CLI: `./dh --help` (the shim works from any directory; `npm link -w @deck-helper/cli` puts `dh` on your PATH).
 
 ### Working on a throwaway deck store
 
@@ -88,76 +66,46 @@ Point the app at a scratch directory so experiments don't touch your real decks:
 
 ```bash
 mkdir -p .devdata/decks          # git-ignored
-DECKHELPER_DECKS_DIR=$PWD/.devdata/decks .venv/bin/dh-web --no-browser --reload
+DECKHELPER_DECKS_DIR=$PWD/.devdata/decks npm run web -- --no-browser
 ```
 
 ## 4. Tests and checks
 
 ```bash
-.venv/bin/python -m unittest discover tests   # all tests, offline (network and Claude API are stubbed)
-python3 -m unittest discover tests            # stdlib-only run; agent tests skip without the extras
-cd web && npm run build                       # TypeScript type-check + production build
+npm test             # every package, offline (HTTP and the Claude API are faked)
+npm run typecheck    # strict TypeScript, all packages
+npm run build        # UI bundle
 ```
 
-Run all three before pushing.
-
-## TypeScript port (in progress)
-
-The backend is being ported to TypeScript in stages (see `docs/ROADMAP.md`). Until it reaches parity, the
-Python package is what `dh`, `dh-mcp` and `dh-web` run. The TypeScript code lives in an npm workspace:
-
-```bash
-npm install                         # repo root: installs the workspace (TypeScript + Node types only)
-npm test                            # runs packages/*/test with node --test (no build step)
-npm run typecheck
-```
-
-The TypeScript web app (`apps/web`: React UI + Hono API + in-app agent) and MCP server (`packages/mcp`) are
-complete and can already replace the Python ones:
-
-```bash
-npm install && npm run build        # repo root: install the workspace, build the UI into apps/web/dist
-npm run web                         # dh-web on http://127.0.0.1:8787 (add -- --host 0.0.0.0 for your phone)
-npm run dev:server -w @deck-helper/web   # API with auto-restart on :8787   } UI development:
-npm run dev                              # Vite on :5173 (proxies /api)    } two terminals
-```
-
-MCP server:
-
-```bash
-node packages/mcp/src/main.ts                      # stdio
-node packages/mcp/src/main.ts --http --port 8765   # streamable HTTP at /mcp
-claude mcp add deck-helper -- node "$PWD/packages/mcp/src/main.ts"
-```
-
-`packages/core` has no runtime dependencies: Node >= 22.18 runs the `.ts` files directly, `node:sqlite`
-backs the HTTP cache, and `node --test` runs the tests. It reads and writes the same deck JSON as the
-Python version (byte-identical; see `packages/core/test/fixtures`), so both can share a deck folder.
+Run all three before pushing. Tests use `node --test`; a single package: `npm test -w @deck-helper/core`.
 
 ## How the code fits together
 
 ```
-deckhelper/service.py      every operation, as plain functions returning dicts  <- add features here first
-  ├─ cli.py                `dh`      (JSON output for agents, see CLAUDE.md)
-  ├─ mcp_server.py         `dh-mcp`  (MCP tools; also the tool registry the in-app agent uses)
-  └─ web/app.py            `dh-web`  (FastAPI JSON API + serves the built UI)
-       └─ web/agent.py     in-app agent: Claude tool loop over the MCP tools, streamed to the browser (SSE)
-web/src/                   React + TypeScript UI (Vite)
+packages/core/src/          @deck-helper/core: no runtime dependencies
+  scryfall, edhrec, spellbook, archidekt, moxfield   data clients (http.ts: rate limits + SQLite cache)
+  deck.ts                   deck files (JSON), text import/export, blocks, history, diff
+  analysis.ts, recommend.ts roles/curve/issues; candidate pool + scoring
+  service.ts                every operation as a plain async function   <- add features here first
+  tools.ts, schema.ts       the tool registry: each agent tool defined once (JSON Schema + handler)
+packages/cli/               dh        (JSON output for agents, see CLAUDE.md)
+packages/mcp/               dh-mcp    (publishes core's tools over MCP)
+apps/web/
+  src/                      React UI (types come from core, type-only)
+  server/app.ts             dh-web    (Hono JSON API + the built UI)
+  server/agent.ts           in-app agent: Claude tool loop over core's tools, SSE to the browser
 ```
 
-Data sources: `scryfall.py` (cards, images, prices), `edhrec.py` (synergy, themes), `archidekt.py`
-(read-only import), `moxfield.py` (text publish plan). HTTP goes through `http.py` (per-host rate limits,
-thread-safe SQLite cache). Decks are JSON files written by `deck.py` (atomic saves; `schema` field).
-
-Adding a feature usually means: a function in `service.py` -> an MCP tool in `mcp_server.py` (the in-app
-agent gets it automatically) -> a route in `web/app.py` -> UI in `web/src/` -> a test in `tests/`.
+Adding a feature usually means: a function in `service.ts` → a tool in `tools.ts` (the MCP server **and** the
+in-app agent get it automatically) → a route in `apps/web/server/app.ts` → UI in `apps/web/src/` → a CLI command
+if agents need it → tests next to each.
 
 ## Troubleshooting
 
 | Symptom | Fix |
 |---|---|
-| `dh-web` says "UI not built" | `cd web && npm run build`, or use `npm run dev` on :5173. |
+| `dh-web` says "UI not built" | `npm run build`, or use `npm run dev` on :5173. |
 | Agent panel: "isn't configured" | Set `ANTHROPIC_API_KEY`, restart `dh-web`. |
-| Card data looks stale | `./dh cache clear` |
+| Card data looks stale | `./dh cache` (clears the HTTP cache) |
 | Moxfield returns 403 | Expected without an approved User-Agent: use text export/import (see README). |
-| `ModuleNotFoundError: mcp` / `fastapi` | You're on system Python; use `.venv/bin/...` or reinstall with `.[mcp,web]`. |
+| `SyntaxError` / "Unknown file extension .ts" | Node is too old; deck-helper needs Node 22.18+. |

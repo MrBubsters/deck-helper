@@ -1,71 +1,75 @@
 # deck-helper
 
-Commander deckbuilding with card data from Scryfall and synergy data from EDHREC. Three ways in, one engine:
+Commander deckbuilding with card data from Scryfall, synergy data from EDHREC and combos from Commander
+Spellbook. Three ways in, one engine:
 
-- **`dh`**: the CLI an agent drives (JSON out). `CLAUDE.md` is its operating manual.
-- **`dh-mcp`**: an MCP server so Claude Desktop, Claude Code or any MCP client can build and edit decks.
-- **`dh-web`**: a local web app with card art for editing decks by hand.
+- **`dh`**: the command line an agent drives (JSON out). `CLAUDE.md` is its operating manual.
+- **`dh-mcp`**: an MCP server, so Claude Desktop, Claude Code or any MCP client can build and edit decks.
+- **`dh-web`**: a local web app with card art for editing decks by hand, plus an in-app agent.
 
-Decks are stored locally (`decks/<slug>.json`) with full history and the reason for every change. Moxfield and
-Archidekt are import sources and publish targets, not the database: no deck host has a supported write API
-(see `docs/ROADMAP.md` for the research).
+Decks are stored locally with full history and the reason for every change. Moxfield and Archidekt are import
+sources and publish targets, not the database: no deck host has a supported write API (see `docs/ROADMAP.md`).
 
 ## Install
 
+Needs Node.js 22.18 or newer (24 recommended). TypeScript runs directly; there is no build step except for the UI.
+
 ```bash
-python3 -m venv .venv && .venv/bin/pip install -e ".[mcp,web]"   # core is stdlib-only; extras add mcp + fastapi
-cd web && npm install && npm run build && cd ..                  # builds the UI into deckhelper/web/static
+git clone git@github.com:MrBubsters/deck-helper.git && cd deck-helper
+npm install
+npm run build          # builds the web UI
 ```
 
 ## Use
 
 ```bash
-.venv/bin/dh-web                     # opens http://127.0.0.1:8787
-.venv/bin/dh deck import-url https://archidekt.com/decks/123456/my-deck
+npm run web                                     # web app on http://127.0.0.1:8787
+./dh deck import-url https://archidekt.com/decks/123456/my-deck
 ./dh recommend --deck my-deck --role draw --no-lands --brief
 ./dh deck analyze my-deck
+./dh deck combos my-deck --brief
 ```
 
-Moxfield: export the deck as text (Export → copy), then `./dh deck import - --name "Deck" --moxfield-id <url>`
-with the text on stdin, or use **Paste list** in the web app. To publish, copy the decklist from the Publish tab
-(or `./dh mox push <deck>`) into Moxfield's Bulk Edit.
+Moxfield: export the deck as text (Export → copy), then `./dh deck import - --name "Deck" --moxfield-id <url>` with
+the text on stdin, or use **Paste list** in the web app. To publish, copy the decklist from the Publish tab
+(or `./dh mox push <deck> --text-only`) into Moxfield's Bulk Edit.
 
 ### MCP server
 
-Claude Desktop (`claude_desktop_config.json`) or Claude Code (`claude mcp add`):
+```bash
+claude mcp add deck-helper -- node /path/to/deck-helper/packages/mcp/src/main.ts
+```
+
+Claude Desktop (`claude_desktop_config.json`):
 
 ```json
-{ "mcpServers": { "deck-helper": { "command": "/path/to/deck-helper/.venv/bin/dh-mcp" } } }
+{ "mcpServers": { "deck-helper": { "command": "node", "args": ["/path/to/deck-helper/packages/mcp/src/main.ts"] } } }
 ```
 
-```bash
-claude mcp add deck-helper -- /path/to/deck-helper/.venv/bin/dh-mcp
-```
+`--http --port 8765` serves streamable HTTP at `/mcp` instead of stdio.
 
 ### Where your data lives
 
 Decks: `~/.local/share/deck-helper/decks`, cache: `~/.cache/deck-helper`, config: `~/.config/deck-helper`
-(XDG variables respected). Override with `DECKHELPER_DECKS_DIR` / `DECKHELPER_CACHE_DIR`. `dh paths` prints them.
+(XDG variables respected). Override with `DECKHELPER_DECKS_DIR` / `DECKHELPER_CACHE_DIR`; `./dh paths` prints them.
 `.env` is read from the repo root and from `~/.config/deck-helper/.env`.
 
 ### In-app agent
 
-The web app has an **Agent** panel that drives the same tools as the MCP server. It defaults to Claude Sonnet 5.5;
-a picker in the panel switches to Haiku 5.5 (cheapest) or Opus 5.5 (strongest) per message
-(`DECKHELPER_MODEL` / `DECKHELPER_EFFORT` change the defaults). It needs Claude API credentials: put `ANTHROPIC_API_KEY=...`
-in `~/.config/deck-helper/.env` (or export it), then restart `dh-web`. Every edit the agent makes is logged in the
-deck's history with its reason. Server-side refusal fallbacks are enabled by default.
+The web app's **Agent** panel uses the same tools as the MCP server. It defaults to Claude Sonnet 5.5; the panel
+can switch to Haiku 5.5 (cheapest) or Opus 5.5 (strongest) per message (`DECKHELPER_MODEL` / `DECKHELPER_EFFORT`
+change the defaults). It needs `ANTHROPIC_API_KEY` in `~/.config/deck-helper/.env` (or the environment); restart
+`dh-web` after setting it. Every edit the agent makes is logged in the deck's history with its reason.
 
 ### Development
 
 Full setup guide: [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
 
-
 ```bash
-.venv/bin/dh-web --no-browser --reload      # API on :8787
-cd web && npm run dev                        # UI on :5173, proxies /api to :8787
-python3 -m unittest discover tests           # offline tests
+npm test             # all packages, offline
+npm run typecheck
 ```
 
-Layout: `deckhelper/service.py` is the shared operation layer; `cli.py`, `mcp_server.py` and `web/app.py` are thin
-wrappers over it. Agent skills are in `.claude/skills/`.
+Layout: `packages/core` (data clients, deck store, operations, the shared tool registry) with three thin front
+ends: `packages/cli` (`dh`), `packages/mcp` (`dh-mcp`), `apps/web` (UI + `dh-web`). Agent skills are in
+`.claude/skills/`.

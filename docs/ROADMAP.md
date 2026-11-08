@@ -24,24 +24,20 @@ Do not build sync on reverse-engineered write endpoints: they break and may viol
 ## Architecture
 
 ```
-deckhelper/            core library, stdlib only
-  scryfall.py          card data, images, search (cached, rate-limited)
-  edhrec.py            synergy / inclusion / themes / average decks / combos
-  archidekt.py         read-only import adapter
-  moxfield.py          text-based publish plan (+ optional approved-UA read)
-  deck.py              local deck model, text import/export, history, diff
-  analysis.py          roles, curve, legality
-  recommend.py         candidate pool + scoring
-  service.py           THE API SURFACE: plain functions returning dicts
-  cli.py               `dh`      -> service
-  mcp_server.py        `dh-mcp`  -> service   (extra: mcp)
-  web/app.py           `dh-web`  -> service   (extra: web; serves the built UI)
-web/                   React + TypeScript (Vite) card-art deck editor -> builds into deckhelper/web/static
-.claude/skills/        agent workflows (build-deck, find-cards, sync-moxfield)
+packages/core/       @deck-helper/core, no runtime dependencies
+  scryfall/edhrec/spellbook/archidekt/moxfield   data clients (rate-limited, SQLite-cached)
+  deck.ts            deck files, text import/export, blocks, history, diff
+  analysis.ts, recommend.ts
+  service.ts         THE API SURFACE: plain async functions returning JSON-able data
+  tools.ts           the agent tool registry (one definition per tool)
+packages/cli/        dh       -> service
+packages/mcp/        dh-mcp   -> tools (MCP SDK)
+apps/web/            React UI + Hono server (dh-web) -> service; in-app agent -> tools (Claude SDK)
+.claude/skills/      agent workflows (build-deck, find-cards, sync-moxfield)
 ```
 
-Three front ends, one service layer. An agent working through MCP and a human working in the web app
-edit the same deck files, and every change carries a reason into the deck's history.
+Three front ends, one service layer, one tool registry. An agent working through MCP, the in-app agent and a person
+in the web app edit the same deck files, and every change carries a reason into the deck's history.
 
 ## Status
 
@@ -53,7 +49,7 @@ Done (0.2.0):
   since last sync, mark synced, link hosts), new/import dialog (new, Archidekt URL, pasted text)
 - Archidekt URL import (also `dh deck import-url`)
 - Card images in every Scryfall summary (`images.small/normal/art_crop/back`)
-- Packaging: `pyproject.toml` with `dh`, `dh-mcp`, `dh-web` entry points and `[mcp]`, `[web]` extras
+- Packaging (superseded by the TypeScript port below)
 
 Done (0.2.1):
 - Per-user data directories (XDG) with env overrides, `dh paths`, deck JSON `schema` field
@@ -63,7 +59,7 @@ Done (0.2.1):
 ## TypeScript port
 
 Decided 2026-11-08: move the backend to TypeScript (one language with the UI, shared API types, easier
-packaging; official MCP and Claude SDKs exist for TS). Staged PRs, Python stays the runtime until parity:
+packaging; official MCP and Claude SDKs exist for TS). Done in five stacked PRs (#2-#6); Python removed in the last:
 
 1. Workspace + `packages/core` data clients and deck store (Scryfall, EDHREC, Spellbook, Archidekt,
    Moxfield text plan, deck JSON byte-compatible with Python), tests ported
@@ -94,8 +90,12 @@ packaging; official MCP and Claude SDKs exist for TS). Staged PRs, Python stays 
 ## Running it
 
 ```bash
-python3 -m venv .venv && .venv/bin/pip install -e ".[mcp,web]"
-(cd web && npm install && npm run build)     # builds the UI into deckhelper/web/static
-.venv/bin/dh-web                              # http://127.0.0.1:8787
-.venv/bin/dh-mcp                              # stdio MCP server for Claude Desktop / Claude Code
+npm install && npm run build      # workspace + web UI
+npm run web                        # http://127.0.0.1:8787
+npm run mcp                        # stdio MCP server for Claude Desktop / Claude Code
+./dh --help                        # CLI
 ```
+
+Next packaging step: publish `@deck-helper/*` to npm. Node does not strip types inside `node_modules`, so published
+packages need a small build (tsc with `rewriteRelativeImportExtensions` + `.d.ts`), which also lets the UI drop the
+Node types it currently uses to follow core's types.
