@@ -112,7 +112,17 @@ npm test                            # runs packages/*/test with node --test (no 
 npm run typecheck
 ```
 
-The TypeScript MCP server (`packages/mcp`) is complete and can already replace the Python one:
+The TypeScript web app (`apps/web`: React UI + Hono API + in-app agent) and MCP server (`packages/mcp`) are
+complete and can already replace the Python ones:
+
+```bash
+npm install && npm run build        # repo root: install the workspace, build the UI into apps/web/dist
+npm run web                         # dh-web on http://127.0.0.1:8787 (add -- --host 0.0.0.0 for your phone)
+npm run dev:server -w @deck-helper/web   # API with auto-restart on :8787   } UI development:
+npm run dev                              # Vite on :5173 (proxies /api)    } two terminals
+```
+
+MCP server:
 
 ```bash
 node packages/mcp/src/main.ts                      # stdio

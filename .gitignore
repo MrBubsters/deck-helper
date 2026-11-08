@@ -17,7 +17,7 @@ node_modules/
 *.tsbuildinfo
 
 # web
-web/node_modules/
+apps/web/dist/
 deckhelper/web/static/
 
 # local data (decks live in ~/.local/share/deck-helper by default)

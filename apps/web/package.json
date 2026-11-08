@@ -1,0 +1,37 @@
+{
+  "name": "@deck-helper/web",
+  "private": true,
+  "version": "0.3.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "dev:server": "node --watch server/main.ts --no-browser",
+    "build": "tsc -p tsconfig.json && vite build",
+    "start": "node server/main.ts",
+    "test": "node --test server/test/*.test.ts",
+    "typecheck": "tsc -p tsconfig.json && tsc -p server/tsconfig.json"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.6.0",
+    "@deck-helper/core": "0.3.0",
+    "@fontsource-variable/faustina": "^5.3.0",
+    "@fontsource-variable/inter": "^5.3.0",
+    "@fontsource/spectral": "^5.3.0",
+    "@hono/node-server": "^2.1.6",
+    "hono": "^4.13.17",
+    "mana-font": "^1.18.0",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1"
+  },
+  "devDependencies": {
+    "@types/react": "^18.3.12",
+    "@types/react-dom": "^18.3.1",
+    "@vitejs/plugin-react": "^4.3.4",
+    "typescript": "^5.6.3",
+    "vite": "^6.0.3"
+  },
+  "description": "deck-helper web app: card-art Commander deck editor (React) + local API server and in-app agent (Hono).",
+  "bin": {
+    "dh-web": "./server/main.ts"
+  }
+}

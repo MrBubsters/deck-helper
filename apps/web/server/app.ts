@@ -1,0 +1,185 @@
+/**
+ * Local web app: a JSON API over @deck-helper/core's service layer, the in-app agent (SSE), and the built
+ * React UI (dist/). Routes and response shapes are the same as the earlier Python server.
+ */
+
+import { existsSync, readFileSync, statSync } from "node:fs";
+import { extname, join, normalize, resolve } from "node:path";
+import { Hono, type Context } from "hono";
+import { streamSSE } from "hono/streaming";
+import { BadRequest, HttpError, NotFound, paths, service as svc } from "@deck-helper/core";
+import { Agent, defaultModel } from "./agent.ts";
+
+export const DIST = resolve(import.meta.dirname, "../dist");
+
+const MIME: Record<string, string> = {
+  ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8",
+  ".svg": "image/svg+xml", ".png": "image/png", ".ico": "image/x-icon", ".json": "application/json",
+  ".woff": "font/woff", ".woff2": "font/woff2", ".ttf": "font/ttf", ".eot": "application/vnd.ms-fontobject",
+};
+
+const bool = (v: string | undefined, d: boolean) => (v === undefined ? d : v === "true" || v === "1");
+const int = (v: string | undefined, d: number) => (v === undefined || Number.isNaN(Number(v)) ? d : Number(v));
+const list = (v: string | undefined) => (v ? v.split(",").map((x) => x.trim()).filter(Boolean) : []);
+
+async function body(c: Context): Promise<Record<string, any>> {
+  try {
+    const b = await c.req.json();
+    if (b && typeof b === "object" && !Array.isArray(b)) return b;
+  } catch {
+    /* empty or invalid body */
+  }
+  throw new BadRequest("Expected a JSON object body");
+}
+
+function need(b: Record<string, any>, ...keys: string[]) {
+  for (const k of keys) if (b[k] === undefined || b[k] === null) throw new BadRequest(`Missing field '${k}'`);
+}
+
+export function createApp(agent = new Agent()) {
+  const app = new Hono();
+
+  app.onError((e, c) => {
+    if (e instanceof NotFound) return c.json({ error: "not_found", message: e.message }, 404);
+    if (e instanceof BadRequest) return c.json({ error: "bad_request", message: e.message }, 400);
+    if (e instanceof HttpError) return c.json({ error: "upstream_http", status: e.status, url: e.url }, 502);
+    console.error(e);
+    return c.json({ error: "internal", message: "Internal error (see the server log)" }, 500);
+  });
+
+  // ---------------- cards ----------------
+  app.get("/api/cards", async (c) => c.json(await svc.cards(c.req.query("names") ?? "")));
+  app.get("/api/search", async (c) => c.json({ cards: await svc.search(c.req.query("q") ?? "", int(c.req.query("limit"), 60), c.req.query("order") ?? "edhrec") }));
+  app.get("/api/autocomplete", async (c) => {
+    const q = c.req.query("q") ?? "";
+    return c.json({ names: q.length >= 2 ? await svc.autocomplete(q) : [] });
+  });
+
+  // ---------------- decks ----------------
+  app.get("/api/decks", async (c) => c.json({ decks: await svc.listDecks() }));
+  app.post("/api/decks", async (c) => {
+    const b = await body(c);
+    need(b, "name");
+    return c.json(await svc.createDeck(b.name, { commanders: b.commanders, notes: b.notes ?? "", from_average: !!b.from_average, force: !!b.force }));
+  });
+  app.post("/api/decks/import-text", async (c) => {
+    const b = await body(c);
+    need(b, "text", "name");
+    return c.json(svc.importText(b.text, b.name, { commanders: b.commanders, source_url: b.source_url, force: !!b.force }));
+  });
+  app.post("/api/decks/import-url", async (c) => {
+    const b = await body(c);
+    need(b, "url");
+    return c.json(await svc.importUrl(b.url, { name: b.name, force: !!b.force }));
+  });
+  app.get("/api/decks/:slug", async (c) =>
+    c.json(await svc.getDeck(c.req.param("slug"), { with_cards: bool(c.req.query("cards"), true), history: int(c.req.query("history"), 20) })));
+  app.delete("/api/decks/:slug", (c) => c.json(svc.deleteDeck(c.req.param("slug"))));
+  app.patch("/api/decks/:slug", async (c) => {
+    const slug = c.req.param("slug");
+    const b = await body(c);
+    let out: Record<string, unknown> = {};
+    if ("name" in b) out = { ...out, ...svc.renameDeck(slug, b.name) };
+    if ("notes" in b) out = { ...out, ...svc.setNotes(slug, b.notes, !!b.append) };
+    if ("commanders" in b) out = { ...out, ...(await svc.setCommanders(slug, b.commanders)) };
+    return c.json(out);
+  });
+  app.get("/api/decks/:slug/text", (c) =>
+    c.text(svc.deckText(c.req.param("slug"), { include_maybe: bool(c.req.query("maybe"), true), tags: bool(c.req.query("tags"), false) })));
+  app.get("/api/decks/:slug/combos", async (c) => c.json(await svc.combos(c.req.param("slug"), int(c.req.query("almost_limit"), 40))));
+  app.get("/api/decks/:slug/blocks", (c) => c.json(svc.getBlocks(c.req.param("slug"))));
+  app.post("/api/decks/:slug/blocks", async (c) => {
+    const b = await body(c);
+    need(b, "name");
+    return c.json(svc.editBlock(c.req.param("slug"), b.name, { purpose: b.purpose, rename: b.rename, add: b.add, remove: b.remove, accept: b.accept }));
+  });
+  app.delete("/api/decks/:slug/blocks/:name", (c) => c.json(svc.deleteBlock(c.req.param("slug"), c.req.param("name"))));
+  app.post("/api/decks/:slug/blocks/review", async (c) => {
+    const b = await body(c).catch(() => ({}) as Record<string, any>);
+    return c.json(svc.reviewSuggestions(c.req.param("slug"), { accept: b.accept, dismiss_rest: !!b.dismiss_rest }));
+  });
+  app.post("/api/decks/:slug/cards", async (c) => {
+    const b = await body(c);
+    need(b, "names");
+    return c.json(await svc.addCards(c.req.param("slug"), b.names, { board: b.board ?? "mainboard", reason: b.reason ?? "" }));
+  });
+  app.post("/api/decks/:slug/cards/remove", async (c) => {
+    const b = await body(c);
+    need(b, "names");
+    return c.json(svc.removeCards(c.req.param("slug"), b.names, { board: b.board ?? "mainboard", reason: b.reason ?? "" }));
+  });
+  app.post("/api/decks/:slug/cards/move", async (c) => {
+    const b = await body(c);
+    need(b, "names");
+    return c.json(svc.moveCards(c.req.param("slug"), b.names, { src: b.src ?? "maybeboard", dst: b.dst ?? "mainboard", reason: b.reason ?? "" }));
+  });
+  app.put("/api/decks/:slug/cards/qty", async (c) => {
+    const b = await body(c);
+    need(b, "name", "qty");
+    return c.json(await svc.setQuantity(c.req.param("slug"), b.name, Number(b.qty), { board: b.board ?? "mainboard", reason: b.reason ?? "" }));
+  });
+  app.get("/api/decks/:slug/analyze", async (c) => c.json(await svc.analyze(c.req.param("slug"), bool(c.req.query("role_cards"), true))));
+  app.get("/api/decks/:slug/history", (c) => c.json({ history: svc.history(c.req.param("slug"), int(c.req.query("n"), 50)) }));
+  app.get("/api/decks/:slug/publish", (c) => {
+    const slug = c.req.param("slug");
+    return c.json({ ...svc.publishPlan(slug), diff: svc.diff(slug) });
+  });
+  app.post("/api/decks/:slug/mark-synced", (c) => c.json(svc.markSynced(c.req.param("slug"))));
+  app.post("/api/decks/:slug/link", async (c) => {
+    const b = await body(c);
+    need(b, "url");
+    return c.json(svc.linkSource(c.req.param("slug"), b.url));
+  });
+
+  // ---------------- recommendations / EDHREC ----------------
+  app.post("/api/recommend", async (c) => {
+    const b = await body(c);
+    return c.json(await svc.recommendCards({
+      deck: b.deck, commanders: b.commanders, colors: b.colors, themes: b.themes, queries: b.queries, roles: b.roles, types: b.types,
+      text: b.text, max_usd: b.max_usd, no_game_changers: !!b.no_game_changers, new_only: !!b.new_only, since: b.since,
+      include_lands: b.include_lands ?? true, budget_page: b.budget_page, limit: Number(b.limit ?? 40), with_text: true,
+    }));
+  });
+  app.get("/api/commanders", async (c) =>
+    c.json(await svc.findCommanders({ text: c.req.query("text"), colors: c.req.query("colors"), theme: c.req.query("theme"), limit: int(c.req.query("limit"), 25) })));
+  app.get("/api/edhrec/commander", async (c) =>
+    c.json(await svc.edhrecCommander(list(c.req.query("names")), { theme: c.req.query("theme"), budget: c.req.query("budget"), per_list: int(c.req.query("per_list"), 15) })));
+  app.get("/api/edhrec/themes", async (c) => c.json({ themes: await svc.edhrecThemes(int(c.req.query("limit"), 500)) }));
+  app.get("/api/edhrec/combos", async (c) => c.json({ combos: await svc.edhrecCombos(list(c.req.query("names")), int(c.req.query("limit"), 20)) }));
+
+  // ---------------- agent ----------------
+  app.get("/api/config", async (c) => c.json({ ...paths(), agent_model: defaultModel(), agent: await agent.status() }));
+  app.post("/api/agent/sessions", async (c) => {
+    const st = await agent.status();
+    if (!st.available) return c.json({ error: "agent_unavailable", detail: st.reason ?? "agent unavailable" }, 503);
+    const b = await body(c).catch(() => ({}) as Record<string, any>);
+    const s = agent.newSession(b.deck ?? null);
+    return c.json({ id: s.id, deck: s.deck, model: defaultModel() });
+  });
+  app.post("/api/agent/sessions/:sid/messages", async (c) => {
+    const sid = c.req.param("sid");
+    agent.get(sid); // 404 before streaming starts
+    const b = await body(c);
+    const text = String(b.text ?? "").trim();
+    if (!text) throw new BadRequest("empty message");
+    c.header("Cache-Control", "no-cache");
+    c.header("X-Accel-Buffering", "no");
+    return streamSSE(c, async (stream) => {
+      for await (const ev of agent.chat(sid, text, b.model)) await stream.writeSSE({ data: JSON.stringify(ev) });
+    });
+  });
+
+  // ---------------- UI (built React app) ----------------
+  app.get("*", (c) => {
+    if (c.req.path.startsWith("/api/")) return c.json({ error: "not_found", message: `No route ${c.req.path}` }, 404);
+    if (!existsSync(join(DIST, "index.html")))
+      return c.text("UI not built. Run `npm run build` (repo root), or use `npm run dev` for the dev server on :5173.", 503);
+    const file = normalize(join(DIST, decodeURIComponent(c.req.path)));
+    const target = file.startsWith(DIST) && existsSync(file) && statSync(file).isFile() ? file : join(DIST, "index.html");
+    const ext = extname(target);
+    if (target.includes(`${DIST}/assets/`)) c.header("Cache-Control", "public, max-age=31536000, immutable");
+    return c.body(readFileSync(target), 200, { "Content-Type": MIME[ext] ?? "application/octet-stream" });
+  });
+
+  return app;
+}

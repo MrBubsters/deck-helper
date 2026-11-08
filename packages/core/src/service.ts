@@ -7,7 +7,7 @@
 import { existsSync, unlinkSync } from "node:fs";
 import * as analysis from "./analysis.ts";
 import * as archidekt from "./archidekt.ts";
-import { BOARDS, type Board, type Block, Deck, DeckNotFound, diffBoards } from "./deck.ts";
+import { BOARDS, type Board, type Block, Deck, type DeckFile, DeckNotFound, diffBoards } from "./deck.ts";
 import * as edhrec from "./edhrec.ts";
 import { HttpError } from "./http.ts";
 import * as moxfield from "./moxfield.ts";
@@ -75,11 +75,19 @@ export async function listDecks() {
   });
 }
 
-export async function getDeck(ref: string, opts: { with_cards?: boolean; history?: number } = {}) {
+/** A deck as the API returns it: the deck file without the sync snapshot, plus slug/count and optional card data. */
+export type DeckView = Omit<DeckFile, "remote"> & {
+  slug: string;
+  card_count: number;
+  cards?: Record<string, scryfall.CardSummary>;
+  not_found?: string[];
+};
+
+export async function getDeck(ref: string, opts: { with_cards?: boolean; history?: number } = {}): Promise<DeckView> {
   const { with_cards = false, history = 10 } = opts;
   const d = load(ref);
   const { remote: _remote, ...json } = d.toJSON();
-  const out: Record<string, unknown> = { ...json, slug: d.slug, card_count: d.count(), history: history ? d.history.slice(-history) : [] };
+  const out: DeckView = { ...json, slug: d.slug, card_count: d.count(), history: history ? d.history.slice(-history) : [] };
   if (with_cards) {
     const { found, missing } = await scryfall.collection(d.allNames());
     out.cards = found; // keyed by the name as it appears in the boards
