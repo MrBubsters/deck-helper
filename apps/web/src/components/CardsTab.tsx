@@ -8,6 +8,9 @@ import CardTile from "./CardTile";
 import CardDetail from "./CardDetail";
 import CardNameInput from "./CardNameInput";
 
+/** Rows kept together with a group's header in the text view so a header is never stranded at a column's foot. */
+const TEXT_HEAD_ROWS = 3;
+
 type Group = { type: string; entries: { name: string; qty: number; card?: Card }[] };
 
 function groupBoard(deck: Deck, board: Board): Group[] {
@@ -84,7 +87,7 @@ export default function CardsTab({ deck, ops }: { deck: Deck; ops: DeckOps }) {
   const [selected, setSelected] = useState<{ name: string; board: Board | "commanders" } | null>(null);
   const [addName, setAddName] = useState("");
   const [addBoard, setAddBoard] = useState<Board>("mainboard");
-  const [view, setView] = useState<"grid" | "list">("grid");
+  const [view, setView] = useState<"grid" | "list" | "text">("grid");
   const [groupBy, setGroupBy] = useState<"type" | "block">("type");
 
   const main = useMemo(() => (groupBy === "block" ? groupByBlock(deck) : groupBoard(deck, "mainboard")), [deck, groupBy]);
@@ -116,8 +119,48 @@ export default function CardsTab({ deck, ops }: { deck: Deck; ops: DeckOps }) {
     </>
   );
 
+  /** Text view: name + cost rows flowing through CSS columns (like Moxfield's text view). */
+  const textRow = (e: Group["entries"][number], board: Board | "commanders") => (
+    <div
+      key={e.name}
+      className={`text-row ${selected?.name === e.name ? "active" : ""}`}
+      title={e.name}
+      onClick={() => setSelected({ name: e.name, board })}
+    >
+      <span className="qty">{e.qty}</span>
+      <span className="name">{e.name}</span>
+      <ManaCost cost={e.card?.mana_cost} size={12} />
+    </div>
+  );
+
+  const renderTextGroups = (groups: Group[], board: Board, commanders?: Group) => {
+    const sections: { g: Group; board: Board | "commanders" }[] = groups.map((g) => ({ g, board }));
+    if (commanders?.entries.length) sections.unshift({ g: commanders, board: "commanders" });
+    return (
+      <div className="text-cols">
+        {sections.map(({ g, board }) => (
+          <section key={`${board}:${g.type}`} className="text-group">
+            {/* The header and its first rows never split across a column break; the rest of the group may flow on. */}
+            <div className="text-group-head">
+              <h4>
+                {g.type} <span className="muted">{g.entries.reduce((s, e) => s + e.qty, 0)}</span>
+              </h4>
+              {g.entries.slice(0, TEXT_HEAD_ROWS).map((e) => textRow(e, board))}
+            </div>
+            {g.entries.slice(TEXT_HEAD_ROWS).map((e) => textRow(e, board))}
+          </section>
+        ))}
+      </div>
+    );
+  };
+
+  const commanderGroup: Group = {
+    type: "Commander",
+    entries: deck.commanders.map((c) => ({ name: c, qty: 1, card: deck.cards?.[c] })),
+  };
+
   const renderGroups = (groups: Group[], board: Board) =>
-    groups.map((g) => (
+    view === "text" ? renderTextGroups(groups, board) : groups.map((g) => (
       <section key={g.type} className="group">
         <h4>
           {g.type} <span className="muted">{g.entries.reduce((s, e) => s + e.qty, 0)}</span>
@@ -174,6 +217,7 @@ export default function CardsTab({ deck, ops }: { deck: Deck; ops: DeckOps }) {
           <div className="seg">
             <button className={view === "grid" ? "active" : ""} onClick={() => setView("grid")}>Art</button>
             <button className={view === "list" ? "active" : ""} onClick={() => setView("list")}>List</button>
+            <button className={view === "text" ? "active" : ""} onClick={() => setView("text")} title="Compact multi-column list: name and mana cost">Text</button>
           </div>
         </div>
 
@@ -194,7 +238,7 @@ export default function CardsTab({ deck, ops }: { deck: Deck; ops: DeckOps }) {
           </div>
         )}
 
-        {deck.commanders.length > 0 && (
+        {view !== "text" && deck.commanders.length > 0 && (
           <section className="group">
             <h4>Commander</h4>
             <div className="grid">
@@ -205,7 +249,7 @@ export default function CardsTab({ deck, ops }: { deck: Deck; ops: DeckOps }) {
           </section>
         )}
 
-        {renderGroups(main, "mainboard")}
+        {view === "text" ? renderTextGroups(main, "mainboard", commanderGroup) : renderGroups(main, "mainboard")}
 
         {maybe.length > 0 && (
           <div className="board-split">

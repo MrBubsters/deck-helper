@@ -351,6 +351,22 @@ input[type="checkbox"] { accent-color: var(--accent); width: 15px; height: 15px;
 .list .row-actions { white-space: nowrap; text-align: right; opacity: 0; }
 .list tr:hover .row-actions { opacity: 1; }
 .row-actions button { margin-left: 0.2rem; }
+/* Text view: dense name + cost rows in CSS columns, so a whole deck fits on a laptop screen without scrolling. */
+.text-cols { column-width: 14.5rem; column-gap: 1.6rem; column-rule: 1px solid var(--line); padding: 0 1.25rem 0.8rem; }
+.board-split .text-cols { padding-top: 0.2rem; }
+.text-group { padding-bottom: 0.45rem; }
+.text-group-head { break-inside: avoid; }
+.text-group h4 { margin: 0 0 0.15rem; padding-top: 0.35rem; font-size: 0.66rem; letter-spacing: 0.12em; }
+.text-group h4::after { content: ""; flex: 1; height: 1px; background: linear-gradient(90deg, var(--line-2), transparent); }
+.text-row {
+  display: flex; align-items: center; gap: 0.4rem; padding: 0.05rem 0.3rem; margin: 0 -0.3rem; border-radius: 4px;
+  font-size: 0.84rem; line-height: 1.3; cursor: pointer; break-inside: avoid;
+}
+.text-row:hover, .text-row.active { background: var(--bg-2); }
+.text-row.active { box-shadow: inset 2px 0 0 var(--accent); }
+.text-row .qty { flex: none; min-width: 1.1em; color: var(--muted); font-variant-numeric: tabular-nums; font-size: 0.78rem; }
+.text-row .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.text-row .mana-cost { flex: none; }
 
 /* ---------- detail pane ---------- */
 .detail {
@@ -574,6 +590,8 @@ details.inline summary { cursor: pointer; }
   .tile-actions button { padding: 0.1rem 0.4rem; font-size: 0.7rem; }
   .cards-tab .tile-actions { display: none; }   /* tap a card instead: the detail sheet has the actions */
   .list .row-actions { opacity: 1; }
+  .text-cols { padding-left: 0.8rem; padding-right: 0.8rem; }
+  .text-row { padding-top: 0.2rem; padding-bottom: 0.2rem; }   /* bigger tap targets */
   .cards-tab.with-detail, .rec.with-detail { grid-template-columns: 1fr; }
   .detail { position: fixed; inset: auto 0 0 0; top: auto; max-height: 72vh; border-left: 0; border-top: 1px solid var(--line-2); border-radius: 16px 16px 0 0; z-index: 30; box-shadow: 0 -12px 40px rgba(0, 0, 0, 0.6); }
   .agent { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 60; }
