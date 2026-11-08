@@ -1,7 +1,7 @@
 import { useState } from "react";
 import type { Card } from "../types";
 import { money } from "../util";
-import { ManaCost } from "../brand";
+import { ManaCost, OracleText } from "../brand";
 
 interface Props {
   name: string;
@@ -32,7 +32,7 @@ export default function CardDetail({ name, card, extra, actions, onClose }: Prop
             <ManaCost cost={card.mana_cost} size={17} />
             <span className="muted">{card.type_line}</span>
           </div>
-          <pre className="oracle">{card.oracle_text}</pre>
+          <pre className="oracle"><OracleText text={card.oracle_text} /></pre>
           <div className="kv">
             {card.power != null && (
               <span>

@@ -130,3 +130,16 @@ export function Icon({ name, size = 16 }: { name: keyof typeof ICONS | string; s
     </svg>
   );
 }
+
+/** Rules text with {T}, {2}{U}, {E}… drawn as symbols, the way the card prints it. */
+export function OracleText({ text, size = 15 }: { text?: string | null; size?: number }) {
+  if (!text) return null;
+  const parts = text.split(/(\{[^}]+\})/g);
+  return (
+    <>
+      {parts.map((p, i) =>
+        /^\{[^}]+\}$/.test(p) ? <ManaSymbol key={i} token={p.slice(1, -1)} size={size} shadow={false} /> : <span key={i}>{p}</span>,
+      )}
+    </>
+  );
+}

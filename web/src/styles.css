@@ -1,8 +1,18 @@
 /* =====================================================================
    Deck Helper — visual identity: "the artificer's ledger"
-   Warm ink surfaces, brass accents, Fraunces display type, mana colors
+   Warm ink surfaces, brass accents, card-like type (Beleren / MPlantin
+   or their free lookalikes Faustina / Spectral), mana colors
    as the only saturated hues. The card art does the rest.
    ===================================================================== */
+
+/* Real card fonts, used only if installed on this machine (we can't ship them: both are commercial).
+   Beleren = card titles, MPlantin = rules/flavor text. Fallbacks below are free lookalikes. */
+@font-face { font-family: "Card Title"; font-weight: 100 900;
+  src: local("Beleren2016-Bold"), local("Beleren2016 Bold"), local("Beleren Bold"), local("Beleren-Bold"), local("Beleren"); }
+@font-face { font-family: "Card Text"; font-style: normal; font-weight: 100 600;
+  src: local("MPlantin"), local("MPlantin-Regular"), local("Plantin MT Pro"), local("PlantinMTPro-Regular"); }
+@font-face { font-family: "Card Text"; font-style: italic; font-weight: 100 600;
+  src: local("MPlantin-Italic"), local("MPlantin Italic"), local("Plantin MT Pro Italic"), local("PlantinMTPro-Italic"); }
 
 :root {
   /* surfaces (warm ink, low chroma) */
@@ -39,13 +49,13 @@
   --tile-w: 150px;
   --tabs-h: 50px;
 
-  --font-ui: "Inter Variable", Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-  --font-display: "Fraunces Variable", Fraunces, Georgia, "Times New Roman", serif;
+  --font-ui: "Inter Variable", Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;   /* controls */
+  --font-display: "Card Title", "Faustina Variable", Faustina, Georgia, serif;                   /* like card titles */
+  --font-body: "Card Text", Spectral, Georgia, "Times New Roman", serif;                         /* like rules text */
 
   color-scheme: dark;
-  font-family: var(--font-ui);
+  font-family: var(--font-body);
   font-size: 14px;
-  font-feature-settings: "cv11", "ss01";
 }
 
 * { box-sizing: border-box; }
@@ -56,19 +66,22 @@ body {
     radial-gradient(900px 500px at -10% 110%, rgba(75, 147, 209, 0.04), transparent 60%),
     var(--bg);
   color: var(--text);
+  font-size: 15px;
+  line-height: 1.45;
   -webkit-font-smoothing: antialiased;
 }
+
 ::selection { background: rgba(212, 169, 90, 0.35); }
 a { color: var(--accent-2); text-decoration: none; }
 a:hover { text-decoration: underline; text-underline-offset: 3px; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 6px; }
 
 h1, h2, h3, h4 { margin: 0 0 0.5rem; font-weight: 600; letter-spacing: -0.01em; }
-h1, h2, h3 { font-family: var(--font-display); font-optical-sizing: auto; }
-h1 { font-size: 1.9rem; font-weight: 560; letter-spacing: -0.02em; }
-h3 { font-size: 1.12rem; font-weight: 560; }
+h1, h2, h3 { font-family: var(--font-display); font-weight: 680; }
+h1 { font-size: 1.9rem; letter-spacing: -0.015em; }
+h3 { font-size: 1.15rem; }
 h4 {
-  font-size: 0.72rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.14em;
+  font-family: var(--font-ui); font-size: 0.72rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.14em;
   margin-top: 1rem; font-weight: 600; display: flex; align-items: center; gap: 0.6rem;
 }
 h4 .muted { color: var(--accent); letter-spacing: 0.04em; }
@@ -94,8 +107,8 @@ code { font-family: ui-monospace, "SFMono-Regular", Menlo, monospace; font-size:
 .icon { flex: none; }
 
 /* ---------- brand ---------- */
-.wordmark { display: inline-flex; align-items: center; gap: 0.6rem; font-family: var(--font-display); font-size: 1.28rem; font-weight: 600; letter-spacing: -0.02em; color: var(--text); }
-.wordmark em { font-style: italic; font-weight: 400; color: var(--accent-2); }
+.wordmark { display: inline-flex; align-items: center; gap: 0.6rem; font-family: var(--font-display); font-size: 1.32rem; font-weight: 700; letter-spacing: -0.02em; color: var(--text); }
+.wordmark em { font-style: italic; font-weight: 500; color: var(--accent-2); }
 .mark { filter: drop-shadow(0 2px 6px rgba(0, 0, 0, 0.5)); }
 
 .pips { display: inline-flex; gap: 3px; align-items: center; vertical-align: middle; }
@@ -236,7 +249,7 @@ input[type="checkbox"] { accent-color: var(--accent); width: 15px; height: 15px;
 /* ---------- welcome ---------- */
 .welcome { max-width: 1040px; margin: 0 auto; padding: 9vh 2rem 4rem; }
 .hero { max-width: 660px; }
-.hero h1 { font-size: clamp(2.3rem, 4.6vw, 3.4rem); line-height: 1.05; margin: 1.3rem 0 1rem; font-weight: 500; }
+.hero h1 { font-size: clamp(2.3rem, 4.6vw, 3.4rem); line-height: 1.05; margin: 1.3rem 0 1rem; font-weight: 700; }
 .hero h1 em { font-style: italic; color: var(--accent-2); }
 .hero p { color: var(--text-2); font-size: 1.05rem; line-height: 1.6; margin: 0 0 1.6rem; }
 .shelf { margin-top: 3.2rem; }
@@ -250,7 +263,7 @@ input[type="checkbox"] { accent-color: var(--accent); width: 15px; height: 15px;
 .shelf-art { height: 120px; background: var(--bg-4) center 25% / cover; }
 .shelf-rule { height: 3px; }
 .shelf-body { display: flex; flex-direction: column; gap: 0.2rem; padding: 0.8rem 0.9rem 0.9rem; }
-.shelf-name { font-family: var(--font-display); font-size: 1.15rem; font-weight: 560; }
+.shelf-name { font-family: var(--font-display); font-size: 1.15rem; font-weight: 680; }
 .shelf-sub { color: var(--muted); font-size: 0.82rem; }
 .shelf-meta { font-size: 0.8rem; margin-top: 0.35rem; font-variant-numeric: tabular-nums; }
 .pillars { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 1rem; margin-top: 3.2rem; }
@@ -272,13 +285,13 @@ input[type="checkbox"] { accent-color: var(--accent); width: 15px; height: 15px;
     linear-gradient(0deg, rgba(15, 16, 19, 0.9) 0%, transparent 60%);
 }
 .deck-header-inner { position: relative; z-index: 2; display: grid; grid-template-columns: 1fr minmax(280px, 400px); gap: 2rem; padding: 1.7rem 1.75rem 1.4rem; }
-.deck-title h1 { font-size: clamp(1.9rem, 3.4vw, 2.6rem); margin: 0.35rem 0 0.4rem; font-weight: 520; }
+.deck-title h1 { font-size: clamp(1.9rem, 3.4vw, 2.6rem); margin: 0.35rem 0 0.4rem; font-weight: 700; }
 .deck-meta { display: flex; flex-wrap: wrap; gap: 0.75rem; align-items: center; color: var(--muted); }
 .commanders { color: var(--text-2); font-size: 1rem; }
 .deck-stats { display: flex; flex-wrap: wrap; gap: 1.6rem; align-items: center; margin-top: 1.2rem; }
 .stat { display: inline-flex; align-items: center; gap: 0.6rem; }
 .stat > span, .stat { flex-direction: row; }
-.stat b { display: block; font-family: var(--font-display); font-size: 1.15rem; font-weight: 560; font-variant-numeric: tabular-nums; color: var(--text); }
+.stat b { display: block; font-family: var(--font-display); font-size: 1.15rem; font-weight: 680; font-variant-numeric: tabular-nums; color: var(--text); }
 .stat b.ok { color: var(--ok); } .stat b.warn { color: var(--warn); }
 .stat small { display: block; color: var(--muted); font-size: 0.72rem; letter-spacing: 0.04em; }
 .stat:not(:has(.ring)) { flex-direction: column; align-items: flex-start; gap: 0; }
@@ -289,7 +302,7 @@ input[type="checkbox"] { accent-color: var(--accent); width: 15px; height: 15px;
   background: rgba(15, 16, 19, 0.6); border: 1px solid rgba(255, 255, 255, 0.06); backdrop-filter: blur(6px);
 }
 .deck-notes .eyebrow { margin-bottom: 0.4rem; }
-.notes-text { white-space: pre-wrap; color: var(--text-2); line-height: 1.5; margin-bottom: 0.4rem; max-height: 110px; overflow: auto; font-family: var(--font-display); font-style: italic; font-size: 0.98rem; }
+.notes-text { white-space: pre-wrap; color: var(--text-2); line-height: 1.5; margin-bottom: 0.4rem; max-height: 110px; overflow: auto; font-family: var(--font-body); font-style: italic; font-size: 1.02rem; }
 .deck-header-rule { position: relative; z-index: 2; height: 3px; opacity: 0.85; }
 .deck-tabs { padding: 0 1rem; position: sticky; top: 0; background: rgba(15, 16, 19, 0.92); backdrop-filter: blur(10px); z-index: 5; min-height: var(--tabs-h); }
 .agent-toggle.on { border-color: var(--accent); color: var(--accent-2); background: var(--brass-soft); }
@@ -349,7 +362,7 @@ input[type="checkbox"] { accent-color: var(--accent); width: 15px; height: 15px;
 .detail-close:hover { border-color: var(--accent); color: var(--accent-2); }
 .detail-img { width: 100%; border-radius: 4.75% / 3.5%; box-shadow: var(--shadow-2), 0 0 0 1px rgba(0, 0, 0, 0.7); }
 .detail-noimg { aspect-ratio: 488/680; background: var(--bg-3); display: flex; align-items: center; justify-content: center; border-radius: 10px; font-family: var(--font-display); }
-.oracle { background: var(--bg-3); padding: 0.7rem 0.8rem; border-radius: var(--radius-sm); font-size: 0.9rem; line-height: 1.5; border-left: 2px solid var(--accent); }
+.oracle { background: var(--bg-3); padding: 0.7rem 0.8rem; border-radius: var(--radius-sm); font-size: 1rem; line-height: 1.45; border-left: 2px solid var(--accent); }
 .detail-actions { display: flex; flex-direction: column; gap: 0.45rem; margin-top: 0.4rem; }
 .why-list ul { margin: 0.2rem 0 0.5rem 1rem; padding: 0; }
 
@@ -401,7 +414,7 @@ details.inline summary { cursor: pointer; }
   background: var(--bg-2); border: 1px solid var(--line-2); border-radius: 16px; width: min(620px, 94vw); max-height: 90vh; overflow: auto;
   padding: 1.4rem; display: flex; flex-direction: column; gap: 0.85rem; box-shadow: var(--shadow-2); animation: rise 0.2s var(--ease);
 }
-.modal-title { display: flex; align-items: center; gap: 0.6rem; font-family: var(--font-display); font-size: 1.4rem; font-weight: 560; }
+.modal-title { display: flex; align-items: center; gap: 0.6rem; font-family: var(--font-display); font-size: 1.4rem; font-weight: 680; }
 .modal .tabs { margin-bottom: 0.3rem; }
 .modal-actions { display: flex; justify-content: flex-end; gap: 0.5rem; margin-top: 0.4rem; }
 .toasts { position: fixed; bottom: 1rem; right: 1rem; display: flex; flex-direction: column; gap: 0.5rem; z-index: 100; }
@@ -416,7 +429,7 @@ details.inline summary { cursor: pointer; }
 .deck-content { min-width: 0; }
 .agent { position: sticky; top: var(--tabs-h); align-self: start; height: calc(100vh - var(--tabs-h)); display: flex; flex-direction: column; border-left: 1px solid var(--line); background: var(--bg-2); }
 .agent-head { display: flex; justify-content: space-between; align-items: center; padding: 0.75rem 0.95rem; border-bottom: 1px solid var(--line); }
-.agent-head b { font-family: var(--font-display); font-size: 1.1rem; font-weight: 560; }
+.agent-head b { font-family: var(--font-display); font-size: 1.1rem; font-weight: 680; }
 .agent-setup { margin: 0.95rem; padding: 0.85rem; background: rgba(240, 179, 92, 0.07); border: 1px solid rgba(240, 179, 92, 0.35); border-radius: 10px; }
 .agent-setup p { margin: 0 0 0.4rem; }
 .agent-setup code { background: var(--bg-3); padding: 0 0.3rem; border-radius: 4px; }
@@ -463,7 +476,7 @@ details.inline summary { cursor: pointer; }
 .block-head { display: flex; align-items: baseline; gap: 0.8rem; flex-wrap: wrap; margin-bottom: 0.8rem; }
 .block-head h3 { margin: 0; display: flex; align-items: center; gap: 0.5rem; font-size: 1.2rem; }
 .block-head h3 .muted { font-family: var(--font-ui); font-size: 0.8rem; font-weight: 600; color: var(--accent); }
-.block-purpose { font-size: 0.9rem; font-family: var(--font-display); font-style: italic; color: var(--text-2) !important; }
+.block-purpose { font-size: 0.98rem; font-family: var(--font-body); font-style: italic; color: var(--text-2) !important; }
 .block-edit { display: flex; gap: 0.5rem; width: 100%; }
 .sm-grid { --tile-w: 112px; }
 .tile.sm .tile-badge { font-size: 0.64rem; }
@@ -523,3 +536,12 @@ details.inline summary { cursor: pointer; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; animation: none !important; }
 }
+
+/* ---------- type roles (last, so it wins over `font: inherit` on controls) ---------- */
+/* Controls and dense data stay in the UI sans for legibility at small sizes. */
+button, input, select, label, .btn, .tab, .seg, .tag, .chip, .chip-toggle, .eyebrow, .tile-qty, .tile-badge, .tile-gc,
+.ring-label, .stat small, .deck-item-sub, .bar span, .bar-label, .roles th, .roles .num, .model-pick, .kv, .nav-toggle,
+.shelf-sub, .shelf-meta, .sidebar-foot, .tc-dot, .toolcall, .muted.small, .small.muted {
+  font-family: var(--font-ui);
+}
+textarea { font-family: var(--font-body); }
