@@ -112,6 +112,14 @@ npm test                            # runs packages/*/test with node --test (no 
 npm run typecheck
 ```
 
+The TypeScript MCP server (`packages/mcp`) is complete and can already replace the Python one:
+
+```bash
+node packages/mcp/src/main.ts                      # stdio
+node packages/mcp/src/main.ts --http --port 8765   # streamable HTTP at /mcp
+claude mcp add deck-helper -- node "$PWD/packages/mcp/src/main.ts"
+```
+
 `packages/core` has no runtime dependencies: Node >= 22.18 runs the `.ts` files directly, `node:sqlite`
 backs the HTTP cache, and `node --test` runs the tests. It reads and writes the same deck JSON as the
 Python version (byte-identical; see `packages/core/test/fixtures`), so both can share a deck folder.

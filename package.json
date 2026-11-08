@@ -8,7 +8,7 @@
   "engines": { "node": ">=22.18" },
   "scripts": {
     "test": "npm test --workspaces --if-present",
-    "typecheck": "tsc -b packages/core"
+    "typecheck": "tsc -p packages/core && tsc -p packages/mcp"
   },
   "devDependencies": {
     "@types/node": "^24.19.2",
