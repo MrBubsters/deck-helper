@@ -68,6 +68,7 @@ TTL_SCRYFALL = int(os.environ.get("DECKHELPER_TTL_SCRYFALL", 7 * 24 * 3600))
 TTL_EDHREC = int(os.environ.get("DECKHELPER_TTL_EDHREC", 24 * 3600))
 TTL_MOXFIELD = int(os.environ.get("DECKHELPER_TTL_MOXFIELD", 0))
 TTL_ARCHIDEKT = int(os.environ.get("DECKHELPER_TTL_ARCHIDEKT", 0))
+TTL_SPELLBOOK = int(os.environ.get("DECKHELPER_TTL_SPELLBOOK", 24 * 3600))
 
 # Deck JSON schema version, written into every deck file.
 DECK_SCHEMA = 1

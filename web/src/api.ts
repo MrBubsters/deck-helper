@@ -1,4 +1,4 @@
-import type { Analysis, Board, BlocksResult, Candidate, Card, Deck, DeckSummary, HistoryEntry, PublishPlan, RecommendResult } from "./types";
+import type { Analysis, Board, BlocksResult, Candidate, Card, CombosResult, Deck, DeckSummary, HistoryEntry, PublishPlan, RecommendResult } from "./types";
 
 export class ApiError extends Error {
   status: number;
@@ -53,6 +53,7 @@ export const api = {
   patchDeck: (slug: string, b: { name?: string; notes?: string; commanders?: string[] }) => patch<unknown>(`/api/decks/${slug}`, b),
   deckText: (slug: string, maybe = true, tags = false) => req<string>(`/api/decks/${slug}/text?maybe=${maybe}&tags=${tags}`),
 
+  combos: (slug: string, almostLimit = 40) => req<CombosResult>(`/api/decks/${slug}/combos?almost_limit=${almostLimit}`),
   getBlocks: (slug: string) => req<BlocksResult>(`/api/decks/${slug}/blocks`),
   editBlock: (slug: string, b: { name: string; purpose?: string; rename?: string; add?: string[]; remove?: string[]; accept?: boolean }) =>
     post<unknown>(`/api/decks/${slug}/blocks`, b),

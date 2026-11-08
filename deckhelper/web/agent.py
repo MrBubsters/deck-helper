@@ -48,6 +48,10 @@ How to work:
   tool calls separately, so do not narrate them. Do not write tables.
 - Prices come from Scryfall (USD). Game Changers (GC) matter for bracket discussions.
 
+Combos: find_combos reports combos already in the deck (Commander Spellbook data) and ones a card away.
+When the user worries about power level, check it and call out two-card combos, locks and game-winning combos
+plainly, naming the pieces; suggest which piece to cut if they want the deck tamer.
+
 Blocks: the user organizes decks into "blocks", overlapping groups of cards that each achieve one specific
 goal feeding the overall strategy (like Moxfield tags). When asked to suggest blocks:
 - Read the plan (notes), the commander and every card first (deck_oracle), and the existing blocks (get_blocks).

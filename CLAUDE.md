@@ -5,6 +5,7 @@ unless you pass `--brief`. It uses only the Python stdlib, so there is nothing t
 
 Data sources:
 - **Scryfall** is the source of truth for card text, color identity, legality, price, images and Game Changer status.
+- **Commander Spellbook** supplies combos (in a decklist, one card away) and a bracket estimate. Credit it when citing combos.
 - **EDHREC** supplies what people actually play: synergy, inclusion %, trending/new cards, themes, average decks and combos.
 - **The local store** (`dh paths` shows where; default `~/.local/share/deck-helper/decks/<slug>.json`) is where decks live. Moxfield and Archidekt are import sources and
   publish targets only (no host has a supported write API; see `docs/ROADMAP.md`).
@@ -54,6 +55,7 @@ dh deck oracle <d>                       # every card as one compact line (read 
 dh deck blocks <d>                       # blocks + untagged cards
 dh deck block <d> "Name" [--purpose ".."] [--add "Card" ..] [--remove "Card" ..] [--accept] [--delete]
 dh deck export <d> --tags                # text with blocks as Moxfield #tags
+dh deck combos <d> [--brief] [--limit N] # combos in the deck / one card away + bracket estimate (Commander Spellbook)
 
 dh mox decks [user] | pull <url|id> | pull-all [user]    # needs MOXFIELD_USER_AGENT (see below)
 dh mox push <d> [--text-only] | mark-synced <d> | link <d> <url>
@@ -116,6 +118,7 @@ Moxfield has no public API. Its API is behind Cloudflare and refuses unknown cli
 - `deckhelper/service.py`: the shared operation layer. The CLI, the MCP server (`mcp_server.py`) and the
   web API (`web/app.py`) are thin wrappers over it. Add new operations here first.
 - `deckhelper/web/agent.py`: the in-app agent (Claude tool loop over the MCP tool registry, SSE to the browser)
+- `deckhelper/spellbook.py`: Commander Spellbook client (find-my-combos, estimate-bracket)
 - `deckhelper/archidekt.py`: read-only Archidekt import (`GET archidekt.com/api/decks/<id>/`)
 - `deckhelper/scryfall.py`: card lookup, batch collection and search (rate-limited, cached); summaries include image URLs
 - `deckhelper/edhrec.py`: commander, theme, average-deck and combo pages

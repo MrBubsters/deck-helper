@@ -10,10 +10,11 @@ import HistoryTab from "./HistoryTab";
 import PublishTab from "./PublishTab";
 import AgentPanel from "./AgentPanel";
 import BlocksTab from "./BlocksTab";
+import CombosTab from "./CombosTab";
 import { agentApi } from "../api";
 import { CountRing, Icon, ManaPips, identityGradient } from "../brand";
 
-type Tab = "cards" | "blocks" | "analyze" | "recommend" | "history" | "publish";
+type Tab = "cards" | "blocks" | "combos" | "analyze" | "recommend" | "history" | "publish";
 
 export interface DeckOps {
   add: (names: string[], board: Board, reason?: string) => Promise<void>;
@@ -159,7 +160,7 @@ export default function DeckView({ slug, onChanged, onDeleted }: { slug: string;
       </header>
 
       <div className="tabs deck-tabs">
-        {(["cards", "blocks", "analyze", "recommend", "history", "publish"] as Tab[]).map((t) => (
+        {(["cards", "blocks", "combos", "analyze", "recommend", "history", "publish"] as Tab[]).map((t) => (
           <button key={t} className={`tab ${tab === t ? "active" : ""}`} onClick={() => setTab(t)}>
             <Icon name={t} size={15} />
             {t[0].toUpperCase() + t.slice(1)}
@@ -178,6 +179,7 @@ export default function DeckView({ slug, onChanged, onDeleted }: { slug: string;
         <div className="deck-content">
           {tab === "cards" && <CardsTab deck={deck} ops={ops} />}
           {tab === "blocks" && <BlocksTab deck={deck} ops={ops} agentAvailable={agentAvailable} onAskAgent={askAgent} />}
+          {tab === "combos" && <CombosTab deck={deck} ops={ops} />}
           {tab === "analyze" && <AnalyzeTab deck={deck} ops={ops} />}
           {tab === "recommend" && <RecommendTab deck={deck} ops={ops} />}
           {tab === "history" && <HistoryTab slug={slug} />}

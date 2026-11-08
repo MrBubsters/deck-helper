@@ -205,6 +205,19 @@ def delete_block(deck: str, name: str) -> dict:
     return _wrap(service.delete_block, deck, name)
 
 
+# ---------------- combos ----------------
+
+@server.tool()
+def find_combos(deck: str, almost_limit: int = 20) -> dict:
+    """Combos in the deck from Commander Spellbook (commanders + mainboard): every combo whose pieces are all
+    present, with what it produces (e.g. infinite mana, each opponent loses), step-by-step instructions,
+    prerequisites and power flags (two_card, lock, extra_turns, mass_land_denial); combos one card away
+    (`almost`, most popular first); `maybeboard_completes`: near-misses completed by cards already on the
+    maybeboard; and Spellbook's bracket estimate for the deck. Use it to spot accidental combos that push a
+    deck above its intended power level, or to suggest combo pieces. Credit Commander Spellbook when citing it."""
+    return _wrap(service.combos, deck, almost_limit=almost_limit)
+
+
 # ---------------- recommendations ----------------
 
 @server.tool()

@@ -491,6 +491,55 @@ details.inline summary { cursor: pointer; }
 .chip-toggle.on { color: var(--accent-2); border-color: rgba(212, 169, 90, 0.7); background: var(--brass-soft); }
 .chip-toggle.suggested { border-style: dashed; }
 
+/* ---------- combos ---------- */
+.combos { padding-bottom: 2rem; }
+.combos-bar { display: flex; justify-content: space-between; align-items: center; gap: 1rem; padding: 1.1rem 1.25rem; flex-wrap: wrap; }
+.combos-summary { display: flex; gap: 1.8rem; flex-wrap: wrap; }
+.combos-stat b { display: block; font-family: var(--font-display); font-size: 1.35rem; font-weight: 700; }
+.combos-stat small { display: block; font-family: var(--font-ui); color: var(--muted); font-size: 0.72rem; letter-spacing: 0.04em; }
+.combo-section { padding: 0 1.25rem 0.5rem; }
+.combo-section h4 { margin: 1rem 0 0.7rem; }
+.combo-section h4::after { content: ""; flex: 1; height: 1px; background: linear-gradient(90deg, var(--line-2), transparent); }
+.combo {
+  display: grid; grid-template-columns: auto 1fr; gap: 1.1rem; align-items: start; padding: 0.9rem 1rem; margin-bottom: 0.8rem;
+  background: var(--bg-2); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow-1);
+}
+.combo.near { background: rgba(22, 23, 28, 0.6); }
+.combo.ready { border-color: rgba(111, 207, 151, 0.6); box-shadow: 0 0 0 1px rgba(111, 207, 151, 0.25), var(--shadow-1); }
+.combo-pieces { display: flex; align-items: center; flex-wrap: wrap; gap: 0.2rem; }
+.combo-piece-wrap { display: inline-flex; align-items: center; gap: 0.2rem; }
+.combo-plus { color: var(--accent); font-family: var(--font-ui); font-weight: 700; padding: 0 0.15rem; }
+.combo-piece {
+  position: relative; width: 92px; aspect-ratio: 488 / 680; padding: 0; border: 0; background: var(--bg-3); border-radius: 4.75% / 3.5%;
+  overflow: hidden; cursor: default; box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.7), 0 4px 10px rgba(0, 0, 0, 0.35);
+}
+.combo-piece img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.combo-piece:disabled { opacity: 1; }
+.combo-piece.missing { outline: 2px dashed var(--accent); outline-offset: 2px; }
+.combo-piece.missing img { filter: grayscale(0.6) brightness(0.75); }
+.combo-piece-name { display: grid; place-items: center; height: 100%; padding: 0.3rem; font-size: 0.72rem; text-align: center; }
+.combo-piece-flag { position: absolute; left: 4px; right: 4px; bottom: 6px; text-align: center; font: 700 0.62rem var(--font-ui); letter-spacing: 0.08em; text-transform: uppercase; background: rgba(15, 16, 19, 0.85); color: var(--accent-2); border-radius: 4px; padding: 0.1rem 0; }
+.combo-piece.tappable { cursor: pointer; transition: transform 0.15s var(--ease), filter 0.15s; }
+.combo-piece.tappable:not(.have) img { filter: grayscale(0.85) brightness(0.55); }
+.combo-piece.tappable:hover { transform: translateY(-2px); }
+.combo-piece.have { box-shadow: 0 0 0 2px var(--ok), 0 6px 16px rgba(0, 0, 0, 0.45); }
+.combo-piece-check { position: absolute; top: 6px; right: 6px; width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; background: var(--ok); color: #08200f; font: 800 0.8rem var(--font-ui); }
+.combo-body { min-width: 0; }
+.combo-head { display: flex; align-items: center; gap: 0.6rem; flex-wrap: wrap; margin-bottom: 0.45rem; }
+.combo-badges { display: inline-flex; gap: 0.35rem; flex-wrap: wrap; }
+.combo-progress { font: 700 0.78rem var(--font-ui); color: var(--accent-2); }
+.combo-progress.ok { color: var(--ok); }
+.combo-mana { display: inline-flex; align-items: center; gap: 0.3rem; }
+.combo-produces { margin: 0 0 0.5rem; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 0.15rem; }
+.combo-produces li { padding-left: 1.1rem; position: relative; }
+.combo-produces li::before { content: "→"; position: absolute; left: 0; color: var(--accent); font-family: var(--font-ui); }
+.combo-missing { margin: 0.2rem 0 0.5rem; }
+.combo-how summary { cursor: pointer; font: 600 0.8rem var(--font-ui); color: var(--accent-2); letter-spacing: 0.02em; }
+.combo-prereq { margin: 0.6rem 0 0.4rem; padding: 0.55rem 0.7rem; background: var(--bg-3); border-radius: var(--radius-sm); font-size: 0.92rem; display: flex; flex-direction: column; gap: 0.2rem; }
+.combo-steps { margin: 0.5rem 0 0.6rem; padding-left: 1.3rem; display: flex; flex-direction: column; gap: 0.3rem; line-height: 1.45; }
+.combo-steps li::marker { color: var(--accent); font-family: var(--font-ui); font-weight: 700; }
+.attribution { margin-top: 1rem; }
+
 /* ---------- responsive ---------- */
 @media (max-width: 1100px) {
   .deck-body.with-agent { grid-template-columns: 1fr; }
@@ -531,6 +580,10 @@ details.inline summary { cursor: pointer; }
   .analyze, .publish { padding: 0.8rem; grid-template-columns: 1fr; }
   .welcome { padding: 2rem 1rem 3rem; }
   .new-block input { width: 100%; }
+  .combo { grid-template-columns: 1fr; gap: 0.7rem; padding: 0.8rem; }
+  .combo-piece { width: 78px; }
+  .combo-section { padding: 0 0.8rem 0.5rem; }
+  .combos-bar { padding: 0.8rem; }
   :root { --tile-w: 104px; }
 }
 @media (prefers-reduced-motion: reduce) {
