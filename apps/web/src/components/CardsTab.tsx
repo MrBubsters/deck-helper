@@ -7,27 +7,7 @@ import type { DeckOps } from "./DeckView";
 import CardTile from "./CardTile";
 import CardDetail from "./CardDetail";
 import CardNameInput from "./CardNameInput";
-
-type View = "grid" | "list" | "text";
-const SCALE_MIN = 0.7;
-const SCALE_MAX = 2;
-// v2: Art's 100% is now 125% of the original tile size, so older saved values no longer mean the same thing.
-const SCALE_KEY = "dh.cardsScale.v2";
-/** What each view's displayed 100% is relative to the base CSS sizes. */
-const SCALE_BASE: Record<View, number> = { grid: 1.25, text: 1, list: 1 };
-
-/** Per-view scale (Art / Text / List), remembered in localStorage. */
-function loadScales(): Record<View, number> {
-  const out: Record<View, number> = { grid: 1, text: 1, list: 1 };
-  try {
-    const saved = JSON.parse(localStorage.getItem(SCALE_KEY) || "{}");
-    for (const v of Object.keys(out) as View[]) {
-      const n = Number(saved?.[v]);
-      if (n >= SCALE_MIN && n <= SCALE_MAX) out[v] = n;
-    }
-  } catch { /* storage unavailable or corrupt: use defaults */ }
-  return out;
-}
+import { ScaleControl, useViewScale, type View } from "./viewScale";
 
 /** Rows kept together with a group's header in the text view so a header is never stranded at a column's foot. */
 const TEXT_HEAD_ROWS = 3;
@@ -109,15 +89,7 @@ export default function CardsTab({ deck, ops }: { deck: Deck; ops: DeckOps }) {
   const [addName, setAddName] = useState("");
   const [addBoard, setAddBoard] = useState<Board>("mainboard");
   const [view, setView] = useState<View>("grid");
-  const [scales, setScales] = useState<Record<View, number>>(loadScales);
-  const scale = scales[view];
-  const effScale = scale * SCALE_BASE[view]; // what the CSS and mana symbols actually use
-  const setScale = (n: number) =>
-    setScales((prev) => {
-      const next = { ...prev, [view]: n };
-      try { localStorage.setItem(SCALE_KEY, JSON.stringify(next)); } catch { /* ignore */ }
-      return next;
-    });
+  const { scale, effScale, setScale } = useViewScale("dh.cardsScale.v2", view);
   const [groupBy, setGroupBy] = useState<"type" | "block">("type");
 
   const main = useMemo(() => (groupBy === "block" ? groupByBlock(deck) : groupBoard(deck, "mainboard")), [deck, groupBy]);
@@ -249,20 +221,7 @@ export default function CardsTab({ deck, ops }: { deck: Deck; ops: DeckOps }) {
             <button className={view === "text" ? "active" : ""} onClick={() => setView("text")} title="Compact multi-column list: name and mana cost">Text</button>
             <button className={view === "list" ? "active" : ""} onClick={() => setView("list")}>List</button>
           </div>
-          <label className="scale" title={`Size of the ${view === "grid" ? "Art" : view === "text" ? "Text" : "List"} view (each view remembers its own)`}>
-            Size
-            <input
-              type="range"
-              min={SCALE_MIN}
-              max={SCALE_MAX}
-              step={0.05}
-              value={scale}
-              onChange={(e) => setScale(Number(e.target.value))}
-              aria-label="Card size"
-            />
-            <span className="scale-val">{Math.round(scale * 100)}%</span>
-            <button className="btn small" onClick={() => setScale(1)} disabled={scale === 1} title="Reset to 100%">Reset</button>
-          </label>
+          <ScaleControl view={view} scale={scale} onChange={setScale} />
         </div>
 
         {deck.not_found && deck.not_found.length > 0 && (

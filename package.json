@@ -17,6 +17,7 @@
     "build": "npm run build -w @deck-helper/web",
     "web": "node apps/web/server/main.ts",
     "dev": "npm run dev -w @deck-helper/web --",
+    "dev:server": "npm run dev:server -w @deck-helper/web --",
     "mcp": "node packages/mcp/src/main.ts"
   },
   "devDependencies": {

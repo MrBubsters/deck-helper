@@ -415,6 +415,11 @@ details.inline summary { cursor: pointer; }
 .filters { display: flex; flex-wrap: wrap; gap: 0.5rem; padding: 1.1rem 1.25rem; align-items: center; }
 .filters .short { width: 5.5rem; }
 .rec-grid { padding: 0 1.25rem 1.25rem; }
+.rec-list-wrap { padding: 0.4rem 1.25rem 1.25rem; overflow-x: auto; }
+.rec-list th { text-align: left; font-weight: 600; font-size: 0.78em; color: var(--muted); text-transform: uppercase; letter-spacing: 0.06em; padding: 0.4rem 0.55rem; border-bottom: 1px solid var(--line-2); }
+.rec-list th.right { text-align: right; }
+.rec-list tr.dim { opacity: 0.5; }
+.rec-list .row-actions { opacity: 1; }
 .rec-why { margin-top: 0.35rem; }
 
 /* ---------- history ---------- */
@@ -595,7 +600,7 @@ details.inline summary { cursor: pointer; }
   .tab { padding: 0.75rem 0.65rem; }
   .toolbar, .filters, .blocks-bar { padding: 0.8rem; }
   .add-box { min-width: 0; max-width: none; flex-basis: 100%; }
-  .group, .pad-h, .rec-grid { padding-left: 0.8rem; padding-right: 0.8rem; }
+  .group, .pad-h, .rec-grid, .rec-list-wrap { padding-left: 0.8rem; padding-right: 0.8rem; }
   .block { margin: 0 0.8rem 0.8rem; padding: 0.8rem; }
   .grid { gap: 0.5rem; }
   .tile-actions { opacity: 1; gap: 0.2rem; margin-top: 0.3rem; }   /* no hover on touch screens */

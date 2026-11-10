@@ -17,13 +17,33 @@ Needs Node.js 22.18 or newer (24 recommended). TypeScript runs directly; there i
 ```bash
 git clone git@github.com:MrBubsters/deck-helper.git && cd deck-helper
 npm install
-npm run build          # builds the web UI
+npm run build          # builds the web UI into apps/web/dist (only needed for `npm run web`)
 ```
+
+## Run
+
+The web app is one process: `dh-web` (`apps/web/server/main.ts`) is a Hono server that serves the JSON API
+under `/api` **and** the built UI from `apps/web/dist`. There is no separate backend to start.
+
+```bash
+npm run web                               # API + built UI on http://127.0.0.1:8787 (needs `npm run build` first)
+npm run web -- --no-browser --port 9000   # options: --host, --port, --no-browser
+```
+
+### Development (hot reload): two terminals
+
+```bash
+npm run dev:server   # terminal 1: backend API on :8787, restarts on server/ or packages/core changes
+npm run dev          # terminal 2: Vite UI on http://localhost:5173, proxies /api to :8787
+```
+
+Open **:5173** while developing. You don't need `npm run build` for this. To keep test edits away from your real
+decks, start the backend with `DECKHELPER_DECKS_DIR=$PWD/.devdata/decks npm run dev:server`.
+Optional config (API key for the in-app agent, data paths) goes in `.env`; see `.env.example`.
 
 ## Use
 
 ```bash
-npm run web                                     # web app on http://127.0.0.1:8787
 ./dh deck import-url https://archidekt.com/decks/123456/my-deck
 ./dh recommend --deck my-deck --role draw --no-lands --brief
 ./dh deck analyze my-deck

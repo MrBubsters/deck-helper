@@ -2,10 +2,12 @@ import { useEffect, useState } from "react";
 import { api } from "../api";
 import { ROLES, type Candidate, type Card, type Deck, type RecommendResult, type ThemeLink } from "../types";
 import { money } from "../util";
+import { ManaCost } from "../brand";
 import type { DeckOps } from "./DeckView";
 import CardTile from "./CardTile";
 import CardDetail from "./CardDetail";
 import { useToast } from "./Toast";
+import { ScaleControl, useViewScale } from "./viewScale";
 
 export default function RecommendTab({ deck, ops }: { deck: Deck; ops: DeckOps }) {
   const [role, setRole] = useState("");
@@ -19,6 +21,8 @@ export default function RecommendTab({ deck, ops }: { deck: Deck; ops: DeckOps }
   const [themes, setThemes] = useState<ThemeLink[]>([]);
   const [busy, setBusy] = useState(false);
   const [sel, setSel] = useState<Candidate | null>(null);
+  const [view, setView] = useState<"grid" | "list">("grid");
+  const { scale, effScale, setScale } = useViewScale("dh.recScale.v2", view);
   const toast = useToast();
 
   const run = async () => {
@@ -54,7 +58,7 @@ export default function RecommendTab({ deck, ops }: { deck: Deck; ops: DeckOps }
 
   return (
     <div className={`rec ${sel ? "with-detail" : ""}`}>
-      <div className="rec-main">
+      <div className="rec-main" style={{ "--scale": effScale } as React.CSSProperties}>
         <div className="filters">
           <select value={role} onChange={(e) => setRole(e.target.value)}>
             <option value="">any role</option>
@@ -70,12 +74,43 @@ export default function RecommendTab({ deck, ops }: { deck: Deck; ops: DeckOps }
           <label className="row"><input type="checkbox" checked={noLands} onChange={(e) => setNoLands(e.target.checked)} /> no lands</label>
           <label className="row"><input type="checkbox" checked={noGC} onChange={(e) => setNoGC(e.target.checked)} /> no GC</label>
           <button className="btn primary" onClick={run} disabled={busy}>{busy ? "…" : "Find"}</button>
+          <div className="seg">
+            <button className={view === "grid" ? "active" : ""} onClick={() => setView("grid")}>Art</button>
+            <button className={view === "list" ? "active" : ""} onClick={() => setView("list")}>List</button>
+          </div>
+          <ScaleControl view={view} scale={scale} onChange={setScale} />
         </div>
         {res && (
           <div className="muted small pad-h">
             {res.edhrec_header} · {res.edhrec_decks?.toLocaleString()} decks on EDHREC · pool {res.pool_size} · score = synergy + 0.6×inclusion + theme/new bonuses
           </div>
         )}
+        {view === "list" ? (
+          <div className="rec-list-wrap">
+            <table className="list rec-list">
+              <thead>
+                <tr><th>Card</th><th></th><th>Type</th><th className="right">Syn</th><th className="right">Decks</th><th className="right">Price</th><th className="right">Score</th><th></th></tr>
+              </thead>
+              <tbody>
+                {res?.candidates.map((c) => (
+                  <tr key={c.name} className={`${sel?.name === c.name ? "active" : ""} ${c.in_maybeboard ? "dim" : ""}`} onClick={() => setSel(c)}>
+                    <td className="name">{c.name}</td>
+                    <td className="cost"><ManaCost cost={(c as unknown as Card).mana_cost} size={13 * effScale} /></td>
+                    <td className="muted">{(c as unknown as Card).type_line}</td>
+                    <td className="right">{c.synergy != null ? `${(c.synergy * 100).toFixed(0)}%` : ""}</td>
+                    <td className="right">{c.inclusion != null ? `${(c.inclusion * 100).toFixed(0)}%` : ""}</td>
+                    <td className="muted right">{c.usd != null ? money(c.usd) : ""}</td>
+                    <td className="right">{c.score.toFixed(2)}</td>
+                    <td className="row-actions" onClick={(e) => e.stopPropagation()}>
+                      <button onClick={() => ops.add([c.name], "maybeboard", `recommended: ${c.why.join("; ")}`)} disabled={c.in_maybeboard}>{c.in_maybeboard ? "in maybe" : "+ maybe"}</button>
+                      <button onClick={() => ops.add([c.name], "mainboard", `recommended: ${c.why.join("; ")}`)}>+ main</button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : (
         <div className="grid rec-grid">
           {res?.candidates.map((c) => (
             <div key={c.name} className="rec-card">
@@ -102,6 +137,7 @@ export default function RecommendTab({ deck, ops }: { deck: Deck; ops: DeckOps }
             </div>
           ))}
         </div>
+        )}
         {res && res.candidates.length === 0 && <div className="pad muted">Nothing matched. Loosen the filters.</div>}
       </div>
       {sel && (
