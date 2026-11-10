@@ -108,4 +108,5 @@ if agents need it → tests next to each.
 | Agent panel: "isn't configured" | Set `ANTHROPIC_API_KEY`, restart `dh-web`. |
 | Card data looks stale | `./dh cache` (clears the HTTP cache) |
 | Moxfield returns 403 | Expected without an approved User-Agent: use text export/import (see README). |
+| `ERR_MODULE_NOT_FOUND` when starting `dev:server` | Run `npm install` from the repository root to install workspace dependencies, then retry. |
 | `SyntaxError` / "Unknown file extension .ts" | Node is too old; deck-helper needs Node 22.18+. |
