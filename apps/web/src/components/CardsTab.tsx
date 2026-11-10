@@ -7,6 +7,7 @@ import type { DeckOps } from "./DeckView";
 import CardTile from "./CardTile";
 import CardDetail from "./CardDetail";
 import CardNameInput from "./CardNameInput";
+import { ScaleControl, useViewScale, type View } from "./viewScale";
 
 /** Rows kept together with a group's header in the text view so a header is never stranded at a column's foot. */
 const TEXT_HEAD_ROWS = 3;
@@ -87,7 +88,8 @@ export default function CardsTab({ deck, ops }: { deck: Deck; ops: DeckOps }) {
   const [selected, setSelected] = useState<{ name: string; board: Board | "commanders" } | null>(null);
   const [addName, setAddName] = useState("");
   const [addBoard, setAddBoard] = useState<Board>("mainboard");
-  const [view, setView] = useState<"grid" | "list" | "text">("grid");
+  const [view, setView] = useState<View>("grid");
+  const { scale, effScale, setScale } = useViewScale("dh.cardsScale.v2", view);
   const [groupBy, setGroupBy] = useState<"type" | "block">("type");
 
   const main = useMemo(() => (groupBy === "block" ? groupByBlock(deck) : groupBoard(deck, "mainboard")), [deck, groupBy]);
@@ -129,7 +131,7 @@ export default function CardsTab({ deck, ops }: { deck: Deck; ops: DeckOps }) {
     >
       <span className="qty">{e.qty}</span>
       <span className="name">{e.name}</span>
-      <ManaCost cost={e.card?.mana_cost} size={12} />
+      <ManaCost cost={e.card?.mana_cost} size={12 * effScale} />
     </div>
   );
 
@@ -185,7 +187,7 @@ export default function CardsTab({ deck, ops }: { deck: Deck; ops: DeckOps }) {
                 <tr key={e.name} className={selected?.name === e.name ? "active" : ""} onClick={() => setSelected({ name: e.name, board })}>
                   <td className="qty">{e.qty}</td>
                   <td className="name">{e.name}</td>
-                  <td className="cost"><ManaCost cost={e.card?.mana_cost} size={13} /></td>
+                  <td className="cost"><ManaCost cost={e.card?.mana_cost} size={13 * effScale} /></td>
                   <td className="muted">{e.card?.type_line}</td>
                   <td className="muted right">{e.card?.usd != null ? `$${e.card.usd.toFixed(2)}` : ""}</td>
                   <td className="row-actions">{tileActions(e.name, e.qty, board)}</td>
@@ -199,7 +201,7 @@ export default function CardsTab({ deck, ops }: { deck: Deck; ops: DeckOps }) {
 
   return (
     <div className={`cards-tab ${selected ? "with-detail" : ""}`}>
-      <div className="cards-main">
+      <div className="cards-main" style={{ "--scale": effScale } as React.CSSProperties}>
         <div className="toolbar">
           <div className="add-box">
             <CardNameInput value={addName} onChange={setAddName} onSubmit={submitAdd} placeholder="Add a card… (Enter)" />
@@ -219,6 +221,7 @@ export default function CardsTab({ deck, ops }: { deck: Deck; ops: DeckOps }) {
             <button className={view === "text" ? "active" : ""} onClick={() => setView("text")} title="Compact multi-column list: name and mana cost">Text</button>
             <button className={view === "list" ? "active" : ""} onClick={() => setView("list")}>List</button>
           </div>
+          <ScaleControl view={view} scale={scale} onChange={setScale} />
         </div>
 
         {deck.not_found && deck.not_found.length > 0 && (
