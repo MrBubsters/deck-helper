@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
-import { afterEach, beforeEach, describe, test } from "node:test";
-import { HttpError, cache, stableStringify } from "../src/index.ts";
+import { afterEach, beforeEach, describe, mock, test } from "node:test";
+import { HttpError, cache, getJson, requestJson, stableStringify } from "../src/index.ts";
+import { rateBuckets, timing } from "../src/http.ts";
 import * as archidekt from "../src/archidekt.ts";
 import * as edhrec from "../src/edhrec.ts";
 import * as moxfield from "../src/moxfield.ts";
@@ -198,5 +199,66 @@ describe("spellbook", () => {
     // POST responses are cached (same body -> no second request)
     await spellbook.findCombos(["Isochron Scepter"], { "Dramatic Reversal": 1, "Cybermen Squadron": 1 });
     assert.equal(f.calls.filter((x) => x.url.includes("find-my-combos")).length, 1);
+  });
+});
+
+describe("http rate limiting", () => {
+  /** fetch stub: answers from `reply(n)` (n = call number) and records when each call happened. */
+  const stubFetch = (reply: (n: number, url: string) => Response) => {
+    const at: Array<{ url: string; t: number }> = [];
+    const m = mock.method(globalThis, "fetch", async (input: string | URL | Request) => {
+      at.push({ url: String(input), t: Date.now() });
+      return reply(at.length, String(input));
+    });
+    restore = () => m.mock.restore();
+    return at;
+  };
+  const ok = () => new Response(JSON.stringify({ ok: true }), { status: 200 });
+  const tooMany = (headers: Record<string, string> = {}) => new Response("slow down", { status: 429, headers });
+
+  afterEach(() => { timing.scale = 1; });
+
+  test("Scryfall's 2/second endpoints get their own bucket on top of the host's", () => {
+    assert.deepEqual(rateBuckets(new URL("https://api.scryfall.com/cards/collection")), ["api.scryfall.com", "api.scryfall.com/cards/collection"]);
+    assert.deepEqual(rateBuckets(new URL("https://api.scryfall.com/cards/named?fuzzy=x")), ["api.scryfall.com", "api.scryfall.com/cards/named"]);
+    assert.deepEqual(rateBuckets(new URL("https://api.scryfall.com/cards/abc")), ["api.scryfall.com"]);
+    assert.deepEqual(rateBuckets(new URL("https://api.scryfall.com/cards/searchy")), ["api.scryfall.com"]);
+  });
+
+  test("concurrent /cards/collection requests are spaced 500 ms apart", async () => {
+    const at = stubFetch(() => ok());
+    const u = "https://api.scryfall.com/cards/collection";
+    await Promise.all([1, 2, 3].map((i) => requestJson("POST", u, { body: { i } })));
+    assert.equal(at.length, 3);
+    for (let i = 1; i < at.length; i++) assert.ok(at[i].t - at[i - 1].t >= 480, `gap ${at[i].t - at[i - 1].t} ms`);
+  });
+
+  test("a 429 honours Retry-After and holds back other requests to the host", async () => {
+    const at = stubFetch((n) => (n === 1 ? tooMany({ "retry-after": "0.4" }) : ok()));
+    const first = requestJson("POST", "https://api.scryfall.com/cards/collection", { body: { a: 1 } });
+    while (!at.length) await new Promise((r) => setTimeout(r, 10)); // the 429 has arrived
+    const other = getJson("https://api.scryfall.com/cards/abc");
+    assert.deepEqual(await first, { ok: true });
+    assert.deepEqual(await other, { ok: true });
+    assert.equal(at.length, 3);
+    for (const later of at.slice(1)) assert.ok(later.t - at[0].t >= 380, `request ${later.url} only waited ${later.t - at[0].t} ms`);
+  });
+
+  test("without Retry-After, Scryfall's documented 30 s lockout is waited out", async () => {
+    timing.scale = 0.01; // 30 s -> 300 ms
+    const at = stubFetch((n) => (n === 1 ? tooMany() : ok()));
+    assert.deepEqual(await requestJson("POST", "https://api.scryfall.com/cards/collection", { body: { b: 1 } }), { ok: true });
+    assert.equal(at.length, 2);
+    assert.ok(at[1].t - at[0].t >= 280, `retried after ${at[1].t - at[0].t} ms`);
+  });
+
+  test("a persistent 429 gives up with the real response", async () => {
+    timing.scale = 0;
+    const at = stubFetch(() => tooMany());
+    await assert.rejects(
+      () => requestJson("POST", "https://api.scryfall.com/cards/collection", { body: { c: 1 } }),
+      (e) => e instanceof HttpError && e.status === 429 && e.body === "slow down",
+    );
+    assert.equal(at.length, 3);
   });
 });
