@@ -5,7 +5,7 @@ import DeckView from "./components/DeckView";
 import NewDeckDialog from "./components/NewDeckDialog";
 import { ToastProvider, useToast } from "./components/Toast";
 import { CountRing, Icon, ManaPips, Mark, Wordmark, identityGradient } from "./brand";
-import { ago } from "./util";
+import { ago, coverImage } from "./util";
 
 function useHashSlug(): [string | null, (s: string | null) => void] {
   const read = () => {
@@ -27,7 +27,7 @@ function useHashSlug(): [string | null, (s: string | null) => void] {
 function DeckThumb({ d, size = 40 }: { d: DeckSummary; size?: number }) {
   return (
     <span className="deck-thumb" style={{ width: size, height: size }}>
-      {d.commander_art ? <img src={d.commander_art} alt="" loading="lazy" /> : <Mark size={size * 0.7} />}
+      {coverImage(d, d.commander_art) ? <img src={coverImage(d, d.commander_art)!} alt="" loading="lazy" /> : <Mark size={size * 0.7} />}
     </span>
   );
 }
@@ -58,7 +58,7 @@ function Welcome({ decks, onNew }: { decks: DeckSummary[]; onNew: () => void }) 
           <div className="shelf-grid">
             {recent.map((d) => (
               <a key={d.slug} className="shelf-card" href={`#/deck/${encodeURIComponent(d.slug)}`}>
-                <span className="shelf-art" style={d.commander_art ? { backgroundImage: `url(${d.commander_art})` } : undefined} />
+                <span className="shelf-art" style={coverImage(d, d.commander_art) ? { backgroundImage: `url("${coverImage(d, d.commander_art)!.replace(/"/g, "%22")}")` } : undefined} />
                 <span className="shelf-rule" style={{ background: identityGradient(d.color_identity || "") }} />
                 <span className="shelf-body">
                   <span className="shelf-name">{d.name}</span>

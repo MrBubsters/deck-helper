@@ -32,3 +32,15 @@ export function debounce<A extends unknown[]>(fn: (...a: A) => void, ms: number)
     t = setTimeout(() => fn(...a), ms);
   };
 }
+
+type CoverLike = { slug: string; cover?: { card: string } | { url: string } | { upload: string } | null };
+
+/**
+ * The image to show for a deck's cover. Links and uploads come from the deck's `cover`; for a chosen card or the
+ * default, the caller passes that art (`fallback`: the deck list's commander_art, or the card's art_crop).
+ */
+export function coverImage(d: CoverLike, fallback: string | null | undefined): string | null {
+  if (d.cover && "url" in d.cover) return d.cover.url;
+  if (d.cover && "upload" in d.cover) return `/api/decks/${encodeURIComponent(d.slug)}/cover?v=${encodeURIComponent(d.cover.upload)}`;
+  return fallback ?? null;
+}

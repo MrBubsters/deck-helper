@@ -335,12 +335,15 @@ export default function CardsTab({ deck, ops, focus }: { deck: Deck; ops: DeckOp
           extra={selected.board === "mainboard" || selected.board === "commanders" ? <BlockChips deck={deck} name={selected.name} ops={ops} /> : undefined}
           actions={
             selected.board === "commanders" ? (
+              <>
               <button
                 className="btn"
                 onClick={() => { ops.setCommanders(deck.commanders.filter((c) => c !== selected.name)); setSelected(null); }}
               >
                 Remove as commander (back to the 99)
               </button>
+              <button className="btn" onClick={() => ops.setCover({ card: selected.name })}>Use as deck art</button>
+              </>
             ) : (
               <>
                 {deck.format_rules.commander && selected.board === "mainboard" && isCommanderCandidate(selCard) && (
@@ -361,6 +364,7 @@ export default function CardsTab({ deck, ops, focus }: { deck: Deck; ops: DeckOp
                 {selected.board !== "maybeboard" && (
                   <button className="btn" onClick={() => ops.move([selected.name], selected.board as Board, "maybeboard")}>Move to maybeboard</button>
                 )}
+                <button className="btn" onClick={() => ops.setCover({ card: selected.name })}>Use as deck art</button>
                 <button className="btn danger" onClick={() => { ops.remove([selected.name], selected.board as Board); setSelected(null); }}>Remove</button>
               </>
             )

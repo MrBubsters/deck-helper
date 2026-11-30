@@ -40,7 +40,15 @@ export interface HistoryEntry {
   board: string;
   reason: string;
 }
+/**
+ * The deck's cover art (thumbnail + header banner). Default (null): the commander's art, or for decks without a
+ * commander the most-played nonland card. `card` picks a card's art; `url` links an image; `upload` names a file in
+ * <decksDir>/covers/.
+ */
+export type Cover = { card: string } | { url: string } | { upload: string };
+
 export interface DeckJson {
+  cover?: Cover | null;
   schema?: number;
   name: string;
   format?: string;
@@ -67,6 +75,8 @@ export interface DeckFile {
   sources: Record<string, string>;
   blocks: Block[];
   history: HistoryEntry[];
+  /** Written only when set, so older files and readers are unaffected. */
+  cover?: Cover;
 }
 
 export class DeckNotFound extends Error {
@@ -149,6 +159,7 @@ export class Deck {
   sources: Record<string, string>;
   blocks: Block[];
   history: HistoryEntry[];
+  cover: Cover | null;
 
   constructor(init: Partial<DeckJson> & { name: string; slug?: string }) {
     this.name = init.name;
@@ -163,6 +174,7 @@ export class Deck {
     this.sources = { ...(init.sources ?? {}) };
     this.blocks = (init.blocks ?? []).map((b) => ({ ...b, cards: [...b.cards] }));
     this.history = [...(init.history ?? [])];
+    this.cover = init.cover ?? null;
     if (this.moxfieldId && !("moxfield" in this.sources)) this.sources.moxfield = `https://moxfield.com/decks/${this.moxfieldId}`;
   }
 
@@ -184,6 +196,7 @@ export class Deck {
       sources: this.sources,
       blocks: this.blocks,
       history: this.history,
+      ...(this.cover ? { cover: this.cover } : {}),
     };
   }
 
@@ -232,6 +245,7 @@ export class Deck {
           moxfield_id: d.moxfield_id ?? null,
           sources: d.sources ?? {},
           updated: d.history?.at(-1)?.at ?? null,
+          cover: d.cover ?? null,
         };
       });
   }
