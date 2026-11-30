@@ -262,7 +262,8 @@ const TOP: Record<string, Command | Group> = {
         async run(a) {
           const res = await svc.combos(a.deck, a.limit);
           if (!a.brief) return emit(res);
-          console.log(`Commander Spellbook estimate: ${res.bracket_estimate.label}  |  ${res.included.length} combo(s) in deck, ${res.almost_total} one card away`);
+          const est = res.bracket_estimate ? `Commander Spellbook estimate: ${res.bracket_estimate.label}  |  ` : "";
+          console.log(`${est}${res.included.length} combo(s) in deck, ${res.almost_total} one card away`);
           const pieces = (c: { cards: Array<{ name: string }> }) => c.cards.map((x) => x.name).join(" + ");
           for (const c of res.included) {
             const flags = Object.entries(c.flags ?? {}).filter(([k, v]) => v === true && k !== "relevant").map(([k]) => k);
