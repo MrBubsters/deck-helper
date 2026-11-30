@@ -85,6 +85,19 @@ function legalityOf(c: CardSummary, format: string): string | null {
   return format === "commander" ? (c.commander_legal ? "legal" : "not_legal") : null;
 }
 
+/**
+ * A deck's colors in WUBRG order. Commander formats use the commanders' color identity; other formats use the
+ * union of the main deck's color identities (colorless only when nothing has a color, i.e. "").
+ */
+export function deckColors(
+  deck: { format?: string; commanders: string[]; boards: { mainboard: Record<string, number> } },
+  cards: Record<string, Pick<CardSummary, "color_identity"> | undefined>,
+): string {
+  const src = formatRules(deck.format).commander ? deck.commanders : [...deck.commanders, ...Object.keys(deck.boards.mainboard)];
+  const ci = new Set(src.flatMap((n) => cards[n]?.color_identity ?? []));
+  return [..."WUBRG"].filter((x) => ci.has(x)).join("");
+}
+
 const countDesc = (m: Map<string, number>) => Object.fromEntries([...m.entries()].sort((a, b) => b[1] - a[1]));
 const inc = (m: Map<string, number>, k: string, n = 1) => m.set(k, (m.get(k) ?? 0) + n);
 const round2 = (n: number) => Math.round(n * 100) / 100;
@@ -93,8 +106,7 @@ export async function analyze(deck: Deck): Promise<Analysis> {
   const fmt = formatRules(deck.format);
   const names = [...deck.commanders, ...Object.keys(deck.boards.mainboard), ...Object.keys(deck.boards.sideboard)];
   const { found: cards, missing } = await collection(names);
-  const ci = new Set<string>();
-  for (const c of deck.commanders) for (const x of cards[c]?.color_identity ?? []) ci.add(x);
+  const ci = new Set<string>(deckColors(deck, cards));
 
   const curve = new Map<string, number>(), types = new Map<string, number>(), roleCounts = new Map<string, number>();
   const roleCards: Record<string, string[]> = {};

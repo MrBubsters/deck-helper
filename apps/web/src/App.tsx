@@ -62,10 +62,10 @@ function Welcome({ decks, onNew }: { decks: DeckSummary[]; onNew: () => void }) 
                 <span className="shelf-rule" style={{ background: identityGradient(d.color_identity || "") }} />
                 <span className="shelf-body">
                   <span className="shelf-name">{d.name}</span>
-                  <span className="shelf-sub">{d.commanders.join(" / ") || "No commander yet"}</span>
+                  <span className="shelf-sub">{d.commanders.join(" / ") || (d.format === "commander" ? "No commander yet" : d.format_label)}</span>
                   <span className="row gap shelf-meta">
                     <ManaPips colors={d.color_identity || ""} size={12} />
-                    <span className={d.cards === 100 ? "ok" : "warn"}>{d.cards}/100</span>
+                    <span className={(d.deck_size.exact ? d.cards === d.deck_size.min : d.cards >= d.deck_size.min) ? "ok" : "warn"}>{d.cards}{d.deck_size.min ? `/${d.deck_size.min}` : ""}</span>
                     {d.updated && <span className="muted">· {ago(d.updated)}</span>}
                   </span>
                 </span>
@@ -150,10 +150,10 @@ function Shell() {
                 <span className="deck-item-name">{d.name}</span>
                 <span className="deck-item-sub">
                   <ManaPips colors={d.color_identity || ""} size={10} />
-                  {d.commanders.join(" / ") || "no commander"}
+                  {d.commanders.join(" / ") || (d.format === "commander" ? "no commander" : d.format_label)}
                 </span>
               </span>
-              <CountRing count={d.cards} size={30} />
+              <CountRing count={d.cards} target={d.deck_size.min || d.cards || 1} exact={!!d.deck_size.exact} size={30} />
             </a>
           ))}
         </nav>

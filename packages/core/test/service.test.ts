@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, test } from "node:test";
 import { BadRequest, NotFound, TOOLS, callTool, service as svc, validate, schema as s } from "../src/index.ts";
-import { roles, primaryType } from "../src/analysis.ts";
+import { deckColors, roles, primaryType } from "../src/analysis.ts";
 import { copyLimit, formatRules, normalizeFormat } from "../src/formats.ts";
 import { score } from "../src/recommend.ts";
 import { isolate, mockFetch } from "./helpers.ts";
@@ -227,6 +227,23 @@ describe("analysis + scoring", () => {
     assert.ok(a.issues.includes("Sideboard has 16 cards (max 15)"));
     assert.ok(!a.issues.some((i) => i.startsWith("Singleton")));
     assert.equal(a.role_gaps.ramp, undefined); // constructed targets only check lands
+  });
+
+  test("deck colors: commander identity vs. main deck colors", () => {
+    const cards = { Cmdr: { color_identity: ["R"] }, Bolt: { color_identity: ["R"] }, Counterspell: { color_identity: ["U"] }, Wastes: { color_identity: [] } };
+    const main = { Bolt: 4, Counterspell: 4 };
+    assert.equal(deckColors({ format: "commander", commanders: ["Cmdr"], boards: { mainboard: main } }, cards), "R");
+    assert.equal(deckColors({ format: "standard", commanders: [], boards: { mainboard: main } }, cards), "UR");
+    assert.equal(deckColors({ format: "standard", commanders: [], boards: { mainboard: { Wastes: 20 } } }, cards), "");
+  });
+
+  test("deck list: constructed decks get main-deck colors and format size", async () => {
+    svc.importText("Deck\n4 Skullclamp\n56 Mountain\n", "Lst", { format: "standard", force: true });
+    const d = (await svc.listDecks()).find((x) => x.slug === "lst")!;
+    assert.equal(d.cards, 60);
+    assert.deepEqual(d.deck_size, { min: 60 });
+    assert.equal(d.format_label, "Standard");
+    assert.equal(d.commander_art, "art:Skullclamp"); // most-played nonland card
   });
 
   test("analyze: vintage restricted list", async () => {
