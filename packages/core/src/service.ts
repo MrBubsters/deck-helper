@@ -67,20 +67,38 @@ export const autocomplete = (partial: string) => scryfall.autocomplete(partial);
 
 // ---------------- decks ----------------
 
-/** All decks, with commander art + color identity for the deck picker (from the card cache). */
+/**
+ * All decks for the deck picker (card data from the cache): art, colors and format size. Commander formats use the
+ * commanders' art and color identity; other formats use their most-played nonland card's art and the main deck's colors.
+ */
 export async function listDecks() {
-  const decks = Deck.listAll();
-  const cmdrs = new Set(decks.flatMap((d) => d.commanders));
+  const decks = Deck.listAll().map((d) => {
+    const rules = formatRules(d.format);
+    const mainboard = rules.commander ? {} : (Deck.load(d.slug).boards.mainboard ?? {});
+    return { d, rules, mainboard };
+  });
+  const wanted = new Set(decks.flatMap(({ d, mainboard }) => [...d.commanders, ...Object.keys(mainboard)]));
   let found: Record<string, scryfall.CardSummary> = {};
   try {
-    if (cmdrs.size) found = (await scryfall.collection(cmdrs)).found;
+    if (wanted.size) found = (await scryfall.collection(wanted)).found;
   } catch {
-    // offline: the list still works without art
+    // offline: the list still works without art or colors
   }
-  return decks.map((d) => {
-    const cs = d.commanders.map((c) => found[c]).filter(Boolean);
-    const ci = new Set(cs.flatMap((c) => c.color_identity));
-    return { ...d, commander_art: cs.find((c) => c.images.art_crop)?.images.art_crop ?? null, color_identity: [..."WUBRG"].filter((x) => ci.has(x)).join("") };
+  return decks.map(({ d, rules, mainboard }) => {
+    const art = rules.commander
+      ? d.commanders.map((c) => found[c]?.images.art_crop).find(Boolean)
+      : Object.entries(mainboard)
+          .filter(([n]) => found[n] && analysis.primaryType(found[n]) !== "Land")
+          .sort((a, b) => b[1] - a[1])
+          .map(([n]) => found[n].images.art_crop)
+          .find(Boolean);
+    return {
+      ...d,
+      format_label: rules.label,
+      deck_size: rules.size,
+      commander_art: art ?? null,
+      color_identity: analysis.deckColors({ format: d.format, commanders: d.commanders, boards: { mainboard } }, found),
+    };
   });
 }
 

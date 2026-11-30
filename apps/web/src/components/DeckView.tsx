@@ -85,7 +85,9 @@ export default function DeckView({ slug, onChanged, onDeleted }: { slug: string;
   const price =
     Object.entries(deck.boards.mainboard).reduce((s, [n, q]) => s + (deck.cards?.[n]?.usd || 0) * q, 0) +
     commanderCards.reduce((s, c) => s + (c?.usd || 0), 0);
-  const ci = Array.from(new Set(commanderCards.flatMap((c) => c?.color_identity || []))).join("");
+  // Commander formats: the commanders' identity. Others: every color in the main deck (colorless only if none).
+  const ciSet = new Set((fmt.commander ? deck.commanders : [...deck.commanders, ...Object.keys(deck.boards.mainboard)]).flatMap((n) => deck.cards?.[n]?.color_identity || []));
+  const ci = [..."WUBRG"].filter((x) => ciSet.has(x)).join("");
 
   const changeFormat = async (next: string) => {
     if (next === deck.format) return;
