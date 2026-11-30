@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, test } from "node:test";
-import { BadRequest, NotFound, TOOLS, callTool, service as svc, validate, schema as s } from "../src/index.ts";
+import { BadRequest, NotFound, TOOLS, callTool, service as svc, slugify, validate, schema as s } from "../src/index.ts";
 import { deckColors, roles, primaryType } from "../src/analysis.ts";
 import { copyLimit, formatRules, normalizeFormat } from "../src/formats.ts";
 import { score } from "../src/recommend.ts";
@@ -270,6 +270,22 @@ describe("analysis + scoring", () => {
     const again = (await svc.getDeck("cov")).cover as { upload: string };
     svc.deleteDeck("cov"); // deleting the deck removes its upload too
     assert.ok(!existsSync(join(process.env.DECKHELPER_DECKS_DIR!, "covers", again.upload)));
+  });
+
+  test("slugs: emoji-only names and different names that slugify the same", async () => {
+    assert.equal(slugify("Krenko Goblins"), "krenko-goblins");
+    assert.equal(slugify("🕊️"), "1f54a"); // the variation selector is dropped
+    assert.equal(slugify("🦦"), "1f9a6");
+    assert.equal(slugify("!!!"), "deck");
+    assert.equal(svc.importText("Deck\n1 Mountain\n", "🕊️").slug, "1f54a");
+    assert.equal(svc.importText("Deck\n1 Mountain\n", "🦦").slug, "1f9a6");
+    assert.equal(svc.importText("Deck\n1 Mountain\n", "Otters!").slug, "otters");
+    assert.equal(svc.importText("Deck\n1 Mountain\n", "otters?").slug, "otters-2");
+    assert.equal((await svc.createDeck("OTTERS", { format: "standard" })).slug, "otters-3");
+    assert.throws(() => svc.importText("Deck\n1 Mountain\n", "Otters!"), BadRequest); // same name: a re-import
+    assert.throws(() => svc.importText("Deck\n1 Mountain\n", "otters?"), BadRequest); // found at otters-2
+    assert.throws(() => svc.importText("Deck\n1 Mountain\n", "New", { slug: "otters" }), BadRequest); // explicit slug kept
+    assert.equal(svc.importText("Deck\n2 Mountain\n", "Otters!", { force: true }).slug, "otters");
   });
 
   test("analyze: vintage restricted list", async () => {

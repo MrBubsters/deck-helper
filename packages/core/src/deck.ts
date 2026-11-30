@@ -90,7 +90,16 @@ export function now(): string {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
 }
 
-export const slugify = (name: string): string => name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "deck";
+/**
+ * File-safe ASCII slug. Names with no letters or digits (e.g. only emoji) use the emoji's code points, so "🕊️" and
+ * "🦦" get different slugs ("1f54a", "1f9a6") instead of both becoming "deck".
+ */
+export const slugify = (name: string): string => {
+  const s = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+  if (s) return s;
+  const pics = [...name].filter((c) => /\p{Extended_Pictographic}/u.test(c)).map((c) => c.codePointAt(0)!.toString(16));
+  return pics.join("-") || "deck";
+};
 
 /** Code-point order, like Python's sorted() on strings (not locale-aware). */
 export const byCodepoint = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);

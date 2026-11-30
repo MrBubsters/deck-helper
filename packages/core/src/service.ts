@@ -135,6 +135,23 @@ export function deckText(ref: string, opts: { include_maybe?: boolean; tags?: bo
 }
 
 const exists = (d: Deck) => existsSync(d.path);
+const sameName = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+
+/**
+ * Pick the slug for a new deck. A deck with the same name already there is a re-import: refuse unless force.
+ * A different deck that merely slugifies the same (e.g. "Otters!" vs "otters?") gets "-2", "-3", ... instead.
+ * An explicit slug is never changed.
+ */
+function claimSlug(d: Deck, opts: { slug?: string | null; force?: boolean }) {
+  if (!exists(d) || opts.force) return;
+  const taken = () => new BadRequest(`Deck '${d.slug}' exists (pass force=true to overwrite)`);
+  if (opts.slug) throw taken();
+  const base = d.slug;
+  for (let i = 2; exists(d); i++) {
+    if (sameName(Deck.load(d.path).name, d.name)) throw taken();
+    d.slug = `${base}-${i}`;
+  }
+}
 
 export async function createDeck(name: string, opts: { format?: string; commanders?: string[] | string; notes?: string; from_average?: boolean; slug?: string; force?: boolean } = {}) {
   const format = parseFormat(opts.format ?? "commander");
@@ -142,7 +159,7 @@ export async function createDeck(name: string, opts: { format?: string; commande
   const d = new Deck({ name, commanders: names(opts.commanders), slug: opts.slug, format });
   if (!rules.commander && d.commanders.length) throw new BadRequest(`${rules.label} decks have no commander`);
   if (opts.from_average && format !== "commander") throw new BadRequest("from_average uses EDHREC's Commander data and only works for Commander decks");
-  if (exists(d) && !opts.force) throw new BadRequest(`Deck '${d.slug}' exists (pass force=true to overwrite)`);
+  claimSlug(d, opts);
   if (d.commanders.length) {
     const { found, missing } = await scryfall.collection(d.commanders);
     if (missing.length) throw new BadRequest(`Unknown commander name(s): ${missing.join(", ")}`);
@@ -171,7 +188,7 @@ export function importText(text: string, name: string, opts: { format?: string; 
     }
   }
   if (opts.slug) d.slug = opts.slug;
-  if (exists(d) && !opts.force) throw new BadRequest(`Deck '${d.slug}' exists (pass force=true to overwrite)`);
+  claimSlug(d, opts);
   const url = opts.source_url;
   if (url && url.includes("moxfield.com")) {
     d.moxfieldId = moxfield.publicId(url);
@@ -196,7 +213,7 @@ export async function importUrl(url: string, opts: { name?: string; slug?: strin
     }
     if (opts.name) d.name = opts.name;
   } else throw new BadRequest("Only archidekt.com and moxfield.com URLs are supported; paste text for other sites.");
-  if (exists(d) && !opts.force) throw new BadRequest(`Deck '${d.slug}' exists (pass force=true to overwrite)`);
+  claimSlug(d, opts);
   d.save();
   return { slug: d.slug, name: d.name, commanders: d.commanders, cards: d.count(), sources: d.sources };
 }
