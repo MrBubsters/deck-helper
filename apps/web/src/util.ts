@@ -49,3 +49,22 @@ export function coverImage(d: CoverLike, fallback: string | null | undefined): s
   if (d.cover && "upload" in d.cover) return `/api/decks/${encodeURIComponent(d.slug)}/cover?v=${encodeURIComponent(d.cover.upload)}`;
   return fallback ?? null;
 }
+
+let browserFont: number | null = null;
+/**
+ * The browser's default font size in px (the user's setting; 16 unless changed). The app pins its own root size,
+ * so views that should follow the user's setting size themselves from this (CSS: `font-size: medium`).
+ */
+export function browserFontPx(): number {
+  if (browserFont) return browserFont;
+  try {
+    const el = document.createElement("div");
+    el.style.cssText = "position:absolute;visibility:hidden;font-size:medium";
+    document.body.appendChild(el);
+    browserFont = parseFloat(getComputedStyle(el).fontSize) || 16;
+    el.remove();
+  } catch {
+    return 16;
+  }
+  return browserFont;
+}
