@@ -31,6 +31,8 @@ export interface CardSummary {
   color_identity: string[];
   keywords: string[];
   commander_legal: boolean;
+  /** Scryfall legality per format key ("legal", "not_legal", "restricted", "banned"). */
+  legalities: Record<string, string>;
   game_changer: boolean;
   edhrec_rank: number | null;
   usd: number | null;
@@ -70,7 +72,7 @@ export interface ScryfallCard {
 }
 
 // Bump when the summary shape changes so stale cached summaries are not reused.
-const CARD_KEY = "card2:";
+const CARD_KEY = "card3:"; // bumped when CardSummary gains fields (card3: legalities)
 
 function oracleText(card: ScryfallCard): string {
   if (card.oracle_text != null) return card.oracle_text;
@@ -113,6 +115,7 @@ export function summarize(card: ScryfallCard): CardSummary {
     color_identity: card.color_identity ?? [],
     keywords: card.keywords ?? [],
     commander_legal: card.legalities?.commander === "legal",
+    legalities: card.legalities ?? {},
     game_changer: Boolean(card.game_changer),
     edhrec_rank: card.edhrec_rank ?? null,
     // like Python's `price(usd) or price(usd_foil)`: a $0.00 price falls back to foil

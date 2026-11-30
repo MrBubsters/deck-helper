@@ -658,3 +658,10 @@ textarea { font-family: var(--font-body); }
 .search-form input { flex: 1; min-width: 0; }
 .search-opt { font-size: 0.82rem; color: var(--text-2); display: flex; gap: 0.4rem; align-items: center; }
 .search-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 0.6rem; }
+
+/* ---------- format picker (deck header eyebrow) ---------- */
+.format-select {
+  font: inherit; letter-spacing: inherit; text-transform: inherit; color: inherit;
+  background: rgba(15, 16, 19, 0.5); border: 1px solid var(--line-2); border-radius: 6px; padding: 0.05rem 0.3rem; cursor: pointer;
+}
+.format-select:hover { border-color: var(--accent); }

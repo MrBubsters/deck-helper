@@ -49,12 +49,13 @@ export default function RecommendTab({ deck, ops }: { deck: Deck; ops: DeckOps }
     }
   };
 
+  const isCmd = deck.format_rules.commander;
   useEffect(() => {
-    if (deck.commanders.length) run();
+    if (isCmd && deck.commanders.length) run();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [deck.slug]);
 
-  if (!deck.commanders.length) return <div className="pad muted">Set a commander first; recommendations come from its EDHREC page.</div>;
+  if (isCmd && !deck.commanders.length) return <div className="pad muted">Set a commander first; recommendations come from its EDHREC page.</div>;
 
   return (
     <div className={`rec ${sel ? "with-detail" : ""}`}>
@@ -64,10 +65,12 @@ export default function RecommendTab({ deck, ops }: { deck: Deck; ops: DeckOps }
             <option value="">any role</option>
             {ROLES.map((r) => <option key={r} value={r}>{r.replace("_", " ")}</option>)}
           </select>
-          <select value={theme} onChange={(e) => setTheme(e.target.value)}>
-            <option value="">any theme</option>
-            {themes.map((t) => <option key={t.slug} value={t.slug}>{t.theme} ({t.count})</option>)}
-          </select>
+          {isCmd && (
+            <select value={theme} onChange={(e) => setTheme(e.target.value)}>
+              <option value="">any theme</option>
+              {themes.map((t) => <option key={t.slug} value={t.slug}>{t.theme} ({t.count})</option>)}
+            </select>
+          )}
           <input className="grow" value={query} onChange={(e) => setQuery(e.target.value)} placeholder='Scryfall query, e.g. o:"whenever a creature you control dies"' onKeyDown={(e) => e.key === "Enter" && run()} />
           <input className="short" value={maxUsd} onChange={(e) => setMaxUsd(e.target.value)} placeholder="max $" inputMode="decimal" />
           <label className="row"><input type="checkbox" checked={newOnly} onChange={(e) => setNewOnly(e.target.checked)} /> new/hot</label>
@@ -80,6 +83,12 @@ export default function RecommendTab({ deck, ops }: { deck: Deck; ops: DeckOps }
           </div>
           <ScaleControl view={view} scale={scale} onChange={setScale} />
         </div>
+        {!isCmd && !res && (
+          <div className="pad muted">
+            EDHREC data is Commander-only, so {deck.format_rules.label} suggestions come from Scryfall. Enter a query (e.g. <code>o:"draw a card" mv&lt;=2</code>) and press Find;
+            results are limited to {deck.format_rules.label}-legal cards.
+          </div>
+        )}
         {res && (
           <div className="muted small pad-h">
             {res.edhrec_header} · {res.edhrec_decks?.toLocaleString()} decks on EDHREC · pool {res.pool_size} · score = synergy + 0.6×inclusion + theme/new bonuses

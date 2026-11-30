@@ -291,7 +291,7 @@ export default function CardsTab({ deck, ops, focus }: { deck: Deck; ops: DeckOp
           <div className="banner warn">Not recognised on Scryfall: {deck.not_found.join(", ")}. Fix the spelling or remove them.</div>
         )}
 
-        {deck.commanders.length === 0 && (
+        {deck.format_rules.commander && deck.commanders.length === 0 && (
           <div className="banner warn">
             <div><b>No commander set.</b> Pick one from the deck (it moves out of the 99), or click any card and choose “Make commander”.</div>
             {candidates.length > 0 && (
@@ -343,7 +343,7 @@ export default function CardsTab({ deck, ops, focus }: { deck: Deck; ops: DeckOp
               </button>
             ) : (
               <>
-                {selected.board === "mainboard" && isCommanderCandidate(selCard) && (
+                {deck.format_rules.commander && selected.board === "mainboard" && isCommanderCandidate(selCard) && (
                   <>
                     <button className="btn primary" onClick={() => { ops.setCommanders([selected.name]); setSelected(null); }}>
                       {deck.commanders.length ? "Replace commander with this" : "Make commander"}

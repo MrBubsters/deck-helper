@@ -14,6 +14,7 @@
 import { config } from "./config.ts";
 import { Deck, diffBoards } from "./deck.ts";
 import { HttpError, getJson } from "./http.ts";
+import { normalizeFormat } from "./formats.ts";
 
 export const API = "https://api2.moxfield.com";
 export const SITE = "https://moxfield.com";
@@ -91,7 +92,7 @@ export async function pull(ref: string, slug?: string): Promise<Deck> {
   }
   deck ??= new Deck({ name: d.name || d.public_id, slug });
   deck.name = d.name || deck.name;
-  deck.format = d.format || deck.format;
+  deck.format = normalizeFormat(d.format) ?? (d.format || deck.format);
   deck.moxfieldId = d.public_id;
   deck.sources.moxfield = deckUrl(d.public_id);
   deck.commanders = d.commanders;

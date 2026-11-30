@@ -8,6 +8,7 @@
 import type { Deck } from "./deck.ts";
 import type { CardSummary } from "./scryfall.ts";
 import { collection } from "./scryfall.ts";
+import { copyLimit, formatRules } from "./formats.ts";
 
 export const ROLE_PATTERNS: Record<string, string[]> = {
   ramp: [
@@ -33,7 +34,7 @@ export const ROLE_PATTERNS: Record<string, string[]> = {
 export const ROLES = Object.keys(ROLE_PATTERNS);
 const COMPILED: Array<[string, RegExp[]]> = Object.entries(ROLE_PATTERNS).map(([r, ps]) => [r, ps.map((p) => new RegExp(p, "i"))]);
 
-/** Rough Commander targets for a typical 99. Agents should adjust to the deck's plan. */
+/** Rough Commander targets for a typical 99 (other formats: formats.ts). Agents should adjust to the deck's plan. */
 export const TARGETS: Record<string, [number, number]> = { land: [35, 38], ramp: [10, 12], draw: [10, 12], removal: [8, 12], wipe: [2, 4] };
 
 type CardLike = Pick<CardSummary, "type_line" | "oracle_text">;
@@ -59,6 +60,12 @@ export function primaryType(card: Pick<CardSummary, "type_line">): string {
 export interface Analysis {
   name: string;
   commanders: string[];
+  format: string;
+  format_label: string;
+  /** Main deck size the format wants (commanders included) and whether it is exact. */
+  deck_size: { min: number; exact?: boolean };
+  /** Role targets used for role_gaps. */
+  targets: Record<string, [number, number]>;
   color_identity: string;
   card_count: number;
   avg_cmc_nonland: number;
@@ -72,12 +79,19 @@ export interface Analysis {
   role_cards?: Record<string, string[]>;
 }
 
+/** A card's legality in a format; falls back to commander_legal for summaries cached before legalities existed. */
+function legalityOf(c: CardSummary, format: string): string | null {
+  if (c.legalities && Object.keys(c.legalities).length) return c.legalities[format] ?? null;
+  return format === "commander" ? (c.commander_legal ? "legal" : "not_legal") : null;
+}
+
 const countDesc = (m: Map<string, number>) => Object.fromEntries([...m.entries()].sort((a, b) => b[1] - a[1]));
 const inc = (m: Map<string, number>, k: string, n = 1) => m.set(k, (m.get(k) ?? 0) + n);
 const round2 = (n: number) => Math.round(n * 100) / 100;
 
 export async function analyze(deck: Deck): Promise<Analysis> {
-  const names = [...deck.commanders, ...Object.keys(deck.boards.mainboard)];
+  const fmt = formatRules(deck.format);
+  const names = [...deck.commanders, ...Object.keys(deck.boards.mainboard), ...Object.keys(deck.boards.sideboard)];
   const { found: cards, missing } = await collection(names);
   const ci = new Set<string>();
   for (const c of deck.commanders) for (const x of cards[c]?.color_identity ?? []) ci.add(x);
@@ -100,22 +114,35 @@ export async function analyze(deck: Deck): Promise<Analysis> {
     }
     usd += (c.usd ?? 0) * qty;
     if (c.game_changer) gameChangers.push(name);
-    if (!c.commander_legal) issues.push(`Not Commander-legal: ${name}`);
-    if (deck.commanders.length && !c.color_identity.every((x) => ci.has(x)))
+    if (fmt.commander && deck.commanders.length && !c.color_identity.every((x) => ci.has(x)))
       issues.push(`Outside color identity ${[...ci].sort().join("")}: ${name} (${c.color_identity.join("")})`);
-    if (qty > 1 && !(c.type_line ?? "").includes("Basic Land") && !c.oracle_text.includes("any number of cards named"))
-      issues.push(`Singleton violation: ${qty}x ${name}`);
+  }
+
+  // Legality and copy limits over everything that is played: commanders, main deck and sideboard.
+  const played = new Map<string, number>();
+  for (const c of deck.commanders) inc(played, c);
+  for (const b of ["mainboard", "sideboard"] as const) for (const [n, q] of Object.entries(deck.boards[b])) inc(played, n, q);
+  for (const [name, qty] of played) {
+    const c = cards[name];
+    if (!c) continue;
+    const legality = legalityOf(c, fmt.id);
+    if (fmt.known && legality && legality !== "legal" && legality !== "restricted") issues.push(`Not ${fmt.label}-legal: ${name} (${legality.replace("_", " ")})`);
+    const limit = copyLimit(c, fmt, legality ?? undefined);
+    if (qty > limit) issues.push(limit === 1 ? (legality === "restricted" ? `Restricted (max 1): ${qty}x ${name}` : `Singleton violation: ${qty}x ${name}`) : `Too many copies (max ${limit}): ${qty}x ${name}`);
   }
 
   const total = deck.count("mainboard");
-  if (deck.format === "commander" && total !== 100) issues.push(`Deck has ${total} cards including commanders (needs 100)`);
+  if (fmt.size.exact && total !== fmt.size.min) issues.push(`Deck has ${total} cards${deck.commanders.length ? " including commanders" : ""} (needs ${fmt.size.min})`);
+  else if (!fmt.size.exact && total < fmt.size.min) issues.push(`Deck has ${total} cards (needs at least ${fmt.size.min})`);
+  const side = deck.count("sideboard");
+  if (fmt.sideboard != null && side > fmt.sideboard) issues.push(`Sideboard has ${side} cards (max ${fmt.sideboard})`);
   if (missing.length) issues.push(`Unrecognized card names: ${missing.join(", ")}`);
 
   const nonland = Object.keys(deck.boards.mainboard).map((n) => cards[n]).filter((c): c is CardSummary => !!c && primaryType(c) !== "Land");
   const avg = nonland.length ? round2(nonland.reduce((s, c) => s + (c.cmc ?? 0), 0) / nonland.length) : 0;
 
   const gaps: Record<string, string> = {};
-  for (const [role, [lo, hi]] of Object.entries(TARGETS)) {
+  for (const [role, [lo, hi]] of Object.entries(fmt.targets)) {
     const have = role === "land" ? (types.get("Land") ?? 0) : (roleCounts.get(role) ?? 0);
     if (have < lo) gaps[role] = `${have} (want ${lo}-${hi})`;
     else if (have > hi + 3) gaps[role] = `${have} (high; typical ${lo}-${hi})`;
@@ -124,6 +151,10 @@ export async function analyze(deck: Deck): Promise<Analysis> {
   return {
     name: deck.name,
     commanders: deck.commanders,
+    format: fmt.id,
+    format_label: fmt.label,
+    deck_size: fmt.size,
+    targets: fmt.targets,
     color_identity: [..."WUBRG"].filter((c) => ci.has(c)).join(""),
     card_count: total,
     avg_cmc_nonland: avg,

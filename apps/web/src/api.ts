@@ -1,3 +1,4 @@
+import type { FormatInfo } from "./types";
 import type { Analysis, Board, BlocksResult, Candidate, Card, CombosResult, Deck, DeckSummary, HistoryEntry, PublishPlan, RecommendResult } from "./types";
 
 export class ApiError extends Error {
@@ -44,13 +45,14 @@ export interface MutationResult {
 export const api = {
   listDecks: () => req<{ decks: DeckSummary[] }>("/api/decks").then((r) => r.decks),
   getDeck: (slug: string) => req<Deck>(`/api/decks/${encodeURIComponent(slug)}?cards=true&history=20`),
-  createDeck: (b: { name: string; commanders?: string[]; notes?: string; from_average?: boolean }) =>
+  formats: () => req<{ formats: FormatInfo[] }>("/api/formats").then((r) => r.formats),
+  createDeck: (b: { name: string; format?: string; commanders?: string[]; notes?: string; from_average?: boolean }) =>
     post<{ slug: string }>("/api/decks", b),
-  importText: (b: { text: string; name: string; source_url?: string; commanders?: string[] }) =>
+  importText: (b: { text: string; name: string; format?: string; source_url?: string; commanders?: string[] }) =>
     post<{ slug: string }>("/api/decks/import-text", b),
   importUrl: (b: { url: string; name?: string }) => post<{ slug: string }>("/api/decks/import-url", b),
   deleteDeck: (slug: string) => req<{ deleted: string }>(`/api/decks/${slug}`, { method: "DELETE" }),
-  patchDeck: (slug: string, b: { name?: string; notes?: string; commanders?: string[] }) => patch<unknown>(`/api/decks/${slug}`, b),
+  patchDeck: (slug: string, b: { name?: string; notes?: string; commanders?: string[]; format?: string }) => patch<unknown>(`/api/decks/${slug}`, b),
   deckText: (slug: string, maybe = true, tags = false) => req<string>(`/api/decks/${slug}/text?maybe=${maybe}&tags=${tags}`),
 
   combos: (slug: string, almostLimit = 40) => req<CombosResult>(`/api/decks/${slug}/combos?almost_limit=${almostLimit}`),
