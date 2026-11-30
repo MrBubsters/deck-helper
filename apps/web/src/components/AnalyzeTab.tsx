@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { api } from "../api";
-import { ROLE_TARGETS, type Analysis, type Deck } from "../types";
+import type { Analysis, Deck } from "../types";
 import { money } from "../util";
 import type { DeckOps } from "./DeckView";
 import { useToast } from "./Toast";
@@ -21,7 +21,9 @@ export default function AnalyzeTab({ deck }: { deck: Deck; ops: DeckOps }) {
 
   const curveKeys = ["0", "1", "2", "3", "4", "5", "6", "7"];
   const maxCurve = Math.max(1, ...curveKeys.map((k) => a.curve[k] || 0));
-  const roleNames = Array.from(new Set([...Object.keys(ROLE_TARGETS), ...Object.keys(a.roles)])).filter((r) => r !== "land");
+  const T = a.targets;
+  const roleNames = Array.from(new Set([...Object.keys(T), ...Object.keys(a.roles)])).filter((r) => r !== "land");
+  const sizeOk = a.deck_size.exact ? a.card_count === a.deck_size.min : a.card_count >= a.deck_size.min;
 
   return (
     <div className="analyze">
@@ -49,14 +51,14 @@ export default function AnalyzeTab({ deck }: { deck: Deck; ops: DeckOps }) {
             <tr>
               <td>Lands</td>
               <td className="num">{a.types.Land || 0}</td>
-              <td className="muted target">{ROLE_TARGETS.land[0]}–{ROLE_TARGETS.land[1]}</td>
+              <td className="muted target">{T.land ? `${T.land[0]}–${T.land[1]}` : ""}</td>
               <td>{a.role_gaps.land && <span className="tag warn">{gapLabel(a.role_gaps.land)}</span>}</td>
             </tr>
             {roleNames.map((r) => (
               <tr key={r}>
                 <td>{r.replace("_", " ")}</td>
                 <td className="num">{a.roles[r] || 0}</td>
-                <td className="muted target">{ROLE_TARGETS[r] ? `${ROLE_TARGETS[r][0]}–${ROLE_TARGETS[r][1]}` : ""}</td>
+                <td className="muted target">{T[r] ? `${T[r][0]}–${T[r][1]}` : ""}</td>
                 <td>
                   {a.role_gaps[r] && <span className="tag warn">{gapLabel(a.role_gaps[r])}</span>}
                   {a.role_cards?.[r] && <details className="inline"><summary className="muted small">{a.role_cards[r].length} cards</summary><div className="small">{a.role_cards[r].join(", ")}</div></details>}
@@ -77,7 +79,8 @@ export default function AnalyzeTab({ deck }: { deck: Deck; ops: DeckOps }) {
         </div>
         <h3>Summary</h3>
         <div className="kv">
-          <span>Cards <b className={a.card_count === 100 ? "ok" : "warn"}>{a.card_count}</b></span>
+          <span>Format <b>{a.format_label}</b></span>
+          <span>Cards <b className={sizeOk ? "ok" : "warn"}>{a.card_count}</b></span>
           <span>Color identity <b>{a.color_identity || "C"}</b></span>
           <span>Est. price <b>{money(a.est_price_usd)}</b></span>
           <span>Game Changers <b>{a.game_changers.length}</b></span>
@@ -87,7 +90,7 @@ export default function AnalyzeTab({ deck }: { deck: Deck; ops: DeckOps }) {
 
       <div className="panel">
         <h3>Issues</h3>
-        {a.issues.length === 0 ? <div className="ok">No issues. Deck is legal and 100 cards.</div> : (
+        {a.issues.length === 0 ? <div className="ok">No issues. Deck is {a.format_label}-legal{a.deck_size.min ? ` and ${a.deck_size.exact ? "exactly" : "at least"} ${a.deck_size.min} cards` : ""}.</div> : (
           <ul className="issues">
             {a.issues.map((i, k) => <li key={k}>{i}</li>)}
           </ul>

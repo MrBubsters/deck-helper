@@ -21,7 +21,12 @@ export default function SearchPanel({ deck, ops, onClose }: { deck: Deck; ops: D
     setBusy(true);
     setError("");
     try {
-      const filters = ["game:paper", "legal:commander", inColors && ci ? `id<=${ci}` : inColors && deck.commanders.length ? "id:c" : ""];
+      const fmt = deck.format_rules;
+      const filters = [
+        "game:paper",
+        inColors && fmt.known ? `legal:${fmt.id}` : "",
+        inColors && fmt.commander && ci ? `id<=${ci}` : inColors && fmt.commander && deck.commanders.length ? "id:c" : "",
+      ];
       setResults(await api.search(`${q.trim()} ${filters.filter(Boolean).join(" ")}`, 60));
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -44,7 +49,8 @@ export default function SearchPanel({ deck, ops, onClose }: { deck: Deck; ops: D
         <button className="btn primary" disabled={busy}>{busy ? "…" : "Search"}</button>
       </form>
       <label className="search-opt">
-        <input type="checkbox" checked={inColors} onChange={(e) => setInColors(e.target.checked)} /> Within commander's colors, Commander-legal
+        <input type="checkbox" checked={inColors} onChange={(e) => setInColors(e.target.checked)} />{" "}
+        {deck.format_rules.commander ? `Within commander's colors, ${deck.format_rules.label}-legal` : `${deck.format_rules.label}-legal only`}
       </label>
       <p className="muted small">Full Scryfall syntax. Drag a card onto Mainboard or Maybeboard.</p>
       {error && <div className="banner warn">{error}</div>}

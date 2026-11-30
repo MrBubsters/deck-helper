@@ -17,7 +17,9 @@ Data sources:
 2. **Never put a card in a deck that you haven't seen on Scryfall.** `dh deck add` resolves names
    through Scryfall and reports `not_found`. Fix those names; don't ignore them.
 3. **Always pass `--reason` when you add or remove a card.** The deck history is how the user audits your changes.
-4. **Commander decks are exactly 100 cards, commanders included.** Each swap is one add plus one cut.
+4. **Respect the deck's format** (`format` in `dh deck show`). Commander decks are exactly 100 cards, commanders included.
+   Constructed formats (Standard, Pauper, Modern, ...) are 60+ cards, up to 4 copies, 15-card sideboard, and EDHREC data
+   does not apply to them: use `dh recommend --deck <d> --query ...`. Each swap is one add plus one cut.
    Check with `dh deck analyze <deck>` after any batch of edits.
 5. **Use the maybeboard for suggestions.** Unless the user asks you to change the main deck,
    add suggestions with `--board maybeboard` and let the user promote them.
@@ -45,6 +47,8 @@ dh recommend --colors WB --theme lifegain --query 'o:"gain life"'   # no command
 
 dh deck list | show <d> [--text] | analyze <d> [--role-cards] | history <d> | export <d>
 dh deck new "Name" --commander "X" [--from-average] --notes "plan..."
+dh deck new "Name" --format pauper --notes "plan..."   # dh deck formats lists ids
+dh deck format <d> <format>              # change format (leaving a commander format moves commanders to the main deck)
 dh deck import <file|-> --name "Name" [--commander X] [--moxfield-id URL]
 dh deck import-url <archidekt-url> [--name "Name"]   # Archidekt public JSON; Moxfield URLs need an approved UA
 dh deck add|remove <d> "Card" ["Card"...] [--board maybeboard] --reason "..."

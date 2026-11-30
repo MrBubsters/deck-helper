@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, test } from "node:test";
 import { BadRequest, NotFound, TOOLS, callTool, service as svc, validate, schema as s } from "../src/index.ts";
 import { roles, primaryType } from "../src/analysis.ts";
+import { copyLimit, formatRules, normalizeFormat } from "../src/formats.ts";
 import { score } from "../src/recommend.ts";
 import { isolate, mockFetch } from "./helpers.ts";
 
@@ -10,7 +11,7 @@ function fakeServices(extra: (method: string, url: string, body: any) => unknown
   const card = (name: string) => ({
     id: name, name, cmc: 2, type_line: name.includes("Mountain") ? "Basic Land — Mountain" : "Artifact",
     oracle_text: name === "Skullclamp" ? "Whenever equipped creature dies, draw two cards." : "{T}: Add {C}.",
-    color_identity: [], legalities: { commander: "legal" }, prices: { usd: "1.00" }, image_uris: { art_crop: `art:${name}` },
+    color_identity: [], legalities: { commander: "legal", standard: "legal", pauper: name === "Sol Ring" ? "not_legal" : "legal", vintage: name === "Sol Ring" ? "restricted" : "legal" }, prices: { usd: "1.00" }, image_uris: { art_crop: `art:${name}` },
   });
   return mockFetch((method, url, body) => {
     const x = extra(method, url, body);
@@ -201,6 +202,57 @@ describe("analysis + scoring", () => {
     assert.equal(a.est_price_usd, 13);
   });
 
+  test("formats: aliases and copy limits", () => {
+    assert.equal(normalizeFormat("EDH"), "commander");
+    assert.equal(normalizeFormat("pauperEdh"), "paupercommander");
+    assert.equal(normalizeFormat("historicBrawl"), "brawl");
+    assert.equal(normalizeFormat("Standard"), "standard");
+    assert.equal(normalizeFormat("nope"), null);
+    const std = formatRules("standard");
+    assert.equal(copyLimit({ type_line: "Instant", oracle_text: "" }, std), 4);
+    assert.equal(copyLimit({ type_line: "Basic Land — Island", oracle_text: "" }, std), Infinity);
+    assert.equal(copyLimit({ type_line: "Creature", oracle_text: "A deck can have up to seven cards named Seven Dwarves." }, std), 7);
+    assert.equal(copyLimit({ type_line: "Artifact", oracle_text: "" }, formatRules("vintage"), "restricted"), 1);
+    assert.equal(formatRules("custom").known, false);
+  });
+
+  test("analyze: constructed format rules (pauper)", async () => {
+    svc.importText("Deck\n5 Skullclamp\n1 Sol Ring\n40 Mountain\n\nSideboard\n16 Mountain\n", "Pau", { force: true });
+    svc.setFormat("pau", "pauper");
+    const a = await svc.analyze("pau");
+    assert.equal(a.format, "pauper");
+    assert.ok(a.issues.includes("Too many copies (max 4): 5x Skullclamp"), a.issues.join("; "));
+    assert.ok(a.issues.includes("Not Pauper-legal: Sol Ring (not legal)"));
+    assert.ok(a.issues.includes("Deck has 46 cards (needs at least 60)"));
+    assert.ok(a.issues.includes("Sideboard has 16 cards (max 15)"));
+    assert.ok(!a.issues.some((i) => i.startsWith("Singleton")));
+    assert.equal(a.role_gaps.ramp, undefined); // constructed targets only check lands
+  });
+
+  test("analyze: vintage restricted list", async () => {
+    svc.importText("Deck\n2 Sol Ring\n58 Mountain\n", "Vin", { force: true });
+    svc.setFormat("vin", "vintage");
+    const a = await svc.analyze("vin");
+    assert.ok(a.issues.includes("Restricted (max 1): 2x Sol Ring"), a.issues.join("; "));
+    assert.ok(!a.issues.some((i) => i.startsWith("Deck has")));
+  });
+
+  test("format changes: commanders, create, text export", async () => {
+    await svc.createDeck("Fmt", { commanders: ["Krenko, Mob Boss"], force: true });
+    await assert.rejects(svc.createDeck("Std", { format: "standard", commanders: ["Krenko, Mob Boss"], force: true }), BadRequest);
+    await assert.rejects(svc.createDeck("Std", { format: "standard", from_average: true, force: true }), BadRequest);
+    await assert.rejects(svc.createDeck("Bad", { format: "not-a-format", force: true }), BadRequest);
+    const r = svc.setFormat("fmt", "Standard");
+    assert.equal(r.format, "standard");
+    assert.deepEqual(r.commanders, []);
+    const d = await svc.getDeck("fmt");
+    assert.equal(d.boards.mainboard["Krenko, Mob Boss"], 1);
+    assert.equal(d.format_rules.label, "Standard");
+    await assert.rejects(svc.setCommanders("fmt", ["Krenko, Mob Boss"]), BadRequest);
+    assert.ok(svc.deckText("fmt").startsWith("Deck\n"));
+    assert.ok(svc.listFormats().some((f) => f.id === "pauper"));
+  });
+
   test("score explains itself", () => {
     const base = { name: "X", sources: ["commander", "commander:tokens"], lists: new Set(["newcards"]), synergy: 0.5, inclusion: 0.4, trend_zscore: 3, num_decks: 10 };
     const [sc, why] = score(base);
@@ -213,9 +265,9 @@ describe("analysis + scoring", () => {
 });
 
 describe("tool registry", () => {
-  test("31 tools, unique names, valid object schemas", () => {
-    assert.equal(TOOLS.length, 31);
-    assert.equal(new Set(TOOLS.map((t) => t.name)).size, 31);
+  test("32 tools, unique names, valid object schemas", () => {
+    assert.equal(TOOLS.length, 32);
+    assert.equal(new Set(TOOLS.map((t) => t.name)).size, 32);
     for (const t of TOOLS) {
       assert.equal(t.inputSchema.type, "object", t.name);
       assert.ok(t.description.length > 20, t.name);

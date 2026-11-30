@@ -16,11 +16,11 @@ import { getJson } from "./http.ts";
 export const API = "https://archidekt.com/api";
 export const SITE = "https://archidekt.com";
 
-/** deckFormat ids seen on Archidekt; 3 = Commander/EDH. */
+/** deckFormat ids seen on Archidekt (3 = Commander/EDH), mapped to our format ids (formats.ts). */
 export const FORMATS: Record<number, string> = {
   1: "standard", 2: "modern", 3: "commander", 4: "legacy", 5: "vintage", 6: "pauper", 7: "custom", 8: "oathbreaker",
-  9: "pioneer", 10: "brawl", 11: "historic", 12: "pdh", 13: "gladiator", 14: "premodern", 15: "alchemy", 16: "explorer",
-  17: "historic-brawl",
+  9: "pioneer", 10: "standardbrawl", 11: "historic", 12: "paupercommander", 13: "gladiator", 14: "premodern", 15: "alchemy", 16: "explorer",
+  17: "brawl",
 };
 
 /** Accept an Archidekt URL (.../decks/12345/slug) or a bare id. */

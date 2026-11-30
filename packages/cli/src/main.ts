@@ -110,7 +110,8 @@ const TOP: Record<string, Command | Group> = {
   recommend: {
     help: "Ranked card candidates from EDHREC + Scryfall",
     options: {
-      deck: { type: "string", help: "local deck: uses its commanders, excludes cards already in it" },
+      deck: { type: "string", help: "local deck: uses its commanders and format, excludes cards already in it" },
+      format: { type: "string", help: "format when there's no deck (default commander); non-commander formats need --query" },
       commander: { type: "string", multiple: true, help: "commander name (repeat for partners)" },
       colors: { type: "string", help: "color identity when there's no commander (e.g. WB)" },
       theme: { type: "string", multiple: true, help: "EDHREC theme slug" },
@@ -130,7 +131,7 @@ const TOP: Record<string, Command | Group> = {
     },
     async run(a) {
       const res = await svc.recommendCards({
-        deck: a.deck, commanders: a.commander, colors: a.colors, themes: a.theme, queries: a.query, roles: a.role, types: a.type,
+        deck: a.deck, format: a.format, commanders: a.commander, colors: a.colors, themes: a.theme, queries: a.query, roles: a.role, types: a.type,
         text: a.text, max_usd: a.maxUsd, no_game_changers: a.noGameChangers, new_only: a.new, since: a.since,
         include_lands: !a.noLands, budget_page: a.budgetPage, limit: a.limit, with_text: !a.noText,
       });
@@ -148,16 +149,17 @@ const TOP: Record<string, Command | Group> = {
         help: "Create a deck",
         positionals: [{ name: "name" }],
         options: {
+          format: { type: "string", default: "commander", help: "commander, standard, pauper, modern, brawl, ... (dh deck formats)" },
           commander: { type: "string", multiple: true }, slug: { type: "string" }, notes: { type: "string", help: "the plan" },
           "from-average": { type: "boolean", help: "seed with EDHREC's average deck" }, force: { type: "boolean" },
         },
-        run: async (a) => emit(await svc.createDeck(a.name, { commanders: a.commander, notes: a.notes, from_average: a.fromAverage, slug: a.slug, force: a.force })),
+        run: async (a) => emit(await svc.createDeck(a.name, { format: a.format, commanders: a.commander, notes: a.notes, from_average: a.fromAverage, slug: a.slug, force: a.force })),
       },
       import: {
         help: "Import a text decklist (Moxfield/MTGO/Arena/Archidekt text); '-' reads stdin",
         positionals: [{ name: "file" }],
         options: {
-          name: { type: "string", required: true }, commander: { type: "string", multiple: true }, slug: { type: "string" },
+          name: { type: "string", required: true }, format: { type: "string", help: "deck format (default commander)" }, commander: { type: "string", multiple: true }, slug: { type: "string" },
           "moxfield-id": { type: "string", help: "the deck's Moxfield URL or id (links it, marks it synced)" },
           "as-synced": { type: "boolean", help: "treat the imported list as matching the host" }, force: { type: "boolean" },
         },
@@ -201,6 +203,12 @@ const TOP: Record<string, Command | Group> = {
         positionals: [{ name: "deck" }, { name: "cards", variadic: true }],
         options: { src: { type: "string", choices: BOARD, default: "maybeboard" }, dst: { type: "string", choices: BOARD, default: "mainboard" }, reason: { type: "string" } },
         run: (a) => emit(svc.moveCards(a.deck, names(a.cards), { src: a.src, dst: a.dst, reason: a.reason })),
+      },
+      formats: { help: "Formats a deck can use", run: () => emit(svc.listFormats()) },
+      format: {
+        help: "Change a deck's format (leaving a commander format moves commanders into the main deck)",
+        positionals: [{ name: "deck" }, { name: "format" }],
+        run: (a) => emit(svc.setFormat(a.deck, a.format)),
       },
       "set-commander": {
         help: "Set the commander(s); replaced commanders return to the 99",

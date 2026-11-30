@@ -318,7 +318,7 @@ export class Deck {
   toText({ includeMaybe = true, tags = false }: { includeMaybe?: boolean; tags?: boolean } = {}): string {
     const t = (n: string) =>
       tags ? this.blocks.filter((b) => b.cards.includes(n) && !b.suggested).map((b) => ` #${b.name}`).join("") : "";
-    const lines = ["Commander", ...this.commanders.map((c) => `1 ${c}${t(c)}`), "", "Deck"];
+    const lines = this.commanders.length ? ["Commander", ...this.commanders.map((c) => `1 ${c}${t(c)}`), "", "Deck"] : ["Deck"];
     lines.push(...sortedEntries(this.boards.mainboard).map(([n, q]) => `${q} ${n}${t(n)}`));
     if (Object.keys(this.boards.sideboard).length)
       lines.push("", "Sideboard", ...sortedEntries(this.boards.sideboard).map(([n, q]) => `${q} ${n}`));

@@ -61,16 +61,17 @@ export function createApp(agent = new Agent()) {
   });
 
   // ---------------- decks ----------------
+  app.get("/api/formats", (c) => c.json({ formats: svc.listFormats() }));
   app.get("/api/decks", async (c) => c.json({ decks: await svc.listDecks() }));
   app.post("/api/decks", async (c) => {
     const b = await body(c);
     need(b, "name");
-    return c.json(await svc.createDeck(b.name, { commanders: b.commanders, notes: b.notes ?? "", from_average: !!b.from_average, force: !!b.force }));
+    return c.json(await svc.createDeck(b.name, { format: b.format, commanders: b.commanders, notes: b.notes ?? "", from_average: !!b.from_average, force: !!b.force }));
   });
   app.post("/api/decks/import-text", async (c) => {
     const b = await body(c);
     need(b, "text", "name");
-    return c.json(svc.importText(b.text, b.name, { commanders: b.commanders, source_url: b.source_url, force: !!b.force }));
+    return c.json(svc.importText(b.text, b.name, { format: b.format, commanders: b.commanders, source_url: b.source_url, force: !!b.force }));
   });
   app.post("/api/decks/import-url", async (c) => {
     const b = await body(c);
@@ -86,6 +87,7 @@ export function createApp(agent = new Agent()) {
     let out: Record<string, unknown> = {};
     if ("name" in b) out = { ...out, ...svc.renameDeck(slug, b.name) };
     if ("notes" in b) out = { ...out, ...svc.setNotes(slug, b.notes, !!b.append) };
+    if ("format" in b) out = { ...out, ...svc.setFormat(slug, b.format) };
     if ("commanders" in b) out = { ...out, ...(await svc.setCommanders(slug, b.commanders)) };
     return c.json(out);
   });

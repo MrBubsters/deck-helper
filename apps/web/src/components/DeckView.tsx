@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { api } from "../api";
-import type { Board, Deck } from "../types";
+import type { Board, Deck, FormatInfo } from "../types";
 import { money } from "../util";
 import { useToast } from "./Toast";
 import CardsTab from "./CardsTab";
@@ -28,6 +28,8 @@ export interface DeckOps {
 export default function DeckView({ slug, onChanged, onDeleted }: { slug: string; onChanged: () => void; onDeleted: () => void }) {
   const [deck, setDeck] = useState<Deck | null>(null);
   const [tab, setTab] = useState<Tab>("cards");
+  const [formats, setFormats] = useState<FormatInfo[]>([]);
+  useEffect(() => { api.formats().then(setFormats).catch(() => setFormats([])); }, []);
   const [cardFocus, setCardFocus] = useState<{ name: string; board: "commanders"; n: number } | null>(null);
   const [editingNotes, setEditingNotes] = useState(false);
   const [notesDraft, setNotesDraft] = useState("");
@@ -75,12 +77,22 @@ export default function DeckView({ slug, onChanged, onDeleted }: { slug: string;
 
   if (!deck) return <div className="pad muted">Loading…</div>;
 
+  const fmt = deck.format_rules;
+  const size = fmt.size.min;
+  const legalSize = fmt.size.exact ? deck.card_count === size : deck.card_count >= size;
   const commanderCards = deck.commanders.map((c) => deck.cards?.[c]);
   const banner = commanderCards[0]?.images?.art_crop;
   const price =
     Object.entries(deck.boards.mainboard).reduce((s, [n, q]) => s + (deck.cards?.[n]?.usd || 0) * q, 0) +
     commanderCards.reduce((s, c) => s + (c?.usd || 0), 0);
   const ci = Array.from(new Set(commanderCards.flatMap((c) => c?.color_identity || []))).join("");
+
+  const changeFormat = async (next: string) => {
+    if (next === deck.format) return;
+    const nextRules = formats.find((f) => f.id === next);
+    if (nextRules && !nextRules.commander && deck.commanders.length && !confirm(`${nextRules.label} has no commander. Move ${deck.commanders.join(" and ")} into the main deck?`)) return;
+    await run(api.patchDeck(slug, { format: next }) as Promise<object>);
+  };
 
   const saveNotes = async () => {
     try {
@@ -125,20 +137,27 @@ export default function DeckView({ slug, onChanged, onDeleted }: { slug: string;
             </div>
           )}
           <div className="deck-title">
-            <div className="eyebrow">{deck.format === "commander" ? "Commander deck" : deck.format}</div>
+            <div className="eyebrow">
+              <select className="format-select" value={deck.format} onChange={(e) => changeFormat(e.target.value)} title="Deck format">
+                {(formats.some((f) => f.id === deck.format) ? formats : [{ id: deck.format, label: fmt.label }, ...formats]).map((f) => (
+                  <option key={f.id} value={f.id}>{f.label}</option>
+                ))}
+              </select>{" "}
+              deck
+            </div>
             <h1>{deck.name}</h1>
             <div className="deck-meta">
-              <span className="commanders">{deck.commanders.join(" / ") || "No commander set"}</span>
+              {fmt.commander && <span className="commanders">{deck.commanders.join(" / ") || "No commander set"}</span>}
               <ManaPips colors={ci} size={20} />
             </div>
             <div className="deck-stats">
               <span className="stat">
-                <CountRing count={deck.card_count} size={44} />
+                <CountRing count={deck.card_count} target={size || deck.card_count || 1} exact={!!fmt.size.exact} size={44} />
                 <span>
-                  <b className={deck.card_count === 100 ? "ok" : "warn"}>
-                    {deck.card_count === 100 ? "Legal size" : deck.card_count > 100 ? `${deck.card_count - 100} over` : `${100 - deck.card_count} to go`}
+                  <b className={legalSize ? "ok" : "warn"}>
+                    {legalSize ? "Legal size" : deck.card_count > size ? `${deck.card_count - size} over` : `${size - deck.card_count} to go`}
                   </b>
-                  <small>{deck.card_count} of 100 cards</small>
+                  <small>{fmt.size.exact ? `${deck.card_count} of ${size} cards` : `${deck.card_count} cards${size ? ` (min ${size})` : ""}`}</small>
                 </span>
               </span>
               <span className="stat">

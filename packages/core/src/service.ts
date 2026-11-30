@@ -13,6 +13,7 @@ import { HttpError } from "./http.ts";
 import * as moxfield from "./moxfield.ts";
 import * as recommend from "./recommend.ts";
 import * as scryfall from "./scryfall.ts";
+import { FORMATS, formatRules, normalizeFormat } from "./formats.ts";
 import * as spellbook from "./spellbook.ts";
 
 export class NotFound extends Error {
@@ -86,6 +87,8 @@ export async function listDecks() {
 /** A deck as the API returns it: the deck file without the sync snapshot, plus slug/count and optional card data. */
 export type DeckView = Omit<DeckFile, "remote"> & {
   slug: string;
+  /** The deck's format rules (formats.ts). */
+  format_rules: ReturnType<typeof formatRules>;
   card_count: number;
   cards?: Record<string, scryfall.CardSummary>;
   not_found?: string[];
@@ -95,7 +98,7 @@ export async function getDeck(ref: string, opts: { with_cards?: boolean; history
   const { with_cards = false, history = 10 } = opts;
   const d = load(ref);
   const { remote: _remote, ...json } = d.toJSON();
-  const out: DeckView = { ...json, slug: d.slug, card_count: d.count(), history: history ? d.history.slice(-history) : [] };
+  const out: DeckView = { ...json, slug: d.slug, format_rules: formatRules(d.format), card_count: d.count(), history: history ? d.history.slice(-history) : [] };
   if (with_cards) {
     const { found, missing } = await scryfall.collection(d.allNames());
     out.cards = found; // keyed by the name as it appears in the boards
@@ -110,8 +113,12 @@ export function deckText(ref: string, opts: { include_maybe?: boolean; tags?: bo
 
 const exists = (d: Deck) => existsSync(d.path);
 
-export async function createDeck(name: string, opts: { commanders?: string[] | string; notes?: string; from_average?: boolean; slug?: string; force?: boolean } = {}) {
-  const d = new Deck({ name, commanders: names(opts.commanders), slug: opts.slug });
+export async function createDeck(name: string, opts: { format?: string; commanders?: string[] | string; notes?: string; from_average?: boolean; slug?: string; force?: boolean } = {}) {
+  const format = parseFormat(opts.format ?? "commander");
+  const rules = formatRules(format);
+  const d = new Deck({ name, commanders: names(opts.commanders), slug: opts.slug, format });
+  if (!rules.commander && d.commanders.length) throw new BadRequest(`${rules.label} decks have no commander`);
+  if (opts.from_average && format !== "commander") throw new BadRequest("from_average uses EDHREC's Commander data and only works for Commander decks");
   if (exists(d) && !opts.force) throw new BadRequest(`Deck '${d.slug}' exists (pass force=true to overwrite)`);
   if (d.commanders.length) {
     const { found, missing } = await scryfall.collection(d.commanders);
@@ -131,8 +138,15 @@ export async function createDeck(name: string, opts: { commanders?: string[] | s
   return { slug: d.slug, path: d.path, commanders: d.commanders, cards: d.count() };
 }
 
-export function importText(text: string, name: string, opts: { commanders?: string[] | string; slug?: string; source_url?: string | null; force?: boolean } = {}) {
+export function importText(text: string, name: string, opts: { format?: string; commanders?: string[] | string; slug?: string; source_url?: string | null; force?: boolean } = {}) {
   const d = Deck.fromText(text, name, names(opts.commanders));
+  if (opts.format) {
+    d.format = parseFormat(opts.format);
+    if (!formatRules(d.format).commander) {
+      for (const c of d.commanders) d.boards.mainboard[c] = (d.boards.mainboard[c] ?? 0) + 1;
+      d.commanders = [];
+    }
+  }
   if (opts.slug) d.slug = opts.slug;
   if (exists(d) && !opts.force) throw new BadRequest(`Deck '${d.slug}' exists (pass force=true to overwrite)`);
   const url = opts.source_url;
@@ -231,6 +245,8 @@ export async function setQuantity(ref: string, name: string, qty: number, opts: 
 
 export async function setCommanders(ref: string, list: string[] | string) {
   const d = load(ref);
+  const rules = formatRules(d.format);
+  if (!rules.commander && names(list).length) throw new BadRequest(`${rules.label} decks have no commander (change the format first)`);
   const wanted = names(list);
   const { found, missing } = await scryfall.collection(wanted);
   if (missing.length) throw new BadRequest(`Unknown card name(s): ${missing.join(", ")}`);
@@ -248,6 +264,31 @@ export async function setCommanders(ref: string, list: string[] | string) {
   d.log("set-commander", d.commanders, "commanders", "");
   d.save();
   return { commanders: d.commanders, count: d.count() };
+}
+
+/** Change a deck's format. Leaving a commander format moves the commanders into the main deck. */
+export function setFormat(ref: string, format: string) {
+  const d = load(ref);
+  const next = parseFormat(format);
+  if (!formatRules(next).commander && d.commanders.length) {
+    for (const c of d.commanders) d.boards.mainboard[c] = (d.boards.mainboard[c] ?? 0) + 1;
+    d.commanders = [];
+  }
+  const prev = d.format;
+  d.format = next;
+  d.log("format", [], "all", `${prev} -> ${next}`);
+  d.save();
+  return { format: d.format, format_rules: formatRules(d.format), commanders: d.commanders };
+}
+
+/** Format ids the store accepts: every known format, plus "custom" (no legality or size checks). */
+export const listFormats = () => [...FORMATS.map(({ id, label, commander, size, copies, sideboard }) => ({ id, label, commander, size, copies, sideboard })), { id: "custom", label: "Custom", commander: false, size: { min: 0 }, copies: null, sideboard: null }];
+
+function parseFormat(name: string): string {
+  if (name.trim().toLowerCase() === "custom") return "custom";
+  const f = normalizeFormat(name);
+  if (!f) throw new BadRequest(`Unknown format '${name}'; valid: ${FORMATS.map((x) => x.id).join(", ")}, custom`);
+  return f;
 }
 
 export function setNotes(ref: string, text: string, append = false) {
@@ -454,7 +495,7 @@ export async function combos(ref: string, almostLimit = 40) {
 // ---------------- recommendations ----------------
 
 export async function recommendCards(opts: {
-  deck?: string | null; commanders?: string[] | null; colors?: string | null; themes?: string[] | null; queries?: string[] | null;
+  deck?: string | null; format?: string | null; commanders?: string[] | null; colors?: string | null; themes?: string[] | null; queries?: string[] | null;
   roles?: string[] | null; types?: string[] | null; text?: string | null; max_usd?: number | null; no_game_changers?: boolean;
   new_only?: boolean; since?: string | null; include_lands?: boolean; budget_page?: string | null; limit?: number; with_text?: boolean;
 } = {}) {
@@ -464,6 +505,7 @@ export async function recommendCards(opts: {
     try { new RegExp(opts.text); } catch { throw new BadRequest(`Invalid text regex: ${opts.text}`); }
   }
   const res = await recommend.recommend({
+    format: opts.format ? parseFormat(opts.format) : null,
     commanders: [...(opts.commanders ?? [])], colors: opts.colors, themes: [...(opts.themes ?? [])], queries: [...(opts.queries ?? [])],
     deck: opts.deck ? load(opts.deck) : null, limit: opts.limit ?? 60, max_usd: opts.max_usd, no_game_changers: opts.no_game_changers,
     types: [...(opts.types ?? [])], roles: [...(opts.roles ?? [])], text: opts.text, new_only: opts.new_only, since: opts.since,

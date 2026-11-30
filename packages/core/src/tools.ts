@@ -8,6 +8,7 @@
  */
 
 import { ROLES } from "./analysis.ts";
+import { FORMATS } from "./formats.ts";
 import { HttpError } from "./http.ts";
 import { type JsonSchema, s, validate } from "./schema.ts";
 import * as svc from "./service.ts";
@@ -33,7 +34,7 @@ local store and are the source of truth; Moxfield/Archidekt are import sources a
 
 Rules of thumb:
 - Read oracle text before recommending; recommend_cards' score is a ranking aid, not a decision.
-- Commander decks are exactly 100 cards including commanders. Pair every add with a cut.
+- Respect the deck's format (get_deck: format, format_rules). Commander decks are exactly 100 cards including commanders; constructed formats (Standard, Pauper, ...) are 60+ cards, up to 4 copies, 15-card sideboard, and EDHREC data does not apply to them (use Scryfall queries). Pair every add with a cut.
 - Always give a \`reason\` when adding/removing cards; the deck history is the user's audit trail.
 - Put suggestions on the maybeboard unless the user asked you to change the mainboard.
 - Read the deck's notes (its plan) with get_deck before suggesting changes.
@@ -83,15 +84,15 @@ export const TOOLS: Tool[] = [
   }),
   tool({
     name: "create_deck", title: "Create a deck", mutates: true,
-    description: "Create a new Commander deck. `notes` is the plan (win conditions, synergies, bracket/budget) and should always be filled in. from_average=true seeds it with EDHREC's average list as a skeleton.",
-    inputSchema: s.object({ name: s.string("Deck name."), commanders: cardNames("Commander(s); two for partners/backgrounds."), notes: s.string("The plan."), from_average: s.boolean("Seed with EDHREC's average deck.", { default: false }), force: s.boolean("Overwrite an existing deck with the same slug.", { default: false }) }, ["name"]),
-    run: (a) => svc.createDeck(a.name, { commanders: a.commanders, notes: a.notes, from_average: a.from_average, force: a.force }),
+    description: "Create a new deck (Commander by default; set `format` for Standard, Pauper, Modern, Brawl, ...). `notes` is the plan (win conditions, synergies, bracket/budget) and should always be filled in. from_average=true seeds a Commander deck with EDHREC's average list as a skeleton.",
+    inputSchema: s.object({ name: s.string("Deck name."), format: s.enum([...FORMATS.map((f) => f.id), "custom"], "Format (default commander)."), commanders: cardNames("Commander(s); two for partners/backgrounds."), notes: s.string("The plan."), from_average: s.boolean("Seed with EDHREC's average deck.", { default: false }), force: s.boolean("Overwrite an existing deck with the same slug.", { default: false }) }, ["name"]),
+    run: (a) => svc.createDeck(a.name, { format: a.format, commanders: a.commanders, notes: a.notes, from_average: a.from_average, force: a.force }),
   }),
   tool({
     name: "import_deck_text", title: "Import pasted list", mutates: true, network: false,
     description: "Import a deck from pasted text (Moxfield/MTGO/Arena formats; 'Commander', 'Deck', 'Sideboard', 'Maybeboard' headers; Moxfield #tags and Archidekt [categories] become blocks). Pass the deck's Moxfield URL as source_url to link it for later publishing.",
-    inputSchema: s.object({ text: s.string("The decklist."), name: s.string("Deck name."), commanders: cardNames("Commander(s), if the list has no Commander section."), source_url: s.string("Where the list came from."), force: s.boolean("Overwrite an existing deck.", { default: false }) }, ["text", "name"]),
-    run: (a) => svc.importText(a.text, a.name, { commanders: a.commanders, source_url: a.source_url, force: a.force }),
+    inputSchema: s.object({ text: s.string("The decklist."), name: s.string("Deck name."), format: s.enum([...FORMATS.map((f) => f.id), "custom"], "Format (default commander)."), commanders: cardNames("Commander(s), if the list has no Commander section."), source_url: s.string("Where the list came from."), force: s.boolean("Overwrite an existing deck.", { default: false }) }, ["text", "name"]),
+    run: (a) => svc.importText(a.text, a.name, { format: a.format, commanders: a.commanders, source_url: a.source_url, force: a.force }),
   }),
   tool({
     name: "import_deck_url", title: "Import from URL", mutates: true,
@@ -122,6 +123,12 @@ export const TOOLS: Tool[] = [
     description: "Set the deck's commander(s) (partners/backgrounds: pass both). Cards already in the 99 move into the command zone; replaced commanders go back to the 99.",
     inputSchema: s.object({ deck, commanders: cardNames("One or two commanders.") }, ["deck", "commanders"]),
     run: (a) => svc.setCommanders(a.deck, a.commanders),
+  }),
+  tool({
+    name: "set_format", title: "Set format", mutates: true, network: false,
+    description: "Change a deck's format. Moving to a non-commander format puts the commanders into the main deck.",
+    inputSchema: s.object({ deck, format: s.enum([...FORMATS.map((f) => f.id), "custom"], "Format id.") }, ["deck", "format"]),
+    run: (a) => svc.setFormat(a.deck, a.format),
   }),
   tool({
     name: "set_notes", title: "Set the plan", mutates: true, network: false,
@@ -192,7 +199,7 @@ export const TOOLS: Tool[] = [
     name: "recommend_cards", title: "Recommend cards",
     description: "Ranked card candidates from EDHREC + Scryfall. Give `deck` (uses its commanders, excludes cards it has) or `commanders`, or `colors` + `themes` when there is no commander yet. Filters: themes (EDHREC theme slugs), queries (Scryfall syntax), roles, types (Creature, Instant, ...), text (regex on oracle text), max_usd, no_game_changers, new_only / since (YYYY-MM-DD) for recent cards. score = synergy + 0.6*inclusion + 0.15/theme page + bonus if new/trending; `why` explains each score. High synergy with low inclusion = niche card for this commander; read those closely.",
     inputSchema: s.object({
-      deck: s.string("Deck slug."), commanders: cardNames("Commander(s) when there is no deck."), colors: s.string("Color identity when there is no commander, e.g. 'WB'."),
+      deck: s.string("Deck slug."), format: s.string("Format id when there is no deck (default commander)."), commanders: cardNames("Commander(s) when there is no deck."), colors: s.string("Color identity when there is no commander, e.g. 'WB'."),
       themes: s.array(s.string(), "EDHREC theme slugs, e.g. 'aristocrats'."), queries: s.array(s.string(), "Scryfall queries."),
       roles: s.array(s.enum(ROLES), "Role filter."), types: s.array(s.string(), "Type-line filter, e.g. 'Creature'."),
       text: s.string("Regex on oracle text / type line."), max_usd: s.number("Max price in USD."), no_game_changers: s.boolean(),
