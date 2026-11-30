@@ -195,7 +195,7 @@ export const TOOLS: Tool[] = [
   // ---------------- combos ----------------
   tool({
     name: "find_combos", title: "Find combos",
-    description: "Combos in the deck from Commander Spellbook (commanders + mainboard): every combo whose pieces are all present, with what it produces (e.g. infinite mana, each opponent loses), step-by-step instructions, prerequisites and power flags (two_card, lock, extra_turns, mass_land_denial); combos one card away (`almost`, most popular first); `maybeboard_completes`: near-misses completed by cards already on the maybeboard; and Spellbook's bracket estimate. Use it to spot accidental combos that push a deck above its intended power level, or to suggest combo pieces. Credit Commander Spellbook when citing it.",
+    description: "Combos in the deck from Commander Spellbook (commanders + mainboard): every combo whose pieces are all present, with what it produces (e.g. infinite mana, each opponent loses), step-by-step instructions, prerequisites and power flags (two_card, lock, extra_turns, mass_land_denial); combos one card away (`almost`, most popular first); `maybeboard_completes`: near-misses completed by cards already on the maybeboard; and Spellbook's bracket estimate (null outside commander-style formats). Use it to spot accidental combos that push a deck above its intended power level, or to suggest combo pieces. Credit Commander Spellbook when citing it.",
     inputSchema: s.object({ deck, almost_limit: s.integer("Max near-misses.", { default: 20, minimum: 0 }) }, ["deck"]),
     run: (a) => svc.combos(a.deck, a.almost_limit ?? 20),
   }),

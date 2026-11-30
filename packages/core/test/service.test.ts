@@ -166,9 +166,9 @@ describe("combos", () => {
     }).restore;
     svc.importText("Commander\n1 Tezzeret the Seeker\n\nDeck\n1 Lithoform Engine\n1 Thran Dynamo\n1 Dramatic Reversal\n1 Isochron Scepter\n1 Sol Ring\n1 Cybermen Squadron\n1 Master Transmuter\n\nMaybeboard\n1 Blightsteel Colossus\n", "Combo Test", { force: true });
     const r = await svc.combos("combo-test");
-    assert.equal(r.bracket_estimate.label, "Spicy");
-    assert.deepEqual(r.bracket_estimate.game_changers, ["The One Ring"]);
-    assert.ok(!("combo_flags" in r.bracket_estimate));
+    assert.equal(r.bracket_estimate!.label, "Spicy");
+    assert.deepEqual(r.bracket_estimate!.game_changers, ["The One Ring"]);
+    assert.ok(!("combo_flags" in r.bracket_estimate!));
     assert.deepEqual(r.included[0].cards.map((c) => c.name), ["Dramatic Reversal", "Isochron Scepter"]); // two-card first
     assert.equal(r.included[0].flags?.two_card, true);
     assert.deepEqual(r.maybeboard_completes.map((c) => c.missing), [["Blightsteel Colossus"]]);
@@ -176,6 +176,13 @@ describe("combos", () => {
     assert.deepEqual(r.almost.map((c) => c.missing), [["The One Ring"], ["Hullbreaker Horror"]]); // by popularity
     assert.equal(r.almost_total, 3);
     assert.equal(r.almost_other_colors, 1);
+
+    // Brackets are a Commander system: no estimate for constructed formats, but combo flags still apply.
+    svc.setFormat("combo-test", "vintage");
+    const v2 = await svc.combos("combo-test");
+    assert.equal(v2.bracket_estimate, null);
+    assert.equal(v2.included.find((c) => c.id === "4-5")?.flags?.two_card, true);
+    assert.ok([...v2.included, ...v2.almost].every((c) => c.bracket === null && c.bracket_tag === null));
   });
 });
 

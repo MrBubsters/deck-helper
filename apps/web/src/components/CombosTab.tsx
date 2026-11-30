@@ -151,7 +151,7 @@ export default function CombosTab({ deck, ops }: { deck: Deck; ops: DeckOps }) {
             <b>{data.almost_total}</b>
             <small>one card away</small>
           </div>
-          {est.label && (
+          {est?.label && (
             <div className="combos-stat" title="Commander Spellbook's estimate from combos, Game Changers, extra turns and mass land denial">
               <b>{est.label}</b>
               <small>Spellbook bracket estimate</small>

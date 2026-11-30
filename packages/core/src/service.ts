@@ -564,6 +564,8 @@ export async function deckOracle(ref: string, maxText = 350) {
 
 /**
  * Combos in the deck (mainboard + commanders), near-misses, and Spellbook's bracket estimate.
+ *   bracket_estimate: null outside commander-style formats (brackets are a Commander system); combo power
+ *     flags still come from the same Spellbook call
  *   included: every combo whose pieces are all present, with power flags (two-card, lock, extra turns...)
  *   maybeboard_completes: near-misses whose missing pieces are all on the maybeboard (possible accidental combos)
  *   almost: combos one card away, most popular first
@@ -582,6 +584,8 @@ export async function combos(ref: string, almostLimit = 40) {
   const flags = est.combo_flags ?? {};
   delete est.combo_flags;
   for (const c of found.included) c.flags = flags[c.id] ?? {};
+  const isCommander = formatRules(d.format).commander;
+  if (!isCommander) for (const c of [...found.included, ...found.almost]) { c.bracket = null; c.bracket_tag = null; }
   const maybe = new Set(Object.keys(d.boards.maybeboard));
   const almost = [...found.almost].sort((a, b) => b.popularity - a.popularity);
   const completes = almost.filter((c) => c.missing.length && c.missing.every((m) => maybe.has(m)));
@@ -592,7 +596,7 @@ export async function combos(ref: string, almostLimit = 40) {
   return {
     deck: d.slug,
     identity: found.identity,
-    bracket_estimate: est,
+    bracket_estimate: isCommander ? est : null,
     included,
     maybeboard_completes: completes,
     almost: almost.filter((c) => !completes.includes(c)).slice(0, almostLimit),
