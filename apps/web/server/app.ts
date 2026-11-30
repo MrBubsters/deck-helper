@@ -50,6 +50,11 @@ export function createApp(agent = new Agent()) {
   // ---------------- cards ----------------
   app.get("/api/cards", async (c) => c.json(await svc.cards(c.req.query("names") ?? "")));
   app.get("/api/search", async (c) => c.json({ cards: await svc.search(c.req.query("q") ?? "", int(c.req.query("limit"), 60), c.req.query("order") ?? "edhrec") }));
+  app.post("/api/resolve-drop", async (c) => {
+    const b = await c.req.json<{ urls?: unknown }>().catch(() => ({ urls: [] }));
+    const urls = Array.isArray(b.urls) ? b.urls.filter((u): u is string => typeof u === "string") : [];
+    return c.json({ card: await svc.resolveDrop(urls) });
+  });
   app.get("/api/autocomplete", async (c) => {
     const q = c.req.query("q") ?? "";
     return c.json({ names: q.length >= 2 ? await svc.autocomplete(q) : [] });

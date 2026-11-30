@@ -28,6 +28,7 @@ export interface DeckOps {
 export default function DeckView({ slug, onChanged, onDeleted }: { slug: string; onChanged: () => void; onDeleted: () => void }) {
   const [deck, setDeck] = useState<Deck | null>(null);
   const [tab, setTab] = useState<Tab>("cards");
+  const [cardFocus, setCardFocus] = useState<{ name: string; board: "commanders"; n: number } | null>(null);
   const [editingNotes, setEditingNotes] = useState(false);
   const [notesDraft, setNotesDraft] = useState("");
   const [showAgent, setShowAgent] = useState(() => localStorage.getItem("dh.agent") === "1");
@@ -105,7 +106,24 @@ export default function DeckView({ slug, onChanged, onDeleted }: { slug: string;
     <div className="deck">
       <header className="deck-header">
         {banner && <div className="deck-header-art" style={{ backgroundImage: `url(${banner})` }} />}
-        <div className="deck-header-inner">
+        <div className={`deck-header-inner ${commanderCards.length ? "has-cmdr" : ""}`}>
+          {commanderCards.length > 0 && (
+            <div className="deck-commanders">
+              {deck.commanders.map((name, i) => {
+                const img = commanderCards[i]?.images?.normal || commanderCards[i]?.images?.small;
+                return (
+                  <button
+                    key={name}
+                    className="commander-card"
+                    title={`${name} (click for details)`}
+                    onClick={() => { setTab("cards"); setCardFocus({ name, board: "commanders", n: Date.now() }); }}
+                  >
+                    {img ? <img src={img} alt={name} draggable={false} /> : <span>{name}</span>}
+                  </button>
+                );
+              })}
+            </div>
+          )}
           <div className="deck-title">
             <div className="eyebrow">{deck.format === "commander" ? "Commander deck" : deck.format}</div>
             <h1>{deck.name}</h1>
@@ -177,7 +195,7 @@ export default function DeckView({ slug, onChanged, onDeleted }: { slug: string;
 
       <div className={`deck-body ${showAgent ? "with-agent" : ""}`}>
         <div className="deck-content">
-          {tab === "cards" && <CardsTab deck={deck} ops={ops} />}
+          {tab === "cards" && <CardsTab deck={deck} ops={ops} focus={cardFocus} />}
           {tab === "blocks" && <BlocksTab deck={deck} ops={ops} agentAvailable={agentAvailable} onAskAgent={askAgent} />}
           {tab === "combos" && <CombosTab deck={deck} ops={ops} />}
           {tab === "analyze" && <AnalyzeTab deck={deck} ops={ops} />}

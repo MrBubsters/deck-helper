@@ -289,6 +289,11 @@ input[type="checkbox"] { accent-color: var(--accent); width: 15px; height: 15px;
     linear-gradient(0deg, rgba(15, 16, 19, 0.9) 0%, transparent 60%);
 }
 .deck-header-inner { position: relative; z-index: 2; display: grid; grid-template-columns: 1fr minmax(280px, 400px); gap: 2rem; padding: 1.7rem 1.75rem 1.4rem; }
+.deck-header-inner.has-cmdr { grid-template-columns: auto 1fr minmax(280px, 400px); }
+.deck-commanders { display: flex; gap: 0.6rem; align-self: start; }
+.commander-card { padding: 0; border: 0; background: none; cursor: pointer; width: 150px; border-radius: 4.75% / 3.5%; box-shadow: var(--shadow-2), 0 0 0 1px rgba(0, 0, 0, 0.7); transition: transform 0.15s, box-shadow 0.15s; }
+.commander-card:hover { transform: translateY(-2px); box-shadow: var(--shadow-2), 0 0 0 2px var(--accent); }
+.commander-card img { width: 100%; display: block; border-radius: 4.75% / 3.5%; }
 .deck-title h1 { font-size: clamp(1.9rem, 3.4vw, 2.6rem); margin: 0.35rem 0 0.4rem; font-weight: 700; }
 .deck-meta { display: flex; flex-wrap: wrap; gap: 0.75rem; align-items: center; color: var(--muted); }
 .commanders { color: var(--text-2); font-size: 1rem; }
@@ -314,6 +319,8 @@ input[type="checkbox"] { accent-color: var(--accent); width: 15px; height: 15px;
 /* ---------- cards tab ---------- */
 .cards-tab, .rec { display: grid; grid-template-columns: 1fr; }
 .cards-tab.with-detail, .rec.with-detail { grid-template-columns: 1fr 350px; }
+.cards-tab.with-search { grid-template-columns: 1fr 380px; }
+.cards-tab.with-search.with-detail { grid-template-columns: 1fr 380px 350px; }
 .cards-main, .rec-main { min-width: 0; }
 .scale { display: inline-flex; align-items: center; gap: 0.5rem; color: var(--muted); font-size: 0.85rem; }
 .scale input { width: 7rem; accent-color: var(--accent); }
@@ -592,7 +599,8 @@ details.inline summary { cursor: pointer; }
   .sidebar:not(.nav-open) .deck-list,
   .sidebar:not(.nav-open) .sidebar-foot { display: none; }
   .sidebar.nav-open .deck-list { max-height: 55vh; }
-  .deck-header-inner { grid-template-columns: 1fr; gap: 1rem; padding: 1.1rem 1rem 1rem; }
+  .deck-header-inner, .deck-header-inner.has-cmdr { grid-template-columns: 1fr; gap: 1rem; padding: 1.1rem 1rem 1rem; }
+  .commander-card { width: 120px; }
   .deck-title h1 { font-size: 1.8rem; }
   .deck-stats { gap: 1.1rem; margin-top: 0.9rem; }
   .deck-tabs { position: static; overflow-x: auto; backdrop-filter: none; scrollbar-width: none; }
@@ -633,3 +641,20 @@ button, input, select, label, .btn, .tab, .seg, .tag, .chip, .chip-toggle, .eyeb
   font-family: var(--font-ui);
 }
 textarea { font-family: var(--font-body); }
+
+/* ---------- drag and drop + search panel ---------- */
+.board-zone { border: 2px dashed transparent; border-radius: 10px; transition: border-color 0.12s, background 0.12s; }
+.board-zone.armed { border-color: var(--line-2); min-height: 4rem; }
+.board-zone.over { border-color: var(--accent); background: rgba(255, 255, 255, 0.03); }
+[draggable="true"] { cursor: grab; }
+.search-panel {
+  position: sticky; top: var(--tabs-h); align-self: start; max-height: calc(100vh - var(--tabs-h)); overflow: auto;
+  border-left: 1px solid var(--line); background: var(--bg-2); padding: 0.9rem; display: flex; flex-direction: column; gap: 0.6rem;
+}
+.search-head { display: flex; justify-content: space-between; align-items: center; }
+.search-head h3 { margin: 0; }
+.detail-close.static { position: static; }
+.search-form { display: flex; gap: 0.4rem; }
+.search-form input { flex: 1; min-width: 0; }
+.search-opt { font-size: 0.82rem; color: var(--text-2); display: flex; gap: 0.4rem; align-items: center; }
+.search-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 0.6rem; }

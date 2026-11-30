@@ -18,7 +18,7 @@ export default function CardTile({ name, card, qty, badge, dim, onClick, actions
     <div className={`tile ${size} ${dim ? "dim" : ""}`} title={name}>
       <div className="tile-img" onClick={onClick}>
         {img ? (
-          <img src={img} alt={name} loading="lazy" />
+          <img src={img} alt={name} loading="lazy" draggable={false} />
         ) : (
           <div className="tile-fallback">
             <div>{name}</div>

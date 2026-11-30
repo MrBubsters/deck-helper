@@ -54,6 +54,14 @@ export async function cards(list: string[] | string) {
 }
 
 export const search = (query: string, limit = 50, order = "edhrec") => scryfall.search(query, limit, order);
+/** Resolve dropped Scryfall URLs (image or card page) to cards; the first URL that resolves wins. */
+export async function resolveDrop(urls: string[]) {
+  for (const u of urls.slice(0, 6)) {
+    const c = await scryfall.fromUrl(u).catch(() => null);
+    if (c) return c;
+  }
+  return null;
+}
 export const autocomplete = (partial: string) => scryfall.autocomplete(partial);
 
 // ---------------- decks ----------------
