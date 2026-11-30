@@ -143,6 +143,38 @@ export async function named(name: string, fuzzy = false): Promise<CardSummary> {
   return remember(card);
 }
 
+const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
+
+/**
+ * Resolve a Scryfall URL (a card image such as cards.scryfall.io/.../<id>.webp, or a scryfall.com/card/<set>/<num> page)
+ * or an EDHREC card page (edhrec.com/cards/<slug>) to a card. Only those hosts are accepted, and the API URL is built from the parsed parts, never from the input.
+ * Returns null when the URL is not a Scryfall card link.
+ */
+export async function fromUrl(raw: string): Promise<CardSummary | null> {
+  let u: URL;
+  try {
+    u = new URL(raw);
+  } catch {
+    return null;
+  }
+  let path: string | null = null;
+  if (u.hostname === "cards.scryfall.io") {
+    const id = u.pathname.match(UUID)?.[0];
+    if (id) path = `/cards/${id.toLowerCase()}`;
+  } else if (u.hostname === "scryfall.com" || u.hostname === "www.scryfall.com") {
+    const m = u.pathname.match(/^\/card\/([a-z0-9]{2,6})\/([a-z0-9★†-]{1,12})(?:\/|$)/i);
+    if (m) path = `/cards/${m[1].toLowerCase()}/${encodeURIComponent(m[2])}`;
+  }
+  if (!path && (u.hostname === "edhrec.com" || u.hostname === "www.edhrec.com")) {
+    // EDHREC card/commander pages: /cards/sanctum-lurker. Slugs drop punctuation, so look the name up fuzzily.
+    const slug = u.pathname.match(/^\/(?:cards|commanders)\/([a-z0-9-]{2,120})\/?$/i)?.[1];
+    if (!slug) return null;
+    return named(slug.replace(/-/g, " "), true).catch(() => null);
+  }
+  if (!path) return null;
+  return remember(await getJson<ScryfallCard>(`${API}${path}`, { ttl: config.ttlScryfall }));
+}
+
 /**
  * Resolve many card names at once (75 per request), with a fuzzy second chance for typos and
  * split-card spellings. Returns found summaries keyed by the *requested* name, plus names not found.

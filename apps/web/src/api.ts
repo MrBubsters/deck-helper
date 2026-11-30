@@ -77,6 +77,7 @@ export const api = {
 
   cards: (names: string[]) => req<{ cards: Card[]; not_found: string[] }>(`/api/cards?names=${encodeURIComponent(names.join(";"))}`),
   search: (q: string, limit = 60) => req<{ cards: Card[] }>(`/api/search?q=${encodeURIComponent(q)}&limit=${limit}`).then((r) => r.cards),
+  resolveDrop: (urls: string[]) => post<{ card: Card | null }>("/api/resolve-drop", { urls }).then((r) => r.card),
   autocomplete: (q: string) => req<{ names: string[] }>(`/api/autocomplete?q=${encodeURIComponent(q)}`).then((r) => r.names),
 
   recommend: (b: Record<string, unknown>) => post<RecommendResult>("/api/recommend", b),
