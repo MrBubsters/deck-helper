@@ -693,3 +693,5 @@ textarea { font-family: var(--font-body); }
 .mb-discount { width: 3.2em; text-align: right; padding: 0.15rem 0.35rem; font: inherit; font-size: 0.85rem; }
 .mb-reducers { max-width: 720px; }
 .mb-reducers .mb-name .small { margin-top: 0.15rem; }
+/* Double-faced spell // land cards are listed under both groups; the tag says so. */
+.mdfc-tag { flex: none; margin-left: 0.35rem; padding: 0 0.3rem; border: 1px solid var(--line-2); border-radius: 4px; font-size: 0.62rem; font-weight: 650; letter-spacing: 0.05em; color: var(--muted); vertical-align: middle; }
