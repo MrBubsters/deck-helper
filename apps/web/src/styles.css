@@ -370,8 +370,8 @@ input[type="checkbox"] { accent-color: var(--accent); width: 15px; height: 15px;
 /* Text view: dense name + cost rows in CSS columns, so a whole deck fits on a laptop screen without scrolling. */
 .text-cols { column-width: calc(18.5rem * var(--scale, 1)); column-gap: 2rem; column-rule: 1px solid var(--line); padding: 0 1.25rem 0.8rem; }
 .board-split .text-cols { padding-top: 0.2rem; }
-.text-group { padding-bottom: 2.2rem; }
-.text-group-head { break-inside: avoid; }
+/* Each category stays whole in one column: columns break only between groups. */
+.text-group { padding-bottom: 2.2rem; break-inside: avoid; }
 .text-group h4 { margin: 0 0 0.45rem; padding-top: 0.5rem; }
 .text-group h4::after { content: ""; flex: 1; height: 1px; background: linear-gradient(90deg, var(--line-2), transparent); }
 .text-row {

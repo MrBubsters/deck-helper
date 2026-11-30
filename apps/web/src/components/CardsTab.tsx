@@ -12,9 +12,6 @@ import { useToast } from "./Toast";
 import { acceptsDrag, dragSource, externalText, externalUrls, readDrag } from "../dnd";
 import { ScaleControl, useStoredChoice, useViewScale, type View } from "./viewScale";
 
-/** Rows kept together with a group's header in the text view so a header is never stranded at a column's foot. */
-const TEXT_HEAD_ROWS = 3;
-
 type Group = { type: string; entries: { name: string; qty: number; card?: Card }[] };
 
 function groupBoard(deck: Deck, board: Board): Group[] {
@@ -208,14 +205,11 @@ export default function CardsTab({ deck, ops, focus }: { deck: Deck; ops: DeckOp
       <div className="text-cols">
         {sections.map(({ g, board }) => (
           <section key={`${board}:${g.type}`} className="text-group">
-            {/* The header and its first rows never split across a column break; the rest of the group may flow on. */}
-            <div className="text-group-head">
-              <h4>
-                {g.type} <span className="muted">{g.entries.reduce((s, e) => s + e.qty, 0)}</span>
-              </h4>
-              {g.entries.slice(0, TEXT_HEAD_ROWS).map((e) => textRow(e, board))}
-            </div>
-            {g.entries.slice(TEXT_HEAD_ROWS).map((e) => textRow(e, board))}
+            {/* A category never splits across a column break (break-inside: avoid on .text-group). */}
+            <h4>
+              {g.type} <span className="muted">{g.entries.reduce((s, e) => s + e.qty, 0)}</span>
+            </h4>
+            {g.entries.map((e) => textRow(e, board))}
           </section>
         ))}
       </div>
