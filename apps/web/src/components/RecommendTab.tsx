@@ -7,7 +7,7 @@ import type { DeckOps } from "./DeckView";
 import CardTile from "./CardTile";
 import CardDetail from "./CardDetail";
 import { useToast } from "./Toast";
-import { ScaleControl, useViewScale } from "./viewScale";
+import { ScaleControl, useStoredChoice, useViewScale } from "./viewScale";
 
 export default function RecommendTab({ deck, ops }: { deck: Deck; ops: DeckOps }) {
   const [role, setRole] = useState("");
@@ -21,7 +21,7 @@ export default function RecommendTab({ deck, ops }: { deck: Deck; ops: DeckOps }
   const [themes, setThemes] = useState<ThemeLink[]>([]);
   const [busy, setBusy] = useState(false);
   const [sel, setSel] = useState<Candidate | null>(null);
-  const [view, setView] = useState<"grid" | "list">("grid");
+  const [view, setView] = useStoredChoice<"grid" | "list">("dh.recView", "grid", ["grid", "list"]);
   const { scale, effScale, setScale } = useViewScale("dh.recScale.v2", view);
   const toast = useToast();
 

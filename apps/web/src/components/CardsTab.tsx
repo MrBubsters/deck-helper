@@ -10,7 +10,7 @@ import CardNameInput from "./CardNameInput";
 import SearchPanel from "./SearchPanel";
 import { useToast } from "./Toast";
 import { acceptsDrag, dragSource, externalText, externalUrls, readDrag } from "../dnd";
-import { ScaleControl, useViewScale, type View } from "./viewScale";
+import { ScaleControl, useStoredChoice, useViewScale, type View } from "./viewScale";
 
 /** Rows kept together with a group's header in the text view so a header is never stranded at a column's foot. */
 const TEXT_HEAD_ROWS = 3;
@@ -91,9 +91,9 @@ export default function CardsTab({ deck, ops, focus }: { deck: Deck; ops: DeckOp
   const [selected, setSelected] = useState<{ name: string; board: Board | "commanders" } | null>(null);
   const [addName, setAddName] = useState("");
   const [addBoard, setAddBoard] = useState<Board>("mainboard");
-  const [view, setView] = useState<View>("grid");
+  const [view, setView] = useStoredChoice<View>("dh.cardsView", "grid", ["grid", "text", "list"]);
   const { scale, effScale, setScale } = useViewScale("dh.cardsScale.v2", view);
-  const [groupBy, setGroupBy] = useState<"type" | "block">("type");
+  const [groupBy, setGroupBy] = useStoredChoice<"type" | "block">("dh.cardsGroupBy", "type", ["type", "block"]);
   const toast = useToast();
   useEffect(() => { if (focus) setSelected({ name: focus.name, board: focus.board }); }, [focus]);
   const [searchOpen, setSearchOpen] = useState(false);
