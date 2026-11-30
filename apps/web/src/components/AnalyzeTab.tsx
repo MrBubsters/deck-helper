@@ -4,6 +4,7 @@ import type { Analysis, Deck } from "../types";
 import { money } from "../util";
 import type { DeckOps } from "./DeckView";
 import { useToast } from "./Toast";
+import ManabasePanel from "./ManabasePanel";
 
 /** "18 (high; typical 10-12)" -> "high", "6 (want 8-12)" -> "low" */
 function gapLabel(g: string): string {
@@ -96,6 +97,8 @@ export default function AnalyzeTab({ deck }: { deck: Deck; ops: DeckOps }) {
           </ul>
         )}
       </div>
+
+      <ManabasePanel deck={deck} />
     </div>
   );
 }

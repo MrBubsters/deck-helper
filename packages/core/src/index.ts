@@ -21,6 +21,8 @@ export * as archidekt from "./archidekt.ts";
 export * as moxfield from "./moxfield.ts";
 export * as analysis from "./analysis.ts";
 export * as formats from "./formats.ts";
+export * as manabase from "./manabase.ts";
+export type { ManabaseResult, SpellResult as ManabaseSpell, Variant as ManabaseVariant } from "./manabase.ts";
 export { FORMATS, formatRules, normalizeFormat } from "./formats.ts";
 export type { Format } from "./formats.ts";
 export * as recommend from "./recommend.ts";

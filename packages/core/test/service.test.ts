@@ -331,9 +331,9 @@ describe("analysis + scoring", () => {
 });
 
 describe("tool registry", () => {
-  test("33 tools, unique names, valid object schemas", () => {
-    assert.equal(TOOLS.length, 33);
-    assert.equal(new Set(TOOLS.map((t) => t.name)).size, 33);
+  test("34 tools, unique names, valid object schemas", () => {
+    assert.equal(TOOLS.length, 34);
+    assert.equal(new Set(TOOLS.map((t) => t.name)).size, 34);
     for (const t of TOOLS) {
       assert.equal(t.inputSchema.type, "object", t.name);
       assert.ok(t.description.length > 20, t.name);

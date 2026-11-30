@@ -33,6 +33,8 @@ export interface CardSummary {
   commander_legal: boolean;
   /** Scryfall legality per format key ("legal", "not_legal", "restricted", "banned"). */
   legalities: Record<string, string>;
+  /** Mana symbols the card can produce (W/U/B/R/G/C), from Scryfall; [] when none (fetchlands, most spells). */
+  produced_mana: string[];
   game_changer: boolean;
   edhrec_rank: number | null;
   usd: number | null;
@@ -59,6 +61,7 @@ export interface ScryfallCard {
   color_identity?: string[];
   keywords?: string[];
   legalities?: Record<string, string>;
+  produced_mana?: string[];
   game_changer?: boolean;
   edhrec_rank?: number;
   prices?: Record<string, string | null>;
@@ -72,7 +75,7 @@ export interface ScryfallCard {
 }
 
 // Bump when the summary shape changes so stale cached summaries are not reused.
-const CARD_KEY = "card3:"; // bumped when CardSummary gains fields (card3: legalities)
+const CARD_KEY = "card4:"; // bumped when CardSummary gains fields (card3: legalities, card4: produced_mana)
 
 function oracleText(card: ScryfallCard): string {
   if (card.oracle_text != null) return card.oracle_text;
@@ -116,6 +119,7 @@ export function summarize(card: ScryfallCard): CardSummary {
     keywords: card.keywords ?? [],
     commander_legal: card.legalities?.commander === "legal",
     legalities: card.legalities ?? {},
+    produced_mana: card.produced_mana ?? [],
     game_changer: Boolean(card.game_changer),
     edhrec_rank: card.edhrec_rank ?? null,
     // like Python's `price(usd) or price(usd_foil)`: a $0.00 price falls back to foil

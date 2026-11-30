@@ -9,6 +9,7 @@ import { randomBytes } from "node:crypto";
 import { join } from "node:path";
 import { config } from "./config.ts";
 import * as analysis from "./analysis.ts";
+import * as manabaseLib from "./manabase.ts";
 import * as archidekt from "./archidekt.ts";
 import { BOARDS, type Board, type Block, type Cover, Deck, type DeckFile, DeckNotFound, diffBoards } from "./deck.ts";
 import * as edhrec from "./edhrec.ts";
@@ -410,6 +411,13 @@ export function setNotes(ref: string, text: string, append = false) {
 
 export function history(ref: string, n = 20) {
   return load(ref).history.slice(-n);
+}
+
+/** Mana base color analysis (Monte Carlo): cast rate and delay per spell, sources per color, "+1 land" variants. */
+export async function manabase(ref: string, opts: { sims?: number; seed?: number; variants?: boolean } = {}) {
+  const d = load(ref);
+  const { found } = await scryfall.collection([...d.commanders, ...Object.keys(d.boards.mainboard)]);
+  return { deck: d.slug, ...manabaseLib.analyzeManabase(d, found, opts) };
 }
 
 export async function analyze(ref: string, roleCards = false) {

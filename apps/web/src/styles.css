@@ -677,3 +677,15 @@ textarea { font-family: var(--font-body); }
 }
 .cover-picker.over { border-color: var(--accent); }
 .cover-picker input { min-width: 0; }
+
+/* ---------- mana base panel (Analyze tab) ---------- */
+.manabase { grid-column: 1 / -1; display: flex; flex-direction: column; gap: 0.7rem; }
+.manabase h3 { margin: 0; }
+.manabase h3 .spacer { flex: 1; }
+.manabase .num { text-align: right; font-variant-numeric: tabular-nums; }
+.manabase td.ok { color: var(--ok); } .manabase td.warn { color: var(--warn); }
+.manabase b.ok { color: var(--ok); } .manabase b.warn { color: var(--warn); }
+.mb-sub { margin: 0.4rem 0 0; font-size: 0.8rem; letter-spacing: 0.1em; text-transform: uppercase; color: var(--muted); }
+.mb-name .tag { margin-left: 0.4rem; }
+.mb-notes { margin: 0.2rem 0 0; padding-left: 1.1rem; }
+.mb-colors { max-width: 520px; }

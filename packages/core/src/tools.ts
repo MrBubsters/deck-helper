@@ -155,6 +155,13 @@ export const TOOLS: Tool[] = [
     run: (a) => svc.analyze(a.deck, a.role_cards),
   }),
 
+  tool({
+    name: "manabase_analysis", title: "Mana base analysis", network: true,
+    description: "Monte Carlo color analysis of the deck's mana: per spell, cast_rate (share of games it is castable on the turn equal to its mana value) and avg_delay (turns late); per color, land sources and cast rate; rating (strong: >=90% or <=0.3 delay; needs work: <80% or >0.6); and variants showing what +1 colorless land or +1 basic of each color would change. Counts lands (fetches by what they can find), mana rocks/dorks and land-search ramp; treats lands as untapped and judges each spell alone. Use it to pick land swaps (cut a land that adds little, add sources for the weakest color) or to flag spells that are hard to cast on curve.",
+    inputSchema: s.object({ deck, sims: s.integer("Simulated games.", { default: 4000, minimum: 200, maximum: 50000 }), variants: s.boolean("Simulate +1 land variants.", { default: true }) }, ["deck"]),
+    run: (a) => svc.manabase(a.deck, { sims: a.sims, variants: a.variants }),
+  }),
+
   // ---------------- blocks ----------------
   tool({
     name: "deck_oracle", title: "Read every card",
