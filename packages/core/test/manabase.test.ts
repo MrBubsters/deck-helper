@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import { analyzeManabase, canPay, parseCost } from "../src/manabase.ts";
+import { analyzeManabase, canPay, costReducer, parseCost } from "../src/manabase.ts";
 
-type C = { name: string; type_line: string; oracle_text: string; mana_cost: string; cmc: number; produced_mana: string[]; layout: string; color_identity: string[] };
+type C = { name: string; type_line: string; oracle_text: string; mana_cost: string; cmc: number; produced_mana: string[]; layout: string; color_identity: string[]; keywords?: string[] };
 const card = (name: string, type_line: string, mana_cost = "", produced_mana: string[] = [], oracle_text = "", layout = "normal"): C =>
   ({ name, type_line, oracle_text, mana_cost, cmc: 0, produced_mana, layout, color_identity: [] });
 const basic = (name: string, c: string) => card(name, `Basic Land — ${name}`, "", [c]);
@@ -19,6 +19,11 @@ const CARDS: Record<string, C> = {
   Rock: card("Rock", "Artifact", "{1}", ["C"], "{T}: Add {C}{C}."),
   Wilds: card("Wilds", "Land", "", [], "{T}, Sacrifice Wilds: Search your library for a basic land card, put it onto the battlefield tapped, then shuffle."),
   Maze: card("Maze", "Land", "", [], "{T}: Untap target attacking creature."),
+  Henge: { ...card("Henge", "Legendary Artifact", "{7}{G}{G}", [], "This spell costs {X} less to cast, where X is the greatest power among creatures you control."), keywords: [] },
+  Myr: card("Myr", "Artifact Creature — Myr", "{2}", ["C"], "{T}: Add {C}."),
+  Signet: card("Signet", "Artifact", "{2}", ["C"], "{T}: Add {C}."),
+  Weaver: card("Weaver", "Enchantment Creature", "{1}{G}", ["G"], "{T}: Add X mana of any one color, where X is the number of enchantments you control."),
+  Forest: basic("Forest", "G"),
   Awakening: card("Awakening // Stoneforge", "Instant // Land", "{2}{R} // ", ["R"], "", "modal_dfc"),
 };
 const deck = (mainboard: Record<string, number>) => ({ format: "standard", commanders: [], boards: { mainboard } });
@@ -53,7 +58,7 @@ describe("manabase", () => {
     const r = analyzeManabase(deck({ Mountain: 24, Bolt: 30, Knight: 6 }), CARDS, opts);
     const knight = r.spells.find((s) => s.name === "Knight")!;
     assert.equal(knight.cast_rate, 0);
-    assert.equal(knight.avg_delay, 4); // capped
+    assert.equal(knight.avg_delay, 12); // never castable: counted as cast on turn 15
     assert.equal(r.spells[0].name, "Knight"); // worst first
     assert.equal(r.by_color.W.sources, 0);
     assert.equal(r.variants[0].add, "Plains");
@@ -76,6 +81,50 @@ describe("manabase", () => {
     assert.equal(r.sources.R, 17); // Mountain + Wilds + Awakening
     assert.ok(r.notes.some((n) => n.startsWith("1 land(s) make no colored mana")));
     assert.ok(!r.spells.some((s) => s.name.startsWith("Awakening"))); // counted as a land, not a spell
+  });
+
+  test("cost reductions: detected, discounted, ignored", () => {
+    assert.equal(costReducer(CARDS.Henge)?.suggested, null);
+    assert.equal(costReducer(card("Gearhulk", "Creature", "{5}", [], "This spell costs {2} less to cast if you control an artifact."))?.suggested, 2);
+    assert.equal(costReducer({ ...card("Spell", "Instant", "{4}{U}"), keywords: ["Affinity"] })?.hint, "Affinity");
+    assert.equal(costReducer(CARDS.Bear), null);
+    const cards = { ...CARDS, Bear: card("Bear", "Creature", "{1}{G}") };
+    const d = deck({ Forest: 17, Henge: 1, Bear: 22 });
+    const full = analyzeManabase(d, cards, opts);
+    assert.deepEqual(full.cost_reducers.map((r) => r.name), ["Henge"]);
+    assert.ok(full.notes.some((n) => n.includes("set a discount): Henge")));
+    const cheap = analyzeManabase(d, cards, { ...opts, discounts: { henge: 5 } });
+    const h = cheap.spells.find((s) => s.name === "Henge")!;
+    assert.equal(h.turn, 4);
+    assert.equal(h.discount, 5);
+    assert.ok(h.cast_rate > full.spells.find((s) => s.name === "Henge")!.cast_rate);
+    assert.deepEqual(cheap.settings.discounts, { Henge: 5 });
+    const skipped = analyzeManabase(d, cards, { ...opts, ignore: ["Henge"] });
+    assert.ok(!skipped.spells.some((s) => s.name === "Henge"));
+    assert.deepEqual(skipped.settings.ignore, ["Henge"]);
+  });
+
+  test("averages are weighted by mana value", () => {
+    // Bolt (MV 1) is always castable; Knight (MV 3, white) never is. Per copy that's 50%; by mana value 25%.
+    const r = analyzeManabase(deck({ Mountain: 24, Bolt: 18, Knight: 18 }), { ...CARDS, Knight: card("Knight", "Creature", "{2}{W}") }, opts);
+    const bolt = r.spells.find((s) => s.name === "Bolt")!.cast_rate;
+    assert.ok(Math.abs(r.cast_rate - (bolt * 1) / 4) < 0.01, `${r.cast_rate} vs ${bolt / 4}`);
+  });
+
+  test("ramp: dorks less reliable than rocks; variable-output sources don't count", () => {
+    const mk = (extra: string) => analyzeManabase(deck({ Mountain: 16, Ogre: 30, [extra]: 14 }), CARDS, opts).spells.find((s) => s.name === "Ogre")!.cast_rate;
+    assert.ok(mk("Signet") > mk("Myr") + 0.02, `${mk("Signet")} vs ${mk("Myr")}`);
+    const w = analyzeManabase(deck({ Forest: 24, Weaver: 10, Bear: 26 }), { ...CARDS, Bear: card("Bear", "Creature", "{1}{G}") }, opts);
+    assert.deepEqual(w.ramp, []);
+  });
+
+  test("free mulligan option; swap variants keep the deck size", () => {
+    const d = deck({ Mountain: 17, Bolt: 20, Ogre: 23 });
+    const plain = analyzeManabase(d, CARDS, opts);
+    assert.equal(plain.settings.free_mulligan, false); // standard: no free mulligan by default
+    const free = analyzeManabase(d, CARDS, { ...opts, free_mulligan: true });
+    assert.ok(free.cast_rate > plain.cast_rate);
+    assert.ok(plain.variants.every((v) => v.cast_rate_delta > 0)); // swapping a spell for a land helps a 17-land deck
   });
 
   test("commander decks: identity limits 'any color' sources; the commander is judged too", () => {

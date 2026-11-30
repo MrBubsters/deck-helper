@@ -16,7 +16,8 @@ export interface JsonSchema {
   items?: JsonSchema;
   properties?: Record<string, JsonSchema>;
   required?: string[];
-  additionalProperties?: boolean;
+  /** false: reject unknown keys; a schema: every other key must match it (a map). */
+  additionalProperties?: boolean | JsonSchema;
 }
 
 export const s = {
@@ -26,6 +27,8 @@ export const s = {
   boolean: (description?: string, extra: Partial<JsonSchema> = {}): JsonSchema => ({ type: "boolean", ...(description && { description }), ...extra }),
   enum: (values: string[], description?: string, extra: Partial<JsonSchema> = {}): JsonSchema => ({ type: "string", enum: values, ...(description && { description }), ...extra }),
   array: (items: JsonSchema, description?: string, extra: Partial<JsonSchema> = {}): JsonSchema => ({ type: "array", items, ...(description && { description }), ...extra }),
+  /** A map from any string key to values matching `values`. */
+  map: (values: JsonSchema, description?: string): JsonSchema => ({ type: "object", properties: {}, additionalProperties: values, ...(description && { description }) }),
   /** Object with `required` listed explicitly; unknown keys are rejected. */
   object: (properties: Record<string, JsonSchema>, required: string[] = [], description?: string): JsonSchema => ({
     type: "object", properties, required, additionalProperties: false, ...(description && { description }),
@@ -49,7 +52,12 @@ export function validate(schema: JsonSchema, value: unknown, path = "input"): { 
       const props = schema.properties ?? {};
       for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
         if (!(k in props)) {
-          if (schema.additionalProperties === false) errors.push(`${path}.${k} is not a known field (expected: ${Object.keys(props).join(", ") || "none"})`);
+          const extra = schema.additionalProperties;
+          if (extra && typeof extra === "object") {
+            const r = validate(extra, v, `${path}.${k}`);
+            errors.push(...r.errors);
+            out[k] = r.value;
+          } else if (extra === false) errors.push(`${path}.${k} is not a known field (expected: ${Object.keys(props).join(", ") || "none"})`);
           continue;
         }
         if (v === null && !(schema.required ?? []).includes(k)) continue;

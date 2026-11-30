@@ -295,6 +295,26 @@ describe("analysis + scoring", () => {
     assert.equal(svc.importText("Deck\n2 Mountain\n", "Otters!", { force: true }).slug, "otters");
   });
 
+  test("mana analysis settings: saved, merged, validated, used", async () => {
+    svc.importText("Deck\n1 Skullclamp\n1 Sol Ring\n38 Mountain\n", "Mbs", { format: "standard", force: true });
+    svc.setManabaseSettings("mbs", { discounts: { skullclamp: 1 }, free_mulligan: true });
+    svc.setManabaseSettings("mbs", { ignore: ["sol ring"] });
+    assert.deepEqual((await svc.getDeck("mbs")).manabase, { discounts: { Skullclamp: 1 }, free_mulligan: true, ignore: ["Sol Ring"] });
+    assert.throws(() => svc.setManabaseSettings("mbs", { discounts: { "Black Lotus": 2 } }), BadRequest);
+    const r = await svc.manabase("mbs", { sims: 300, variants: false });
+    assert.equal(r.settings.free_mulligan, true);
+    assert.deepEqual(r.settings.discounts, { Skullclamp: 1 });
+    assert.ok(!r.spells.some((x) => x.name === "Sol Ring"));
+    assert.equal((await svc.manabase("mbs", { sims: 300, variants: false, free_mulligan: false })).settings.free_mulligan, false); // override
+    svc.setManabaseSettings("mbs", { discounts: { Skullclamp: 0 }, ignore: [] });
+    assert.deepEqual((await svc.getDeck("mbs")).manabase, { free_mulligan: true });
+    svc.setManabaseSettings("mbs", { clear: true });
+    assert.equal((await svc.getDeck("mbs")).manabase, undefined);
+    // the MCP schema accepts a name -> number map
+    assert.deepEqual(validate(TOOLS.find((t) => t.name === "set_manabase_settings")!.inputSchema, { deck: "mbs", discounts: { "The Great Henge": 4 } }).errors, []);
+    assert.ok(validate(TOOLS.find((t) => t.name === "set_manabase_settings")!.inputSchema, { deck: "mbs", discounts: { x: "lots" } }).errors.length);
+  });
+
   test("analyze: vintage restricted list", async () => {
     svc.importText("Deck\n2 Sol Ring\n58 Mountain\n", "Vin", { force: true });
     svc.setFormat("vin", "vintage");
@@ -331,9 +351,9 @@ describe("analysis + scoring", () => {
 });
 
 describe("tool registry", () => {
-  test("34 tools, unique names, valid object schemas", () => {
-    assert.equal(TOOLS.length, 34);
-    assert.equal(new Set(TOOLS.map((t) => t.name)).size, 34);
+  test("35 tools, unique names, valid object schemas", () => {
+    assert.equal(TOOLS.length, 35);
+    assert.equal(new Set(TOOLS.map((t) => t.name)).size, 35);
     for (const t of TOOLS) {
       assert.equal(t.inputSchema.type, "object", t.name);
       assert.ok(t.description.length > 20, t.name);

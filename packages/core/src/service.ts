@@ -11,7 +11,7 @@ import { config } from "./config.ts";
 import * as analysis from "./analysis.ts";
 import * as manabaseLib from "./manabase.ts";
 import * as archidekt from "./archidekt.ts";
-import { BOARDS, type Board, type Block, type Cover, Deck, type DeckFile, DeckNotFound, diffBoards } from "./deck.ts";
+import { BOARDS, type Board, type Block, type Cover, Deck, type ManabaseSettings, type DeckFile, DeckNotFound, diffBoards } from "./deck.ts";
 import * as edhrec from "./edhrec.ts";
 import { HttpError } from "./http.ts";
 import * as moxfield from "./moxfield.ts";
@@ -414,10 +414,54 @@ export function history(ref: string, n = 20) {
 }
 
 /** Mana base color analysis (Monte Carlo): cast rate and delay per spell, sources per color, "+1 land" variants. */
-export async function manabase(ref: string, opts: { sims?: number; seed?: number; variants?: boolean } = {}) {
+export async function manabase(ref: string, opts: { sims?: number; seed?: number; variants?: boolean } & ManabaseSettings = {}) {
   const d = load(ref);
   const { found } = await scryfall.collection([...d.commanders, ...Object.keys(d.boards.mainboard)]);
-  return { deck: d.slug, ...manabaseLib.analyzeManabase(d, found, opts) };
+  // Saved settings, overridden by anything passed for this run.
+  const saved = d.manabase ?? {};
+  const pick = <T,>(v: T | undefined, s: T | undefined) => (v !== undefined && v !== null ? v : s);
+  return {
+    deck: d.slug,
+    ...manabaseLib.analyzeManabase(d, found, {
+      sims: opts.sims, seed: opts.seed, variants: opts.variants,
+      free_mulligan: pick(opts.free_mulligan, saved.free_mulligan),
+      discounts: pick(opts.discounts, saved.discounts), ignore: pick(opts.ignore, saved.ignore),
+    }),
+  };
+}
+
+/**
+ * Save mana base analysis settings on the deck (merged with what's there). discounts: generic mana off a card's
+ * cost ({"The Great Henge": 4}; 0 removes it); ignore: cards left out; free_mulligan.
+ */
+export function setManabaseSettings(ref: string, s: ManabaseSettings & { clear?: boolean }) {
+  const d = load(ref);
+  const cur: ManabaseSettings = s.clear ? {} : { ...(d.manabase ?? {}) };
+  const deckNames = new Map([...d.allNames()].map((n) => [n.toLowerCase(), n]));
+  const known = (n: string) => {
+    const name = deckNames.get(n.toLowerCase());
+    if (!name) throw new BadRequest(`${n} is not in this deck`);
+    return name;
+  };
+  delete (cur as Record<string, unknown>).on; // retired setting: games always draw on turn 1
+  if (s.free_mulligan !== undefined) cur.free_mulligan = s.free_mulligan ?? undefined;
+  if (s.discounts) {
+    const next = { ...(cur.discounts ?? {}) };
+    for (const [n, v] of Object.entries(s.discounts)) {
+      const name = known(n);
+      const amount = Math.floor(Number(v));
+      if (!Number.isFinite(amount) || amount < 0 || amount > 20) throw new BadRequest(`Discount for ${name} must be 0-20`);
+      if (amount === 0) delete next[name];
+      else next[name] = amount;
+    }
+    cur.discounts = Object.keys(next).length ? next : undefined;
+  }
+  if (s.ignore) cur.ignore = s.ignore.length ? [...new Set(s.ignore.map(known))] : undefined;
+  for (const k of Object.keys(cur) as (keyof ManabaseSettings)[]) if (cur[k] === undefined) delete cur[k];
+  d.manabase = Object.keys(cur).length ? cur : null;
+  d.log("manabase", [], "all", `mana analysis settings: ${JSON.stringify(d.manabase ?? {})}`);
+  d.save();
+  return { manabase: d.manabase };
 }
 
 export async function analyze(ref: string, roleCards = false) {

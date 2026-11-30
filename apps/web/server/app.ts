@@ -141,8 +141,14 @@ export function createApp(agent = new Agent()) {
     need(b, "name", "qty");
     return c.json(await svc.setQuantity(c.req.param("slug"), b.name, Number(b.qty), { board: b.board ?? "mainboard", reason: b.reason ?? "" }));
   });
-  app.get("/api/decks/:slug/manabase", async (c) =>
-    c.json(await svc.manabase(c.req.param("slug"), { sims: int(c.req.query("sims"), 4000), variants: bool(c.req.query("variants"), true) })));
+  app.get("/api/decks/:slug/manabase", async (c) => {
+    const fm = c.req.query("free_mulligan");
+    return c.json(await svc.manabase(c.req.param("slug"), {
+      sims: int(c.req.query("sims"), 8000), variants: bool(c.req.query("variants"), true),
+      free_mulligan: fm === undefined ? undefined : bool(fm, true),
+    }));
+  });
+  app.put("/api/decks/:slug/manabase-settings", async (c) => c.json(svc.setManabaseSettings(c.req.param("slug"), await body(c))));
   app.get("/api/decks/:slug/analyze", async (c) => c.json(await svc.analyze(c.req.param("slug"), bool(c.req.query("role_cards"), true))));
   app.get("/api/decks/:slug/history", (c) => c.json({ history: svc.history(c.req.param("slug"), int(c.req.query("n"), 50)) }));
   app.get("/api/decks/:slug/publish", (c) => {

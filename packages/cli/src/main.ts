@@ -166,7 +166,7 @@ const TOP: Record<string, Command | Group> = {
         run(a) {
           const text = a.file === "-" ? readFileSync(0, "utf8") : readFileSync(a.file, "utf8");
           const source = a.moxfieldId ? moxfield.deckUrl(moxfield.publicId(a.moxfieldId)) : undefined;
-          const r = svc.importText(text, a.name, { commanders: a.commander, slug: a.slug, source_url: source, force: a.force });
+          const r = svc.importText(text, a.name, { format: a.format, commanders: a.commander, slug: a.slug, source_url: source, force: a.force });
           if (a.asSynced && !source) svc.markSynced(r.slug);
           emit(r);
         },
@@ -244,17 +244,41 @@ const TOP: Record<string, Command | Group> = {
       manabase: {
         help: "Mana base color analysis: on-curve cast rate and delay per spell, sources per color, +1 land variants",
         positionals: [{ name: "deck" }],
-        options: { sims: { type: "number", default: 4000 }, "no-variants": { type: "boolean" }, brief: { type: "boolean" }, limit: { type: "number", default: 12 } },
+        options: {
+          sims: { type: "number", default: 8000 }, "no-variants": { type: "boolean" }, brief: { type: "boolean" }, limit: { type: "number", default: 12 },
+        },
         async run(a) {
           const r = await svc.manabase(a.deck, { sims: a.sims, variants: !a.noVariants });
           if (!a.brief) return emit(r);
           const pct = (x: number) => `${(x * 100).toFixed(1)}%`;
           console.log(`${r.deck}: ${pct(r.cast_rate)} on curve, ${r.avg_delay.toFixed(2)} turns avg delay  [${r.rating}]  lands ${r.lands}/${r.deck_size}, ramp ${r.ramp.reduce((s, x) => s + x.qty, 0)}  (${r.sims} games)`);
           for (const [c, v] of Object.entries(r.by_color)) console.log(`  ${c}: ${v.sources} sources, ${v.spells} spells, ${pct(v.cast_rate)} on curve, ${v.avg_delay.toFixed(2)} delay`);
-          if (r.variants.length) console.log(`  +1 land: ${r.variants.map((v) => `${v.label} ${v.cast_rate_delta >= 0 ? "+" : ""}${(v.cast_rate_delta * 100).toFixed(1)}pt`).join(", ")}`);
+          if (r.variants.length) console.log(`  swap a spell for: ${r.variants.map((v) => `${v.add} ${v.cast_rate_delta >= 0 ? "+" : ""}${(v.cast_rate_delta * 100).toFixed(1)}pt`).join(", ")}`);
+          console.log(`  settings: free mulligan ${r.settings.free_mulligan ? "yes" : "no"}${Object.keys(r.settings.discounts).length ? `, discounts ${JSON.stringify(r.settings.discounts)}` : ""}${r.settings.ignore.length ? `, ignoring ${r.settings.ignore.join(", ")}` : ""}`);
           console.log("  hardest on curve:");
           for (const s of r.spells.slice(0, a.limit)) console.log(`    ${pct(s.cast_rate).padStart(6)}  ${s.avg_delay.toFixed(2)}  t${s.turn}  ${s.name}  ${s.mana_cost}`);
           for (const n of r.notes) console.log(`  ! ${n}`);
+        },
+      },
+      "manabase-settings": {
+        help: "Save mana analysis settings: --discount '4 The Great Henge' (repeatable; 0 removes), --ignore <card> (repeatable), --free-mulligan/--no-free-mulligan, --clear",
+        positionals: [{ name: "deck" }],
+        options: {
+          discount: { type: "string", multiple: true }, ignore: { type: "string", multiple: true },
+          "free-mulligan": { type: "boolean" }, "no-free-mulligan": { type: "boolean" }, clear: { type: "boolean" },
+        },
+        run(a) {
+          const discounts: Record<string, number> = {};
+          for (const x of (a.discount as string[] | undefined) ?? []) {
+            const m = /^(\d+)\s+(.+)$/.exec(x.trim());
+            if (!m) throw new Error(`--discount takes "<amount> <card name>", got: ${x}`);
+            discounts[m[2]] = Number(m[1]);
+          }
+          emit(svc.setManabaseSettings(a.deck, {
+            clear: a.clear,
+            free_mulligan: a.freeMulligan ? true : a.noFreeMulligan ? false : undefined,
+            ...(Object.keys(discounts).length ? { discounts } : {}), ...(a.ignore ? { ignore: a.ignore as string[] } : {}),
+          }));
         },
       },
       export: {

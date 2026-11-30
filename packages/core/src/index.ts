@@ -6,7 +6,7 @@
 export { config, paths, DECK_SCHEMA, REPO_ROOT } from "./config.ts";
 export { HttpError, cache, getJson, requestJson, stableStringify } from "./http.ts";
 export { BOARDS, Deck, DeckNotFound, byCodepoint, diffBoards, slugify, splitTags } from "./deck.ts";
-export type { Block, Board, BoardMap, DeckFile, DeckJson, HistoryEntry } from "./deck.ts";
+export type { Block, Board, BoardMap, DeckFile, DeckJson, HistoryEntry, ManabaseSettings } from "./deck.ts";
 export type { Analysis } from "./analysis.ts";
 export type { Candidate, RecommendRequest } from "./recommend.ts";
 export type { DeckView, BlockSpec } from "./service.ts";

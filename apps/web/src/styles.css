@@ -689,3 +689,7 @@ textarea { font-family: var(--font-body); }
 .mb-name .tag { margin-left: 0.4rem; }
 .mb-notes { margin: 0.2rem 0 0; padding-left: 1.1rem; }
 .mb-colors { max-width: 520px; }
+.mb-settings { align-items: center; }
+.mb-discount { width: 3.2em; text-align: right; padding: 0.15rem 0.35rem; font: inherit; font-size: 0.85rem; }
+.mb-reducers { max-width: 720px; }
+.mb-reducers .mb-name .small { margin-top: 0.15rem; }

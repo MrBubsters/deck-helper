@@ -1,22 +1,44 @@
 import { useEffect, useState } from "react";
 import { api } from "../api";
 import { ManaCost, ManaPips } from "../brand";
-import type { Deck, ManabaseResult } from "../types";
+import type { Deck, ManabaseResult, ManabaseSettings } from "../types";
+import { useToast } from "./Toast";
 
 const pct = (x: number) => `${Math.round(x * 1000) / 10}%`;
-const rateClass = (x: number) => (x >= 0.9 ? "ok" : x >= 0.8 ? "" : "warn");
-const delayClass = (x: number) => (x <= 0.3 ? "ok" : x <= 0.6 ? "" : "warn");
+const rateClass = (x: number) => (x >= 0.87 ? "ok" : x >= 0.8 ? "" : "warn");
+const delayClass = (x: number) => (x <= 0.4 ? "ok" : x <= 0.6 ? "" : "warn");
+
+/** Generic mana off a card's cost: a small number box that saves on Enter or blur. */
+function DiscountInput({ value, onSave }: { value: number; onSave: (n: number) => void }) {
+  const [v, setV] = useState(value ? String(value) : "");
+  useEffect(() => setV(value ? String(value) : ""), [value]);
+  const commit = () => {
+    const n = Math.max(0, Math.min(20, Math.floor(Number(v) || 0)));
+    if (n !== value) onSave(n);
+  };
+  return (
+    <input
+      className="mb-discount" inputMode="numeric" value={v} placeholder="–" aria-label="Generic mana off"
+      title="Generic mana this card usually costs less (e.g. The Great Henge with a 4-power creature: 4)"
+      onChange={(e) => setV(e.target.value.replace(/[^0-9]/g, ""))} onBlur={commit} onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()}
+    />
+  );
+}
 
 /**
- * Mana base color analysis (Monte Carlo, run on demand: a few thousand simulated games take a second or two).
- * Benchmarks: 90% on-curve or 0.3 turns average delay is strong; below 80% or over 0.6 needs work.
+ * Mana base color analysis (Monte Carlo, run on demand: several thousand simulated games take about a second).
+ * Deck and color averages are weighted by mana value. Settings (play/draw, free mulligan, cost discounts, skipped
+ * cards) are saved on the deck.
  */
 export default function ManabasePanel({ deck }: { deck: Deck }) {
   const [m, setM] = useState<ManabaseResult | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [showAll, setShowAll] = useState(false);
-  useEffect(() => { setM(null); setError(""); }, [deck.slug]);
+  const toast = useToast();
+  // Settings as saved on the deck, updated locally on every save so the controls reflect it right away.
+  const [local, setLocal] = useState<ManabaseSettings>(deck.manabase ?? {});
+  useEffect(() => { setM(null); setError(""); setLocal(deck.manabase ?? {}); }, [deck.slug]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const run = async () => {
     setBusy(true);
@@ -29,8 +51,22 @@ export default function ManabasePanel({ deck }: { deck: Deck }) {
       setBusy(false);
     }
   };
+  /** Save a settings change, then re-run if results are showing. */
+  const save = async (s: ManabaseSettings) => {
+    try {
+      const r = await api.setManabaseSettings(deck.slug, s);
+      setLocal(r.manabase ?? {});
+      if (m) await run();
+    } catch (e) {
+      toast.error((e as Error).message);
+    }
+  };
 
+  const free = local.free_mulligan ?? deck.format_rules.commander;
+  const discounts = local.discounts ?? {};
+  const ignore = local.ignore ?? [];
   const spells = m ? (showAll ? m.spells : m.spells.slice(0, 12)) : [];
+
   return (
     <div className="panel manabase">
       <h3>
@@ -39,10 +75,17 @@ export default function ManabasePanel({ deck }: { deck: Deck }) {
         <span className="spacer" />
         <button className="btn small primary" onClick={run} disabled={busy}>{busy ? "Simulating…" : m ? "Re-run" : "Analyze mana"}</button>
       </h3>
+
+      <div className="row gap wrap mb-settings">
+        <label className="row small" title="Commander's first mulligan is free: draw a new seven without putting a card back. Simulated hands with fewer than 3 or more than 5 lands take it.">
+          <input type="checkbox" checked={free} onChange={(e) => save({ free_mulligan: e.target.checked })} /> Free mulligan
+        </label>
+      </div>
+
       {!m && !busy && !error && (
         <p className="muted small">
-          Simulates a few thousand games to see how often each spell can be cast on curve with this deck's lands and mana rocks/dorks.
-          90% on curve (or under 0.3 turns late on average) is strong; under 80% (or over 0.6) needs work.
+          Simulates thousands of games (drawing a card every turn, turn 1 included) to see how often each spell can be cast on curve with this deck's lands and mana rocks/dorks.
+          Averages are weighted by mana value. Under 0.4 turns late and 87%+ on curve is strong; over 0.6 turns or under 80% needs work.
         </p>
       )}
       {error && <div className="banner warn">{error}</div>}
@@ -73,21 +116,43 @@ export default function ManabasePanel({ deck }: { deck: Deck }) {
 
           {m.variants.length > 0 && (
             <>
-              <h4 className="mb-sub">What one more land would do</h4>
+              <h4 className="mb-sub">Swap one spell for a land</h4>
               <div className="row gap wrap">
                 {m.variants.map((v) => (
-                  <span key={v.label} className="chip" title={`${pct(v.cast_rate)} on curve, ${v.avg_delay.toFixed(2)} turns delay`}>
-                    {v.label} <b className={v.cast_rate_delta > 0.005 ? "ok" : ""}>{v.cast_rate_delta >= 0 ? "+" : ""}{(v.cast_rate_delta * 100).toFixed(1)} pts</b>
+                  <span key={v.label} className="chip" title={`${pct(v.cast_rate)} on curve, ${v.avg_delay.toFixed(2)} turns delay (${v.avg_delay_delta >= 0 ? "+" : ""}${v.avg_delay_delta.toFixed(2)})`}>
+                    {v.add} <b className={v.cast_rate_delta > 0.005 ? "ok" : ""}>{v.cast_rate_delta >= 0 ? "+" : ""}{(v.cast_rate_delta * 100).toFixed(1)} pts</b>
                   </span>
                 ))}
               </div>
-              <div className="small muted">Changes under about half a point are within simulation noise.</div>
+              <div className="small muted">Differences of a few tenths of a point are within simulation noise; the order is reliable.</div>
+            </>
+          )}
+
+          {m.cost_reducers.length > 0 && (
+            <>
+              <h4 className="mb-sub">Cost reductions</h4>
+              <div className="small muted">These usually cost less than their mana value. Set how much generic mana they typically save, or skip them.</div>
+              <table className="roles mb-reducers">
+                <tbody>
+                  {m.cost_reducers.map((r) => (
+                    <tr key={r.name}>
+                      <td className="mb-name">{r.name}<div className="small muted">{r.hint}{r.suggested ? ` (suggested: ${r.suggested})` : ""}</div></td>
+                      <td className="num"><DiscountInput value={discounts[r.name] ?? 0} onSave={(n) => save({ discounts: { [r.name]: n } })} /></td>
+                      <td>
+                        <label className="row small">
+                          <input type="checkbox" checked={ignore.includes(r.name)} onChange={(e) => save({ ignore: e.target.checked ? [...ignore, r.name] : ignore.filter((x) => x !== r.name) })} /> skip
+                        </label>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
             </>
           )}
 
           <h4 className="mb-sub">Hardest to cast on curve</h4>
           <table className="roles mb-spells">
-            <thead><tr><th>Card</th><th>Cost</th><th className="num">Turn</th><th className="num">On curve</th><th className="num">Delay</th></tr></thead>
+            <thead><tr><th>Card</th><th>Cost</th><th className="num">Turn</th><th className="num">On curve</th><th className="num">Delay</th><th className="num" title="Generic mana it usually costs less">Discount</th></tr></thead>
             <tbody>
               {spells.map((s) => (
                 <tr key={s.name}>
@@ -96,6 +161,7 @@ export default function ManabasePanel({ deck }: { deck: Deck }) {
                   <td className="num">{s.turn}</td>
                   <td className={`num ${rateClass(s.cast_rate)}`}>{pct(s.cast_rate)}</td>
                   <td className={`num ${delayClass(s.avg_delay)}`}>{s.avg_delay.toFixed(2)}</td>
+                  <td className="num"><DiscountInput value={s.discount ?? 0} onSave={(n) => save({ discounts: { [s.name]: n } })} /></td>
                 </tr>
               ))}
             </tbody>
@@ -103,6 +169,7 @@ export default function ManabasePanel({ deck }: { deck: Deck }) {
           {m.spells.length > 12 && (
             <button className="btn small ghost" onClick={() => setShowAll((v) => !v)}>{showAll ? "Show fewer" : `Show all ${m.spells.length}`}</button>
           )}
+          {ignore.length > 0 && <div className="small muted">Skipped: {ignore.join(", ")}</div>}
           <ul className="small muted mb-notes">{m.notes.map((n) => <li key={n}>{n}</li>)}</ul>
         </>
       )}
