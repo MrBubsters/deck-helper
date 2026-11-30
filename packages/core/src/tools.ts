@@ -155,6 +155,25 @@ export const TOOLS: Tool[] = [
     run: (a) => svc.analyze(a.deck, a.role_cards),
   }),
 
+  tool({
+    name: "manabase_analysis", title: "Mana base analysis", network: true,
+    description: "Monte Carlo color analysis of the deck's mana: per spell, cast_rate (share of games it is castable on the turn equal to its mana value) and avg_delay (turns late, through turn 15); per color, land sources and cast rate (deck and color averages weighted by mana value); rating (strong: <=0.4 delay and >=87%; needs work: >0.6 delay or <80%); variants: swapping one spell for a colorless land or a basic of each color; cost_reducers: cards that are probably cheaper in practice (set a discount with set_manabase_settings). Counts lands (fetches by what they can find), mana rocks/dorks (dorks survive 50%, rocks 75%) and land-search ramp; treats lands as untapped and judges each spell alone. Uses the deck's saved settings unless overridden. Use it to pick land swaps or flag spells that are hard to cast on curve.",
+    inputSchema: s.object({
+      deck, sims: s.integer("Simulated games.", { default: 8000, minimum: 200, maximum: 50000 }), variants: s.boolean("Simulate land-swap variants.", { default: true }),
+      free_mulligan: s.boolean("Override the free mulligan."),
+    }, ["deck"]),
+    run: (a) => svc.manabase(a.deck, { sims: a.sims, variants: a.variants, free_mulligan: a.free_mulligan }),
+  }),
+  tool({
+    name: "set_manabase_settings", title: "Mana analysis settings", mutates: true, network: false,
+    description: "Save mana base analysis settings on the deck: discounts (generic mana off a card's cost when it is reliably cheaper, e.g. {\"The Great Henge\": 4}; 0 removes), ignore (cards to leave out), free_mulligan. Merged with existing settings unless clear=true.",
+    inputSchema: s.object({
+      deck, discounts: s.map(s.integer(undefined, { minimum: 0, maximum: 20 }), "Card name -> generic mana off (0 removes)."), ignore: s.array(s.string(), "Cards to leave out (replaces the list)."),
+      free_mulligan: s.boolean(), clear: s.boolean("Start from empty settings.", { default: false }),
+    }, ["deck"]),
+    run: (a) => svc.setManabaseSettings(a.deck, a),
+  }),
+
   // ---------------- blocks ----------------
   tool({
     name: "deck_oracle", title: "Read every card",

@@ -682,3 +682,21 @@ textarea { font-family: var(--font-body); }
 }
 .cover-picker.over { border-color: var(--accent); }
 .cover-picker input { min-width: 0; }
+
+/* ---------- mana base panel (Analyze tab) ---------- */
+.manabase { grid-column: 1 / -1; display: flex; flex-direction: column; gap: 0.7rem; }
+.manabase h3 { margin: 0; }
+.manabase h3 .spacer { flex: 1; }
+.manabase .num { text-align: right; font-variant-numeric: tabular-nums; }
+.manabase td.ok { color: var(--ok); } .manabase td.warn { color: var(--warn); }
+.manabase b.ok { color: var(--ok); } .manabase b.warn { color: var(--warn); }
+.mb-sub { margin: 0.4rem 0 0; font-size: 0.8rem; letter-spacing: 0.1em; text-transform: uppercase; color: var(--muted); }
+.mb-name .tag { margin-left: 0.4rem; }
+.mb-notes { margin: 0.2rem 0 0; padding-left: 1.1rem; }
+.mb-colors { max-width: 520px; }
+.mb-settings { align-items: center; }
+.mb-discount { width: 3.2em; text-align: right; padding: 0.15rem 0.35rem; font: inherit; font-size: 0.85rem; }
+.mb-reducers { max-width: 720px; }
+.mb-reducers .mb-name .small { margin-top: 0.15rem; }
+/* Double-faced spell // land cards are listed under both groups; the tag says so. */
+.mdfc-tag { flex: none; margin-left: 0.35rem; padding: 0 0.3rem; border: 1px solid var(--line-2); border-radius: 4px; font-size: 0.62rem; font-weight: 650; letter-spacing: 0.05em; color: var(--muted); vertical-align: middle; }

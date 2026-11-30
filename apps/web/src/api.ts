@@ -1,4 +1,4 @@
-import type { FormatInfo } from "./types";
+import type { FormatInfo, ManabaseResult, ManabaseSettings } from "./types";
 import type { Analysis, Board, BlocksResult, Candidate, Card, CombosResult, Deck, DeckSummary, HistoryEntry, PublishPlan, RecommendResult } from "./types";
 
 export class ApiError extends Error {
@@ -77,6 +77,8 @@ export const api = {
   setQty: (slug: string, name: string, qty: number, board: Board, reason = "") =>
     put<MutationResult>(`/api/decks/${slug}/cards/qty`, { name, qty, board, reason }),
 
+  manabase: (slug: string) => req<ManabaseResult>(`/api/decks/${slug}/manabase`),
+  setManabaseSettings: (slug: string, b: ManabaseSettings & { clear?: boolean }) => put<{ manabase: ManabaseSettings | null }>(`/api/decks/${slug}/manabase-settings`, b),
   analyze: (slug: string) => req<Analysis>(`/api/decks/${slug}/analyze?role_cards=true`),
   history: (slug: string, n = 100) => req<{ history: HistoryEntry[] }>(`/api/decks/${slug}/history?n=${n}`).then((r) => r.history),
   publish: (slug: string) => req<PublishPlan>(`/api/decks/${slug}/publish`),

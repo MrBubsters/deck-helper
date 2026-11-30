@@ -11,6 +11,7 @@ export type Card = CardSummary;
 /** A block, with the live card count when it comes from the blocks endpoint. */
 export type Block = CoreBlock & { count?: number };
 export type Deck = DeckView;
+export type { ManabaseResult, ManabaseSettings } from "@deck-helper/core";
 export type FormatInfo = ReturnType<typeof service.listFormats>[number];
 export type DeckSummary = Awaited<ReturnType<typeof service.listDecks>>[number];
 export type BlocksResult = ReturnType<typeof service.getBlocks>;

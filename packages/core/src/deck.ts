@@ -47,8 +47,18 @@ export interface HistoryEntry {
  */
 export type Cover = { card: string } | { url: string } | { upload: string };
 
+/** Saved mana base analysis settings (see manabase.ts). */
+export interface ManabaseSettings {
+  free_mulligan?: boolean;
+  /** Generic mana off a card's cost, e.g. {"The Great Henge": 4}. */
+  discounts?: Record<string, number>;
+  /** Cards left out of the analysis. */
+  ignore?: string[];
+}
+
 export interface DeckJson {
   cover?: Cover | null;
+  manabase?: ManabaseSettings | null;
   schema?: number;
   name: string;
   format?: string;
@@ -77,6 +87,7 @@ export interface DeckFile {
   history: HistoryEntry[];
   /** Written only when set, so older files and readers are unaffected. */
   cover?: Cover;
+  manabase?: ManabaseSettings;
 }
 
 export class DeckNotFound extends Error {
@@ -169,6 +180,7 @@ export class Deck {
   blocks: Block[];
   history: HistoryEntry[];
   cover: Cover | null;
+  manabase: ManabaseSettings | null;
 
   constructor(init: Partial<DeckJson> & { name: string; slug?: string }) {
     this.name = init.name;
@@ -184,6 +196,7 @@ export class Deck {
     this.blocks = (init.blocks ?? []).map((b) => ({ ...b, cards: [...b.cards] }));
     this.history = [...(init.history ?? [])];
     this.cover = init.cover ?? null;
+    this.manabase = init.manabase ?? null;
     if (this.moxfieldId && !("moxfield" in this.sources)) this.sources.moxfield = `https://moxfield.com/decks/${this.moxfieldId}`;
   }
 
@@ -206,6 +219,7 @@ export class Deck {
       blocks: this.blocks,
       history: this.history,
       ...(this.cover ? { cover: this.cover } : {}),
+      ...(this.manabase && Object.keys(this.manabase).length ? { manabase: this.manabase } : {}),
     };
   }
 

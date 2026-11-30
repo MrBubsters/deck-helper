@@ -13,15 +13,22 @@ import { useToast } from "./Toast";
 import { acceptsDrag, dragSource, externalText, externalUrls, readDrag } from "../dnd";
 import { ScaleControl, useStoredChoice, useViewScale, type View } from "./viewScale";
 
-type Group = { type: string; entries: { name: string; qty: number; card?: Card }[] };
+/** `also`: the other group a double-faced spell/land card is listed under too. */
+type Group = { type: string; entries: { name: string; qty: number; card?: Card; also?: string }[] };
 
 function groupBoard(deck: Deck, board: Board): Group[] {
   const groups = new Map<string, Group>();
   for (const [name, qty] of Object.entries(deck.boards[board] || {})) {
     const card = deck.cards?.[name];
     const t = primaryType(card);
-    if (!groups.has(t)) groups.set(t, { type: t, entries: [] });
-    groups.get(t)!.entries.push({ name, qty, card });
+    const add = (type: string, also?: string) => {
+      if (!groups.has(type)) groups.set(type, { type, entries: [] });
+      groups.get(type)!.entries.push({ name, qty, card, ...(also ? { also } : {}) });
+    };
+    // Modal double-faced spell // land cards (Agadeem's Awakening) are listed under their spell type and under Land.
+    const landBack = card?.layout === "modal_dfc" && t !== "Land" && (card.type_line || "").split("//")[1]?.includes("Land");
+    add(t, landBack ? "Land" : undefined);
+    if (landBack) add("Land", t);
   }
   for (const g of groups.values()) g.entries.sort((a, b) => (a.card?.cmc ?? 99) - (b.card?.cmc ?? 99) || a.name.localeCompare(b.name));
   return TYPE_ORDER.filter((t) => groups.has(t)).map((t) => groups.get(t)!);
@@ -195,6 +202,7 @@ export default function CardsTab({ deck, ops, focus }: { deck: Deck; ops: DeckOp
     >
       <span className="qty">{e.qty}</span>
       <span className="name">{e.name}</span>
+      {e.also && <span className="mdfc-tag" title={`Double-faced: also listed under ${e.also}`}>MDFC</span>}
       <ManaCost cost={e.card?.mana_cost} size={12 * effScale * (browserFontPx() / 16)} />
     </div>
   );
@@ -234,6 +242,7 @@ export default function CardsTab({ deck, ops, focus }: { deck: Deck; ops: DeckOp
                 name={e.name}
                 card={e.card}
                 qty={e.qty}
+                badge={e.also ? "MDFC" : undefined}
                 onClick={() => setSelected({ name: e.name, board })}
                 actions={tileActions(e.name, e.qty, board)}
               />
@@ -246,7 +255,7 @@ export default function CardsTab({ deck, ops, focus }: { deck: Deck; ops: DeckOp
               {g.entries.map((e) => (
                 <tr key={e.name} {...dragSource(e.name, board)} className={selected?.name === e.name ? "active" : ""} onClick={() => setSelected({ name: e.name, board })}>
                   <td className="qty">{e.qty}</td>
-                  <td className="name">{e.name}</td>
+                  <td className="name">{e.name}{e.also && <span className="mdfc-tag" title={`Double-faced: also listed under ${e.also}`}>MDFC</span>}</td>
                   <td className="cost"><ManaCost cost={e.card?.mana_cost} size={13 * effScale} /></td>
                   <td className="muted">{e.card?.type_line}</td>
                   <td className="muted right">{e.card?.usd != null ? `$${e.card.usd.toFixed(2)}` : ""}</td>
