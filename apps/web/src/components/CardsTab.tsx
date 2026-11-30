@@ -2,12 +2,13 @@ import { useEffect, useMemo, useState } from "react";
 import { api } from "../api";
 import { ManaCost } from "../brand";
 import type { Board, Card, Deck } from "../types";
-import { TYPE_ORDER, primaryType } from "../util";
+import { TYPE_ORDER, browserFontPx, primaryType } from "../util";
 import type { DeckOps } from "./DeckView";
 import CardTile from "./CardTile";
 import CardDetail from "./CardDetail";
 import CardNameInput from "./CardNameInput";
 import SearchPanel from "./SearchPanel";
+import TextColumns from "./TextColumns";
 import { useToast } from "./Toast";
 import { acceptsDrag, dragSource, externalText, externalUrls, readDrag } from "../dnd";
 import { ScaleControl, useStoredChoice, useViewScale, type View } from "./viewScale";
@@ -194,25 +195,28 @@ export default function CardsTab({ deck, ops, focus }: { deck: Deck; ops: DeckOp
     >
       <span className="qty">{e.qty}</span>
       <span className="name">{e.name}</span>
-      <ManaCost cost={e.card?.mana_cost} size={12 * effScale} />
+      <ManaCost cost={e.card?.mana_cost} size={12 * effScale * (browserFontPx() / 16)} />
     </div>
   );
 
   const renderTextGroups = (groups: Group[], board: Board, commanders?: Group) => {
     const sections: { g: Group; board: Board | "commanders" }[] = groups.map((g) => ({ g, board }));
     if (commanders?.entries.length) sections.unshift({ g: commanders, board: "commanders" });
+    // Categories stay whole; TextColumns fits as many balanced columns as the width allows.
     return (
-      <div className="text-cols">
-        {sections.map(({ g, board }) => (
+      <TextColumns
+        items={sections}
+        scale={effScale}
+        rows={({ g }) => g.entries.length}
+        render={({ g, board }) => (
           <section key={`${board}:${g.type}`} className="text-group">
-            {/* A category never splits across a column break (break-inside: avoid on .text-group). */}
             <h4>
               {g.type} <span className="muted">{g.entries.reduce((s, e) => s + e.qty, 0)}</span>
             </h4>
             {g.entries.map((e) => textRow(e, board))}
           </section>
-        ))}
-      </div>
+        )}
+      />
     );
   };
 

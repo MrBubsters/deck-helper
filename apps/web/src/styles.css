@@ -367,20 +367,25 @@ input[type="checkbox"] { accent-color: var(--accent); width: 15px; height: 15px;
 .list .row-actions { white-space: nowrap; text-align: right; opacity: 0; }
 .list tr:hover .row-actions { opacity: 1; }
 .row-actions button { margin-left: 0.2rem; }
-/* Text view: dense name + cost rows in CSS columns, so a whole deck fits on a laptop screen without scrolling. */
-.text-cols { column-width: calc(18.5rem * var(--scale, 1)); column-gap: 2rem; column-rule: 1px solid var(--line); padding: 0 1.25rem 0.8rem; }
+/* Text view: dense name + cost rows in balanced columns (TextColumns), so a whole deck fits on a laptop screen. */
+/* Sized from the browser's default font size (`medium`), not the app's pinned root size; same look at the 16px default. */
+.text-cols { display: grid; column-gap: 2rem; padding: 0 1.25rem 0.8rem; align-items: start; font-size: medium; }
+.text-col { min-width: 0; }
+/* Divider centered in the 2rem gap: 1rem of space on either side of it. */
+.text-col + .text-col { border-left: 1px solid var(--line); padding-left: 1rem; margin-left: -1rem; }
 .board-split .text-cols { padding-top: 0.2rem; }
-/* Each category stays whole in one column: columns break only between groups. */
-.text-group { padding-bottom: 2.2rem; break-inside: avoid; }
-.text-group h4 { margin: 0 0 0.45rem; padding-top: 0.5rem; }
+/* Each category stays whole in one column. */
+.text-group { padding-bottom: 2.2rem; }
+.text-group h4 { margin: 0 0 0.45rem; padding-top: 0.5rem; font-size: 0.92em; } /* 1.05rem at the 16px default */
 .text-group h4::after { content: ""; flex: 1; height: 1px; background: linear-gradient(90deg, var(--line-2), transparent); }
 .text-row {
   display: flex; align-items: center; gap: 0.4rem; padding: 0.22rem 0.4rem; margin: 0 -0.4rem; border-radius: 4px;
-  font-size: calc(15px * var(--scale, 1)); line-height: 1.35; cursor: pointer; break-inside: avoid;
+  font-size: calc(0.9375em * var(--scale, 1)); line-height: 1.35; cursor: pointer; break-inside: avoid;
 }
 .text-row:hover, .text-row.active { background: var(--bg-2); }
 .text-row.active { box-shadow: inset 2px 0 0 var(--accent); }
-.text-row .qty { flex: none; min-width: 1.1em; color: var(--muted); font-variant-numeric: tabular-nums; }
+/* Count right-aligned in its slot and tucked against the name (the row's gap is 0.4rem; this leaves ~0.25em). */
+.text-row .qty { flex: none; min-width: 1.1em; text-align: right; margin-right: calc(0.25em - 0.4rem); color: var(--muted); font-variant-numeric: tabular-nums; }
 .text-row .name { flex: 1; min-width: 0; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .text-row .mana-cost { flex: none; }
 
