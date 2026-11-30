@@ -51,6 +51,12 @@ export const api = {
   importText: (b: { text: string; name: string; format?: string; source_url?: string; commanders?: string[] }) =>
     post<{ slug: string }>("/api/decks/import-text", b),
   importUrl: (b: { url: string; name?: string }) => post<{ slug: string }>("/api/decks/import-url", b),
+  setCover: (slug: string, cover: { card?: string; url?: string } | null) => put<unknown>(`/api/decks/${slug}/cover`, cover ?? {}),
+  uploadCover: async (slug: string, file: File) => {
+    const res = await fetch(`/api/decks/${slug}/cover/upload`, { method: "POST", headers: { "Content-Type": file.type }, body: file });
+    if (!res.ok) throw new ApiError(res.status, ((await res.json().catch(() => ({}))) as { message?: string }).message || `HTTP ${res.status}`);
+    return res.json();
+  },
   deleteDeck: (slug: string) => req<{ deleted: string }>(`/api/decks/${slug}`, { method: "DELETE" }),
   patchDeck: (slug: string, b: { name?: string; notes?: string; commanders?: string[]; format?: string }) => patch<unknown>(`/api/decks/${slug}`, b),
   deckText: (slug: string, maybe = true, tags = false) => req<string>(`/api/decks/${slug}/text?maybe=${maybe}&tags=${tags}`),

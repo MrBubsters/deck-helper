@@ -91,6 +91,22 @@ export function createApp(agent = new Agent()) {
     if ("commanders" in b) out = { ...out, ...(await svc.setCommanders(slug, b.commanders)) };
     return c.json(out);
   });
+  // Cover art: JSON {card} | {url} | {} (default); raw image body to upload; GET serves an uploaded image.
+  app.put("/api/decks/:slug/cover", async (c) => {
+    const b = await body(c);
+    return c.json(await svc.setCover(c.req.param("slug"), b.card || b.url ? { card: b.card, url: b.url } : null));
+  });
+  app.post("/api/decks/:slug/cover/upload", async (c) => {
+    const len = Number(c.req.header("content-length") ?? 0);
+    if (len > svc.COVER_MAX_BYTES) throw new BadRequest("Cover image is larger than 8 MB");
+    const bytes = new Uint8Array(await c.req.arrayBuffer());
+    return c.json(svc.uploadCover(c.req.param("slug"), bytes, c.req.header("content-type") ?? ""));
+  });
+  app.get("/api/decks/:slug/cover", (c) => {
+    const f = svc.coverFile(c.req.param("slug"));
+    if (!f) return c.json({ error: "not_found", message: "No uploaded cover" }, 404);
+    return c.body(f.bytes, 200, { "Content-Type": f.type, "X-Content-Type-Options": "nosniff", "Cache-Control": "private, max-age=31536000, immutable" });
+  });
   app.get("/api/decks/:slug/text", (c) =>
     c.text(svc.deckText(c.req.param("slug"), { include_maybe: bool(c.req.query("maybe"), true), tags: bool(c.req.query("tags"), false) })));
   app.get("/api/decks/:slug/combos", async (c) => c.json(await svc.combos(c.req.param("slug"), int(c.req.query("almost_limit"), 40))));

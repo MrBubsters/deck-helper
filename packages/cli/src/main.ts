@@ -204,6 +204,20 @@ const TOP: Record<string, Command | Group> = {
         options: { src: { type: "string", choices: BOARD, default: "maybeboard" }, dst: { type: "string", choices: BOARD, default: "mainboard" }, reason: { type: "string" } },
         run: (a) => emit(svc.moveCards(a.deck, names(a.cards), { src: a.src, dst: a.dst, reason: a.reason })),
       },
+      cover: {
+        help: "Set the deck's cover art: --card <name in deck> | --url <image> | --file <png/jpg/webp/gif> | --clear",
+        positionals: [{ name: "deck" }],
+        options: { card: { type: "string" }, url: { type: "string" }, file: { type: "string" }, clear: { type: "boolean" } },
+        async run(a) {
+          if (a.file) {
+            const ext = a.file.toLowerCase().split(".").pop() ?? "";
+            const type = ({ png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", webp: "image/webp", gif: "image/gif" } as Record<string, string>)[ext] ?? "";
+            return emit(svc.uploadCover(a.deck, readFileSync(a.file), type));
+          }
+          if (!a.card && !a.url && !a.clear) throw new Error("Give --card, --url, --file or --clear");
+          emit(await svc.setCover(a.deck, a.clear ? null : { card: a.card, url: a.url }));
+        },
+      },
       formats: { help: "Formats a deck can use", run: () => emit(svc.listFormats()) },
       format: {
         help: "Change a deck's format (leaving a commander format moves commanders into the main deck)",

@@ -277,7 +277,8 @@ input[type="checkbox"] { accent-color: var(--accent); width: 15px; height: 15px;
 .pillar p { margin: 0; color: var(--muted); line-height: 1.5; font-size: 0.9rem; }
 
 /* ---------- deck header ---------- */
-.deck-header { position: relative; overflow: hidden; background: var(--bg-2); }
+.deck-header { position: relative; background: var(--bg-2); z-index: 6; }
+.deck-header-clip { position: absolute; inset: 0; overflow: hidden; }
 .deck-header-art {
   position: absolute; inset: 0; background-size: cover; background-position: center 28%;
   filter: saturate(1.05); transform: scale(1.04);
@@ -665,3 +666,14 @@ textarea { font-family: var(--font-body); }
   background: rgba(15, 16, 19, 0.5); border: 1px solid var(--line-2); border-radius: 6px; padding: 0.05rem 0.3rem; cursor: pointer;
 }
 .format-select:hover { border-color: var(--accent); }
+
+/* ---------- cover art picker ---------- */
+.cover-anchor { position: absolute; top: 0.7rem; right: 0.9rem; z-index: 4; }
+.cover-btn { background: rgba(15, 16, 19, 0.6); opacity: 0.55; transition: opacity 0.15s; }
+.deck-header:hover .cover-btn, .cover-btn:focus-visible { opacity: 1; }
+.cover-picker {
+  position: absolute; right: 0; top: calc(100% + 0.4rem); width: min(380px, 90vw); display: flex; flex-direction: column; gap: 0.55rem;
+  padding: 0.85rem; border-radius: var(--radius); background: var(--bg-2); border: 1px solid var(--line-2); box-shadow: var(--shadow-2);
+}
+.cover-picker.over { border-color: var(--accent); }
+.cover-picker input { min-width: 0; }

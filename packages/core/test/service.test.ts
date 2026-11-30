@@ -4,6 +4,8 @@ import { BadRequest, NotFound, TOOLS, callTool, service as svc, validate, schema
 import { deckColors, roles, primaryType } from "../src/analysis.ts";
 import { copyLimit, formatRules, normalizeFormat } from "../src/formats.ts";
 import { score } from "../src/recommend.ts";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
 import { isolate, mockFetch } from "./helpers.ts";
 
 /** A fake Scryfall: every name resolves to a plausible card except "Not a card"; Spellbook/Archidekt canned. */
@@ -246,6 +248,30 @@ describe("analysis + scoring", () => {
     assert.equal(d.commander_art, "art:Skullclamp"); // most-played nonland card
   });
 
+  test("cover art: card, url, upload, reset, delete", async () => {
+    svc.importText("Deck\n4 Skullclamp\n56 Mountain\n", "Cov", { format: "standard", force: true });
+    await assert.rejects(svc.setCover("cov", { card: "Sol Ring" }), BadRequest); // not in the deck
+    await svc.setCover("cov", { card: "Skullclamp" });
+    assert.equal((await svc.listDecks()).find((x) => x.slug === "cov")!.commander_art, "art:Skullclamp");
+    await assert.rejects(svc.setCover("cov", { url: "javascript:alert(1)" }), BadRequest);
+    assert.deepEqual((await svc.setCover("cov", { url: "https://example.com/a.png" })).cover, { url: "https://example.com/a.png" });
+    const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]);
+    assert.throws(() => svc.uploadCover("cov", png, "image/svg+xml"), BadRequest);
+    assert.throws(() => svc.uploadCover("cov", new Uint8Array(12), "image/png"), BadRequest); // contents aren't a PNG
+    const { cover } = svc.uploadCover("cov", png, "image/png");
+    assert.ok("upload" in cover! && cover.upload.endsWith(".png"));
+    assert.deepEqual(svc.coverFile("cov")?.bytes, png);
+    const file = join(process.env.DECKHELPER_DECKS_DIR!, "covers", (cover as { upload: string }).upload);
+    assert.ok(existsSync(file));
+    await svc.setCover("cov", null); // reset removes the uploaded file
+    assert.ok(!existsSync(file));
+    assert.equal(svc.coverFile("cov"), null);
+    svc.uploadCover("cov", png, "image/png");
+    const again = (await svc.getDeck("cov")).cover as { upload: string };
+    svc.deleteDeck("cov"); // deleting the deck removes its upload too
+    assert.ok(!existsSync(join(process.env.DECKHELPER_DECKS_DIR!, "covers", again.upload)));
+  });
+
   test("analyze: vintage restricted list", async () => {
     svc.importText("Deck\n2 Sol Ring\n58 Mountain\n", "Vin", { force: true });
     svc.setFormat("vin", "vintage");
@@ -282,9 +308,9 @@ describe("analysis + scoring", () => {
 });
 
 describe("tool registry", () => {
-  test("32 tools, unique names, valid object schemas", () => {
-    assert.equal(TOOLS.length, 32);
-    assert.equal(new Set(TOOLS.map((t) => t.name)).size, 32);
+  test("33 tools, unique names, valid object schemas", () => {
+    assert.equal(TOOLS.length, 33);
+    assert.equal(new Set(TOOLS.map((t) => t.name)).size, 33);
     for (const t of TOOLS) {
       assert.equal(t.inputSchema.type, "object", t.name);
       assert.ok(t.description.length > 20, t.name);

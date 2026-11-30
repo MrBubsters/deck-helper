@@ -4,10 +4,13 @@
  * surface; front ends are thin wrappers.
  */
 
-import { existsSync, unlinkSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { randomBytes } from "node:crypto";
+import { join } from "node:path";
+import { config } from "./config.ts";
 import * as analysis from "./analysis.ts";
 import * as archidekt from "./archidekt.ts";
-import { BOARDS, type Board, type Block, Deck, type DeckFile, DeckNotFound, diffBoards } from "./deck.ts";
+import { BOARDS, type Board, type Block, type Cover, Deck, type DeckFile, DeckNotFound, diffBoards } from "./deck.ts";
 import * as edhrec from "./edhrec.ts";
 import { HttpError } from "./http.ts";
 import * as moxfield from "./moxfield.ts";
@@ -77,7 +80,7 @@ export async function listDecks() {
     const mainboard = rules.commander ? {} : (Deck.load(d.slug).boards.mainboard ?? {});
     return { d, rules, mainboard };
   });
-  const wanted = new Set(decks.flatMap(({ d, mainboard }) => [...d.commanders, ...Object.keys(mainboard)]));
+  const wanted = new Set(decks.flatMap(({ d, mainboard }) => [...d.commanders, ...Object.keys(mainboard), ...(d.cover && "card" in d.cover ? [d.cover.card] : [])]));
   let found: Record<string, scryfall.CardSummary> = {};
   try {
     if (wanted.size) found = (await scryfall.collection(wanted)).found;
@@ -92,11 +95,13 @@ export async function listDecks() {
           .sort((a, b) => b[1] - a[1])
           .map(([n]) => found[n].images.art_crop)
           .find(Boolean);
+    const coverCard = d.cover && "card" in d.cover ? found[d.cover.card]?.images.art_crop : null;
     return {
       ...d,
       format_label: rules.label,
       deck_size: rules.size,
-      commander_art: art ?? null,
+      /** Default or chosen-card art; the UI shows `cover` url/upload instead when set. */
+      commander_art: coverCard ?? art ?? null,
       color_identity: analysis.deckColors({ format: d.format, commanders: d.commanders, boards: { mainboard } }, found),
     };
   });
@@ -198,8 +203,78 @@ export async function importUrl(url: string, opts: { name?: string; slug?: strin
 
 export function deleteDeck(ref: string) {
   const d = load(ref);
+  removeUpload(d);
   unlinkSync(d.path);
   return { deleted: d.slug };
+}
+
+// ---------------- cover art ----------------
+
+const COVER_TYPES: Record<string, { ext: string; magic: (b: Uint8Array) => boolean }> = {
+  "image/png": { ext: "png", magic: (b) => b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47 },
+  "image/jpeg": { ext: "jpg", magic: (b) => b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff },
+  "image/webp": { ext: "webp", magic: (b) => String.fromCharCode(...b.slice(0, 4)) === "RIFF" && String.fromCharCode(...b.slice(8, 12)) === "WEBP" },
+  "image/gif": { ext: "gif", magic: (b) => String.fromCharCode(...b.slice(0, 4)) === "GIF8" },
+};
+export const COVER_MAX_BYTES = 8 * 1024 * 1024;
+const coversDir = () => join(config.decksDir, "covers");
+
+function removeUpload(d: Deck) {
+  if (d.cover && "upload" in d.cover) {
+    try { unlinkSync(join(coversDir(), d.cover.upload)); } catch { /* already gone */ }
+  }
+}
+
+/** Choose the deck's cover: a card's art (`card`, any card in the deck), an image `url`, or null for the default. */
+export async function setCover(ref: string, cover: { card?: string | null; url?: string | null } | null) {
+  const d = load(ref);
+  let next: Cover | null = null;
+  if (cover?.card) {
+    const { found, missing } = await scryfall.collection([cover.card]);
+    if (missing.length) throw new BadRequest(`Unknown card name: ${cover.card}`);
+    const name = found[cover.card].name;
+    if (!d.allNames().has(name)) throw new BadRequest(`${name} is not in this deck`);
+    next = { card: name };
+  } else if (cover?.url) {
+    let u: URL;
+    try { u = new URL(cover.url); } catch { throw new BadRequest("Cover URL is not a valid URL"); }
+    if (u.protocol !== "https:" && u.protocol !== "http:") throw new BadRequest("Cover URL must be http(s)");
+    next = { url: u.toString() };
+  }
+  removeUpload(d);
+  d.cover = next;
+  d.log("cover", [], "all", next ? ("card" in next ? `cover: ${next.card}` : "cover: image link") : "cover: default");
+  d.save();
+  return { cover: d.cover };
+}
+
+/** Store an uploaded cover image (PNG, JPEG, WebP or GIF; checked by content, max 8 MB) and make it the cover. */
+export function uploadCover(ref: string, bytes: Uint8Array, contentType: string) {
+  const d = load(ref);
+  const type = COVER_TYPES[contentType.split(";")[0].trim().toLowerCase()];
+  if (!type) throw new BadRequest("Cover must be a PNG, JPEG, WebP or GIF image");
+  if (bytes.length > COVER_MAX_BYTES) throw new BadRequest("Cover image is larger than 8 MB");
+  if (bytes.length < 12 || !type.magic(bytes)) throw new BadRequest("File contents don't match the image type");
+  mkdirSync(coversDir(), { recursive: true });
+  const file = `${d.slug}-${randomBytes(4).toString("hex")}.${type.ext}`; // new name per upload busts browser caches
+  writeFileSync(join(coversDir(), file), bytes);
+  removeUpload(d);
+  d.cover = { upload: file };
+  d.log("cover", [], "all", "cover: uploaded image");
+  d.save();
+  return { cover: d.cover };
+}
+
+/** The uploaded cover image for serving, or null when the deck has none. */
+export function coverFile(ref: string): { bytes: Uint8Array<ArrayBuffer>; type: string } | null {
+  const d = load(ref);
+  if (!d.cover || !("upload" in d.cover)) return null;
+  const file = d.cover.upload;
+  if (!/^[\w.-]+$/.test(file)) return null; // never follow a path out of the covers dir
+  const entry = Object.entries(COVER_TYPES).find(([, t]) => file.endsWith(`.${t.ext}`));
+  const path = join(coversDir(), file);
+  if (!entry || !existsSync(path)) return null;
+  return { bytes: new Uint8Array(readFileSync(path)), type: entry[0] };
 }
 
 export function renameDeck(ref: string, name: string) {

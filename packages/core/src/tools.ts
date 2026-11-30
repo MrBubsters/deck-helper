@@ -131,6 +131,12 @@ export const TOOLS: Tool[] = [
     run: (a) => svc.setFormat(a.deck, a.format),
   }),
   tool({
+    name: "set_cover", title: "Set cover art", mutates: true,
+    description: "Choose the deck's cover art (sidebar thumbnail and header banner): `card` uses that card's art (it must be in the deck), `url` links an image, neither resets to the default (commander art, or the most-played nonland card).",
+    inputSchema: s.object({ deck, card: s.string("Card in the deck whose art to use."), url: s.string("http(s) image URL.") }, ["deck"]),
+    run: (a) => svc.setCover(a.deck, a.card || a.url ? { card: a.card, url: a.url } : null),
+  }),
+  tool({
     name: "set_notes", title: "Set the plan", mutates: true, network: false,
     description: "Set or append to the deck's notes: its plan, win conditions, constraints. Agents read this before suggesting.",
     inputSchema: s.object({ deck, text: s.string("Notes text."), append: s.boolean("Append instead of replacing.", { default: false }) }, ["deck", "text"]),
