@@ -8,7 +8,7 @@ import { extname, join, normalize, resolve } from "node:path";
 import { Hono, type Context } from "hono";
 import { streamSSE } from "hono/streaming";
 import { BadRequest, HttpError, NotFound, paths, service as svc } from "@deck-helper/core";
-import { Agent, defaultModel } from "./agent.ts";
+import { Agent, SCAN_MAX_BYTES, SCAN_MEDIA_TYPES, ScanError, defaultModel, type ScanMediaType } from "./agent.ts";
 
 export const DIST = resolve(import.meta.dirname, "../dist");
 
@@ -42,6 +42,7 @@ export function createApp(agent = new Agent()) {
   app.onError((e, c) => {
     if (e instanceof NotFound) return c.json({ error: "not_found", message: e.message }, 404);
     if (e instanceof BadRequest) return c.json({ error: "bad_request", message: e.message }, 400);
+    if (e instanceof ScanError) return c.json({ error: "scan_failed", message: e.message }, 502);
     if (e instanceof HttpError) return c.json({ error: "upstream_http", status: e.status, url: e.url }, 502);
     console.error(e);
     return c.json({ error: "internal", message: "Internal error (see the server log)" }, 500);
@@ -141,6 +142,12 @@ export function createApp(agent = new Agent()) {
     need(b, "name", "qty");
     return c.json(await svc.setQuantity(c.req.param("slug"), b.name, Number(b.qty), { board: b.board ?? "mainboard", reason: b.reason ?? "" }));
   });
+  app.post("/api/decks/:slug/compare", async (c) => {
+    const b = await body(c);
+    need(b, "cards");
+    if (typeof b.cards !== "object" || Array.isArray(b.cards)) throw new BadRequest("'cards' must be an object of card name -> quantity");
+    return c.json(svc.comparePhysical(c.req.param("slug"), b.cards));
+  });
   app.get("/api/decks/:slug/manabase", async (c) => {
     const fm = c.req.query("free_mulligan");
     return c.json(await svc.manabase(c.req.param("slug"), {
@@ -198,6 +205,20 @@ export function createApp(agent = new Agent()) {
     return streamSSE(c, async (stream) => {
       for await (const ev of agent.chat(sid, text, b.model)) await stream.writeSSE({ data: JSON.stringify(ev) });
     });
+  });
+
+  // ---------------- photo scan ----------------
+  // One photo per request (a base64 data URL); the answer is the Scryfall-checked cards seen in it.
+  app.post("/api/scan", async (c) => {
+    const st = await agent.status();
+    if (!st.available) return c.json({ error: "agent_unavailable", message: `${st.reason ?? "Claude is unavailable."} ${st.hint ?? ""}`.trim() }, 503);
+    const b = await body(c);
+    need(b, "image");
+    const m = /^data:([a-z/+.-]+);base64,([A-Za-z0-9+/=]+)$/.exec(String(b.image));
+    if (!m) throw new BadRequest("'image' must be a base64 data URL");
+    if (!(SCAN_MEDIA_TYPES as readonly string[]).includes(m[1])) throw new BadRequest(`Unsupported image type ${m[1]} (use JPEG, PNG, WebP or GIF)`);
+    if (m[2].length * 0.75 > SCAN_MAX_BYTES) throw new BadRequest("Image is larger than 5 MB");
+    return c.json(await agent.scan({ media_type: m[1] as ScanMediaType, data: m[2] }, b.model));
   });
 
   // ---------------- UI (built React app) ----------------

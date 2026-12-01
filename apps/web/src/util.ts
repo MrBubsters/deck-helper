@@ -38,6 +38,33 @@ export function debounce<A extends unknown[]>(fn: (...a: A) => void, ms: number)
   };
 }
 
+/** Long edge photos are downscaled to before upload: enough to read card titles, small enough to send quickly. */
+const PHOTO_MAX_EDGE = 2400;
+
+/** Decode a photo (respecting its EXIF rotation), shrink it and return a JPEG data URL. */
+export async function photoDataUrl(file: File): Promise<string> {
+  const bmp = await createImageBitmap(file, { imageOrientation: "from-image" });
+  const k = Math.min(1, PHOTO_MAX_EDGE / Math.max(bmp.width, bmp.height));
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.round(bmp.width * k);
+  canvas.height = Math.round(bmp.height * k);
+  canvas.getContext("2d")!.drawImage(bmp, 0, 0, canvas.width, canvas.height);
+  bmp.close();
+  return canvas.toDataURL("image/jpeg", 0.88);
+}
+
+/** Add cards to a plain-text decklist ("1 Sol Ring" lines): bumps the count of a line that already names the card, else appends one. */
+export function addToDecklist(text: string, cards: { name: string; qty: number }[]): string {
+  const lines = text.split("\n");
+  while (lines.length && !lines[lines.length - 1].trim()) lines.pop();
+  for (const c of cards) {
+    const i = lines.findIndex((l) => l.trim().replace(/^\d+x?\s+/i, "").toLowerCase() === c.name.toLowerCase());
+    if (i >= 0) lines[i] = `${(Number(/^\s*(\d+)/.exec(lines[i])?.[1]) || 1) + c.qty} ${c.name}`;
+    else lines.push(`${c.qty} ${c.name}`);
+  }
+  return lines.join("\n");
+}
+
 type CoverLike = { slug: string; cover?: { card: string } | { url: string } | { upload: string } | null };
 
 /**

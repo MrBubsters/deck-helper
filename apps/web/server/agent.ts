@@ -11,7 +11,7 @@
  */
 
 import Anthropic from "@anthropic-ai/sdk";
-import { BadRequest, NotFound, TOOLS, TOOLS_BY_NAME, callTool, config, service } from "@deck-helper/core";
+import { BadRequest, NotFound, TOOLS, TOOLS_BY_NAME, callTool, config, scryfall, service, type CardSummary } from "@deck-helper/core";
 
 export interface AgentModel {
   id: string;
@@ -67,6 +67,56 @@ goal feeding the overall strategy (like Moxfield tags). When asked to suggest bl
   overview: each block with its count, the cards doing the most double duty, and thin blocks worth shoring up.
 - Keep the user's existing accepted blocks; extend or refine them with edit_block only when asked.
 `;
+
+/** Photo scanning: what Claude is asked to read off a picture of cards, and the shape it answers in. */
+export const SCAN_PROMPT = `This photo shows Magic: The Gathering cards laid out (possibly overlapping, fanned, rotated or in sleeves).
+List every card you can see.
+
+- Read the card's name from its title bar and give the exact English card name. For a double-faced or split
+  card give the name you can see.
+- Count copies: if the same card appears three times, report it once with qty 3. Basic lands are usually duplicated.
+- If a title is partly hidden, glared or blurry but the art, type line and rules text let you identify the card,
+  give your best identification and set certain to false. Never invent a card to fill a gap.
+- Cards you can see but cannot identify at all go in the unreadable count, not in the list.
+- Ignore tokens, emblems, dice, playmats and anything that is not a Magic card. A photo with no cards is an empty list.`;
+
+const SCAN_SCHEMA = {
+  type: "object",
+  properties: {
+    cards: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: { name: { type: "string" }, qty: { type: "integer" }, certain: { type: "boolean" } },
+        required: ["name", "qty", "certain"],
+        additionalProperties: false,
+      },
+    },
+    unreadable: { type: "integer" },
+  },
+  required: ["cards", "unreadable"],
+  additionalProperties: false,
+};
+
+export const SCAN_MEDIA_TYPES = ["image/jpeg", "image/png", "image/webp", "image/gif"] as const;
+export type ScanMediaType = (typeof SCAN_MEDIA_TYPES)[number];
+/** The API takes images up to 5 MB; the browser downscales photos well below this before sending. */
+export const SCAN_MAX_BYTES = 5 * 1024 * 1024;
+
+export interface ScanResult {
+  /** Cards recognised and confirmed on Scryfall, merged by canonical name. */
+  cards: { name: string; qty: number; certain: boolean; read_as: string; card: CardSummary }[];
+  /** Names Claude read that Scryfall does not know (fix the spelling by hand). */
+  not_found: { read_as: string; qty: number }[];
+  /** Cards visible in the photo that could not be identified. */
+  unreadable: number;
+  model: string;
+}
+
+/** A scan that failed for a reason worth showing the user (refusal, cut-off answer, API trouble). */
+export class ScanError extends Error {
+  override name = "ScanError";
+}
 
 export type AgentEvent =
   | { type: "text"; text: string }
@@ -171,6 +221,67 @@ export class Agent {
     const spec = models().find((m) => m.id === id);
     if (!spec) throw new BadRequest(`Unknown model '${id}'`);
     return spec.fallbacks ? { model: id, betas: ["server-side-fallback-2026-07-01"], fallbacks: "default" } : { model: id };
+  }
+
+  /**
+   * Read the cards in one photo: Claude lists the names it sees (structured output), then every name is
+   * checked against Scryfall so only real cards come back.
+   */
+  async scan(image: { media_type: ScanMediaType; data: string }, model?: string | null): Promise<ScanResult> {
+    const params = Agent.modelParams(model || defaultModel());
+    let final: Anthropic.Beta.Messages.BetaMessage;
+    try {
+      final = await this.api().beta.messages.stream({
+        ...params,
+        max_tokens: 16000,
+        thinking: { type: "adaptive" },
+        output_config: { effort: effort(), format: { type: "json_schema", schema: SCAN_SCHEMA } },
+        messages: [{
+          role: "user",
+          content: [
+            { type: "image", source: { type: "base64", media_type: image.media_type, data: image.data } },
+            { type: "text", text: SCAN_PROMPT },
+          ],
+        }],
+      }).finalMessage();
+    } catch (e) {
+      if (e instanceof Anthropic.RateLimitError) throw new ScanError(`Rate limited by the API (${e.message}). Try again shortly.`);
+      if (e instanceof Anthropic.APIConnectionError) throw new ScanError("Could not reach the Claude API (network).");
+      if (e instanceof Anthropic.APIError) throw new ScanError(`API error ${e.status ?? ""}: ${e.message}`);
+      throw e;
+    }
+    if (final.stop_reason === "refusal") throw new ScanError("The model declined to read this photo.");
+    if (final.stop_reason === "max_tokens") throw new ScanError("The answer was cut off (too many cards in one photo?). Try fewer cards per photo.");
+    const text = final.content.filter((b): b is Anthropic.Beta.Messages.BetaTextBlock => b.type === "text").map((b) => b.text).join("");
+    let read: { cards: { name: string; qty: number; certain: boolean }[]; unreadable: number };
+    try {
+      read = JSON.parse(text);
+    } catch {
+      throw new ScanError("The model's answer could not be read. Try the photo again.");
+    }
+
+    const seen = (read.cards ?? []).filter((c) => c && typeof c.name === "string" && c.name.trim()).map((c) => ({ ...c, name: c.name.trim(), qty: Math.max(1, Math.floor(Number(c.qty)) || 1) }));
+    const { found } = await scryfall.collection(new Set(seen.map((c) => c.name)));
+    const cards = new Map<string, ScanResult["cards"][number]>();
+    const notFound = new Map<string, number>();
+    for (const c of seen) {
+      const card = found[c.name];
+      if (!card) {
+        notFound.set(c.name, (notFound.get(c.name) ?? 0) + c.qty);
+        continue;
+      }
+      const hit = cards.get(card.name);
+      if (hit) {
+        hit.qty += c.qty;
+        hit.certain &&= c.certain !== false;
+      } else cards.set(card.name, { name: card.name, qty: c.qty, certain: c.certain !== false, read_as: c.name, card });
+    }
+    return {
+      cards: [...cards.values()],
+      not_found: [...notFound].map(([read_as, qty]) => ({ read_as, qty })),
+      unreadable: Math.max(0, Math.floor(Number(read.unreadable)) || 0),
+      model: final.model,
+    };
   }
 
   /** Run one user turn: yields events until Claude is done (or an error stops it). */

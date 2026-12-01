@@ -42,6 +42,23 @@ export interface MutationResult {
   count: number;
 }
 
+export interface ScanResult {
+  cards: { name: string; qty: number; certain: boolean; read_as: string; card: Card }[];
+  not_found: { read_as: string; qty: number }[];
+  unreadable: number;
+  model: string;
+}
+
+export interface CompareResult {
+  slug: string;
+  expected_count: number;
+  physical_count: number;
+  matched: number;
+  in_sync: boolean;
+  missing: { name: string; expected: number; physical: number }[];
+  extra: { name: string; expected: number; physical: number; board: Board | null }[];
+}
+
 export const api = {
   listDecks: () => req<{ decks: DeckSummary[] }>("/api/decks").then((r) => r.decks),
   getDeck: (slug: string) => req<Deck>(`/api/decks/${encodeURIComponent(slug)}?cards=true&history=20`),
@@ -77,6 +94,9 @@ export const api = {
   setQty: (slug: string, name: string, qty: number, board: Board, reason = "") =>
     put<MutationResult>(`/api/decks/${slug}/cards/qty`, { name, qty, board, reason }),
 
+  /** Read the cards in one photo (a base64 data URL). */
+  scan: (image: string) => post<ScanResult>("/api/scan", { image }),
+  comparePhysical: (slug: string, cards: Record<string, number>) => post<CompareResult>(`/api/decks/${slug}/compare`, { cards }),
   manabase: (slug: string) => req<ManabaseResult>(`/api/decks/${slug}/manabase`),
   setManabaseSettings: (slug: string, b: ManabaseSettings & { clear?: boolean }) => put<{ manabase: ManabaseSettings | null }>(`/api/decks/${slug}/manabase-settings`, b),
   analyze: (slug: string) => req<Analysis>(`/api/decks/${slug}/analyze?role_cards=true`),

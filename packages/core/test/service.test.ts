@@ -37,6 +37,24 @@ describe("deck operations", () => {
     await svc.createDeck("Svc Test", { commanders: ["Krenko, Mob Boss"], notes: "goblins go wide", force: true });
   });
 
+  test("comparePhysical reports missing and extra cards", async () => {
+    await svc.addCards("svc-test", ["Skullclamp", "Sol Ring", "Mountain", "Mountain"]);
+    await svc.addCards("svc-test", ["Goblin Bombardment"], { board: "maybeboard" });
+    const same = svc.comparePhysical("svc-test", { "krenko, mob boss": 1, Skullclamp: 1, "Sol Ring": 1, Mountain: 2 });
+    assert.equal(same.in_sync, true);
+    assert.equal(same.matched, 5);
+    const r = svc.comparePhysical("svc-test", { "Krenko, Mob Boss": 1, Skullclamp: 1, Mountain: 3, "Goblin Bombardment": 1, "Lightning Bolt": 1 });
+    assert.equal(r.in_sync, false);
+    assert.deepEqual(r.missing, [{ name: "Sol Ring", expected: 1, physical: 0 }]);
+    assert.deepEqual(r.extra, [
+      { name: "Goblin Bombardment", expected: 0, physical: 1, board: "maybeboard" },
+      { name: "Lightning Bolt", expected: 0, physical: 1, board: null },
+      { name: "Mountain", expected: 2, physical: 3, board: null },
+    ]);
+    assert.equal(r.expected_count, 5);
+    assert.equal(r.physical_count, 7);
+  });
+
   test("add / remove / move with history", async () => {
     const r = await svc.addCards("svc-test", ["Skullclamp", "Not a card"], { reason: "draw" });
     assert.deepEqual(r.added, ["Skullclamp"]);
