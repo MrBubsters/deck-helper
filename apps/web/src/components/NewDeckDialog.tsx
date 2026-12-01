@@ -1,10 +1,20 @@
-import { useEffect, useState } from "react";
-import { Mark } from "../brand";
-import { api } from "../api";
+import { useEffect, useRef, useState } from "react";
+import { Icon, Mark } from "../brand";
+import { agentApi, api } from "../api";
+import { addToDecklist, photoDataUrl } from "../util";
 import { useToast } from "./Toast";
 import CardNameInput from "./CardNameInput";
 
-type Mode = "new" | "url" | "text";
+type Mode = "new" | "url" | "text" | "photo";
+const MODE_LABEL: Record<Mode, string> = { new: "New deck", url: "Import URL", text: "Paste list", photo: "From photos" };
+
+interface Photo {
+  id: number;
+  url: string;
+  status: "reading" | "done" | "error";
+  count?: number;
+  error?: string;
+}
 
 export default function NewDeckDialog({ onClose, onCreated }: { onClose: () => void; onCreated: (slug: string) => void }) {
   const [mode, setMode] = useState<Mode>("new");
@@ -18,6 +28,49 @@ export default function NewDeckDialog({ onClose, onCreated }: { onClose: () => v
   const [sourceUrl, setSourceUrl] = useState("");
   const [busy, setBusy] = useState(false);
   const toast = useToast();
+
+  // Photo import: each photo is read by the server and its cards are added to the decklist text, which stays editable.
+  const [photos, setPhotos] = useState<Photo[]>([]);
+  const [unsure, setUnsure] = useState<string[]>([]);
+  const [notFound, setNotFound] = useState<string[]>([]);
+  const [unreadable, setUnreadable] = useState(0);
+  const [agentAvailable, setAgentAvailable] = useState(true);
+  const nextId = useRef(1);
+  const cameraInput = useRef<HTMLInputElement>(null);
+  const fileInput = useRef<HTMLInputElement>(null);
+  const urls = useRef<string[]>([]);
+  useEffect(() => () => urls.current.forEach((u) => URL.revokeObjectURL(u)), []);
+  useEffect(() => { agentApi.status().then((s) => setAgentAvailable(s.available)).catch(() => setAgentAvailable(false)); }, []);
+  const reading = photos.some((p) => p.status === "reading");
+
+  const addFiles = (files: FileList | null) => {
+    for (const file of Array.from(files ?? [])) {
+      const id = nextId.current++;
+      const url = URL.createObjectURL(file);
+      urls.current.push(url);
+      setPhotos((ps) => [...ps, { id, url, status: "reading" }]);
+      const settle = (patch: Partial<Photo>) => setPhotos((ps) => ps.map((p) => (p.id === id ? { ...p, ...patch } : p)));
+      photoDataUrl(file)
+        .catch(() => { throw new Error("This image could not be opened. Use a JPEG or PNG photo."); })
+        .then((image) => api.scan(image))
+        .then((r) => {
+          setText((t) => addToDecklist(t, r.cards));
+          setUnsure((u) => [...new Set([...u, ...r.cards.filter((c) => !c.certain).map((c) => c.name)])]);
+          setNotFound((n) => [...n, ...r.not_found.map((x) => (x.qty > 1 ? `${x.read_as} ×${x.qty}` : x.read_as))]);
+          setUnreadable((n) => n + r.unreadable);
+          settle({ status: "done", count: r.cards.reduce((n, c) => n + c.qty, 0) });
+        })
+        .catch((e: Error) => settle({ status: "error", error: e.message }));
+    }
+  };
+  const resetPhotos = () => {
+    setPhotos([]);
+    setUnsure([]);
+    setNotFound([]);
+    setUnreadable(0);
+    setText("");
+  };
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
     addEventListener("keydown", onKey);
@@ -37,7 +90,8 @@ export default function NewDeckDialog({ onClose, onCreated }: { onClose: () => v
         r = await api.importUrl({ url: url.trim(), name: name.trim() || undefined });
       } else {
         if (!name.trim()) throw new Error("Give the deck a name");
-        if (!text.trim()) throw new Error("Paste the decklist");
+        if (reading) throw new Error("Wait for the photos to finish reading");
+        if (!text.trim()) throw new Error(mode === "photo" ? "Add a photo of the cards first" : "Paste the decklist");
         r = await api.importText({
           text,
           name: name.trim(),
@@ -59,9 +113,9 @@ export default function NewDeckDialog({ onClose, onCreated }: { onClose: () => v
       <div className="modal" role="dialog" aria-modal="true" aria-label="New or imported deck" onClick={(e) => e.stopPropagation()}>
         <div className="modal-title"><Mark size={26} /> <span>Start a deck</span></div>
         <div className="tabs">
-          {(["new", "url", "text"] as Mode[]).map((m) => (
+          {(["new", "url", "text", "photo"] as Mode[]).map((m) => (
             <button key={m} className={`tab ${mode === m ? "active" : ""}`} onClick={() => setMode(m)}>
-              {m === "new" ? "New deck" : m === "url" ? "Import URL" : "Paste list"}
+              {MODE_LABEL[m]}
             </button>
           ))}
         </div>
@@ -111,10 +165,51 @@ export default function NewDeckDialog({ onClose, onCreated }: { onClose: () => v
           </>
         )}
 
-        {mode === "text" && (
+        {mode === "photo" && (
+          <>
+            <p className="muted small">
+              Lay the cards out so every title is visible (around 20 per photo reads best) and take or upload pictures. Each photo
+              adds to the list below, which you can correct before importing.
+            </p>
+            {!agentAvailable && (
+              <div className="banner warn">
+                Reading photos needs Claude API credentials, and the server has none. Set ANTHROPIC_API_KEY in the server's environment or its .env file, then restart it.
+              </div>
+            )}
+            <div className="row gap wrap">
+              <button className="btn primary" onClick={() => cameraInput.current?.click()}><Icon name="scan" size={15} /> Take photo</button>
+              <button className="btn" onClick={() => fileInput.current?.click()}><Icon name="publish" size={15} /> Upload images</button>
+              {photos.length > 0 && <button className="btn ghost" onClick={resetPhotos} disabled={reading || busy}>Start over</button>}
+            </div>
+            <input ref={cameraInput} type="file" accept="image/*" capture="environment" hidden onChange={(e) => { addFiles(e.target.files); e.target.value = ""; }} />
+            <input ref={fileInput} type="file" accept="image/*" multiple hidden onChange={(e) => { addFiles(e.target.files); e.target.value = ""; }} />
+            {photos.length > 0 && (
+              <div className="scan-photos">
+                {photos.map((p) => (
+                  <div key={p.id} className={`scan-photo ${p.status}`} title={p.error}>
+                    <img src={p.url} alt="" />
+                    <span className="scan-photo-status">
+                      {p.status === "reading" ? "Reading…" : p.status === "error" ? "Failed" : `${p.count} card${p.count === 1 ? "" : "s"}`}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+            {photos.filter((p) => p.status === "error").map((p) => (
+              <div key={p.id} className="banner warn">A photo could not be read: {p.error}</div>
+            ))}
+            {unsure.length > 0 && <div className="banner warn">Hard to read, please check: {unsure.join(", ")}.</div>}
+            {notFound.length > 0 && <div className="banner warn">Read but not recognised on Scryfall: {notFound.join(", ")}. Type the right name into the list.</div>}
+            {unreadable > 0 && (
+              <div className="banner warn">{unreadable} card{unreadable === 1 ? "" : "s"} could not be identified. Retake with the titles visible, or type them into the list.</div>
+            )}
+          </>
+        )}
+
+        {(mode === "text" || mode === "photo") && (
           <>
             <label>
-              Decklist
+              {mode === "photo" ? "Cards read (editable)" : "Decklist"}
               <textarea
                 rows={10}
                 value={text}
@@ -137,8 +232,8 @@ export default function NewDeckDialog({ onClose, onCreated }: { onClose: () => v
           <button className="btn" onClick={onClose} disabled={busy}>
             Cancel
           </button>
-          <button className="btn primary" onClick={submit} disabled={busy}>
-            {busy ? "Working…" : mode === "new" ? "Create" : "Import"}
+          <button className="btn primary" onClick={submit} disabled={busy || (mode === "photo" && reading)}>
+            {busy ? "Working…" : mode === "photo" && reading ? "Reading photos…" : mode === "new" ? "Create" : "Import"}
           </button>
         </div>
       </div>

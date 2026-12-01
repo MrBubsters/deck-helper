@@ -152,6 +152,47 @@ describe("API routes", () => {
   });
 });
 
+// ---------- photo scan ----------
+
+describe("photo scan", () => {
+  const png = "data:image/png;base64,iVBORw0KGgo=";
+
+  test("scan reads names with Claude and checks them on Scryfall", async () => {
+    const answer = { cards: [{ name: "Sol Ring", qty: 1, certain: true }, { name: "Mountain", qty: 2, certain: true }, { name: "Mountain", qty: 1, certain: false }, { name: "Not a card", qty: 1, certain: false }], unreadable: 2 };
+    const { client, calls } = fakeClaude([[{ type: "text", text: JSON.stringify(answer) }]]);
+    const res = await createApp(new Agent(() => client)).request("/api/scan", json("POST", { image: png }));
+    assert.equal(res.status, 200);
+    const r = await j(res);
+    assert.deepEqual(r.cards.map((c: any) => [c.name, c.qty, c.certain]), [["Sol Ring", 1, true], ["Mountain", 3, false]]);
+    assert.equal(r.cards[0].card.name, "Sol Ring");
+    assert.deepEqual(r.not_found, [{ read_as: "Not a card", qty: 1 }]);
+    assert.equal(r.unreadable, 2);
+    const content = calls[0].messages[0].content;
+    assert.deepEqual(content[0].source, { type: "base64", media_type: "image/png", data: "iVBORw0KGgo=" });
+    assert.equal(calls[0].output_config.format.type, "json_schema");
+    assert.equal(calls[0].tool_choice, undefined);
+  });
+
+  test("scan rejects bad input and reports an unreadable answer", async () => {
+    const app = createApp(new Agent(() => fakeClaude([[{ type: "text", text: "not json" }]]).client));
+    assert.equal((await app.request("/api/scan", json("POST", { image: "hello" }))).status, 400);
+    assert.equal((await app.request("/api/scan", json("POST", { image: "data:image/tiff;base64,AAAA" }))).status, 400);
+    const res = await app.request("/api/scan", json("POST", { image: png }));
+    assert.equal(res.status, 502);
+    assert.equal((await j(res)).error, "scan_failed");
+  });
+
+  test("compare endpoint", async () => {
+    const app = createApp(new Agent(() => fakeClaude([]).client));
+    await app.request("/api/decks", json("POST", { name: "Scan Deck", commanders: ["Krenko, Mob Boss"], force: true }));
+    await app.request("/api/decks/scan-deck/cards", json("POST", { names: ["Sol Ring", "Skullclamp"] }));
+    const r = await j(await app.request("/api/decks/scan-deck/compare", json("POST", { cards: { "Krenko, Mob Boss": 1, "Sol Ring": 1, "Lightning Bolt": 1 } })));
+    assert.deepEqual(r.missing.map((m: any) => m.name), ["Skullclamp"]);
+    assert.deepEqual(r.extra.map((m: any) => m.name), ["Lightning Bolt"]);
+    assert.equal((await app.request("/api/decks/scan-deck/compare", json("POST", { cards: [] }))).status, 400);
+  });
+});
+
 // ---------- agent ----------
 
 describe("agent", () => {

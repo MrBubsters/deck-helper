@@ -633,3 +633,34 @@ button, input, select, label, .btn, .tab, .seg, .tag, .chip, .chip-toggle, .eyeb
   font-family: var(--font-ui);
 }
 textarea { font-family: var(--font-body); }
+
+/* ---------- scan tab (photos of physical cards) ---------- */
+.scan-help { padding: 0 1.25rem; margin: 0 0 1rem; max-width: 70ch; }
+.scan-photos { display: flex; gap: 0.6rem; padding: 0 1.25rem 1rem; overflow-x: auto; }
+.scan-photo { position: relative; flex: 0 0 auto; width: 132px; height: 99px; border-radius: var(--radius-sm); overflow: hidden; border: 1px solid var(--line-2); background: var(--bg-3); }
+.scan-photo img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.scan-photo.reading img { opacity: 0.45; }
+.scan-photo.error { border-color: var(--bad); }
+.scan-photo-status { position: absolute; left: 0; right: 0; bottom: 0; padding: 0.2rem 0.4rem; font-size: 0.74rem; background: rgba(15, 16, 19, 0.78); color: var(--text-2); }
+.scan-photo.reading .scan-photo-status { color: var(--accent-2); }
+.scan-photo.error .scan-photo-status { color: var(--bad); }
+.scan-photo button { position: absolute; top: 4px; right: 4px; width: 24px; height: 24px; border-radius: 50%; border: 1px solid var(--line-2); background: rgba(15, 16, 19, 0.8); color: var(--text); cursor: pointer; line-height: 1; }
+.modal .scan-photos { padding: 0; }
+.modal .banner { margin: 0; }
+.scan-manual { display: flex; gap: 0.5rem; max-width: 520px; margin-bottom: 0.9rem; }
+.scan-manual .ac { flex: 1; }
+.scan .tile-actions { opacity: 1; }
+.scan-commit { position: sticky; bottom: 0; display: flex; align-items: center; justify-content: flex-end; gap: 0.75rem 1rem; flex-wrap: wrap; padding: 0.8rem 1.25rem; border-top: 1px solid var(--line); background: rgba(15, 16, 19, 0.94); backdrop-filter: blur(10px); z-index: 4; }
+.scan-compare .banner { margin: 0 0 1rem; }
+.scan-compare .panel { margin-bottom: 1rem; }
+.scan-compare .panel h3 { align-items: center; }
+.scan-compare .panel h3 .spacer { flex: 1; }
+.scan-compare .list .row-actions { opacity: 1; }
+.banner.ok { background: rgba(111, 207, 151, 0.08); border-color: rgba(111, 207, 151, 0.35); color: var(--ok); }
+@media (max-width: 720px) {
+  .scan-help, .scan-photos { padding-left: 0.8rem; padding-right: 0.8rem; }
+  .scan .toolbar .seg, .scan .toolbar .seg button { flex: 1; }
+  .scan .toolbar .row .btn { flex: 1; justify-content: center; padding-top: 0.7rem; padding-bottom: 0.7rem; }
+  .scan-commit { justify-content: stretch; padding: 0.7rem 0.8rem; }
+  .scan-commit .btn { flex: 1; }
+}

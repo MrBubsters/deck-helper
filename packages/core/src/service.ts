@@ -191,6 +191,57 @@ export function removeCards(ref: string, list: string[] | string, opts: { board?
   return { removed, not_in_board: missing, board: b, count: d.count() };
 }
 
+/** Match key for a card name: case-insensitive, and a double-faced card matches by its front face. */
+const nameKey = (n: string) => n.split(" // ")[0].trim().toLowerCase();
+
+/**
+ * Compare a deck list (commanders + mainboard) with the cards physically counted, e.g. from photos of the
+ * real deck. `physical` maps card name -> copies seen. Reports what the list expects but was not seen
+ * (`missing`), what was seen but is not in the list (`extra`, with the other board it sits in, if any),
+ * and how many copies agree.
+ */
+export function comparePhysical(ref: string, physical: Record<string, number>) {
+  const d = load(ref);
+  const expected = new Map<string, { name: string; qty: number }>();
+  const expect = (name: string, qty: number) => {
+    const e = expected.get(nameKey(name));
+    if (e) e.qty += qty;
+    else expected.set(nameKey(name), { name, qty });
+  };
+  for (const c of d.commanders) expect(c, 1);
+  for (const [n, q] of Object.entries(d.boards.mainboard)) expect(n, q);
+
+  const seen = new Map<string, { name: string; qty: number }>();
+  for (const [n, q] of Object.entries(physical ?? {})) {
+    const qty = Math.floor(Number(q));
+    if (!n.trim() || !(qty > 0)) continue;
+    const e = seen.get(nameKey(n));
+    if (e) e.qty += qty;
+    else seen.set(nameKey(n), { name: n.trim(), qty });
+  }
+
+  const otherBoard = (key: string): Board | null =>
+    BOARDS.find((b) => b !== "mainboard" && Object.keys(d.boards[b] ?? {}).some((n) => nameKey(n) === key)) ?? null;
+  const missing: { name: string; expected: number; physical: number }[] = [];
+  const extra: { name: string; expected: number; physical: number; board: Board | null }[] = [];
+  let matched = 0;
+  for (const [key, e] of expected) {
+    const have = seen.get(key)?.qty ?? 0;
+    matched += Math.min(have, e.qty);
+    if (have < e.qty) missing.push({ name: e.name, expected: e.qty, physical: have });
+  }
+  for (const [key, s] of seen) {
+    const want = expected.get(key);
+    if (s.qty > (want?.qty ?? 0)) extra.push({ name: want?.name ?? s.name, expected: want?.qty ?? 0, physical: s.qty, board: want ? null : otherBoard(key) });
+  }
+  const byName = (a: { name: string }, b: { name: string }) => a.name.localeCompare(b.name);
+  const total = (m: Map<string, { qty: number }>) => [...m.values()].reduce((n, e) => n + e.qty, 0);
+  return {
+    slug: d.slug, expected_count: total(expected), physical_count: total(seen), matched,
+    in_sync: !missing.length && !extra.length, missing: missing.sort(byName), extra: extra.sort(byName),
+  };
+}
+
 export function moveCards(ref: string, list: string[] | string, opts: { src?: string; dst?: string; reason?: string } = {}) {
   const d = load(ref);
   const src = board(opts.src ?? "maybeboard"), dst = board(opts.dst ?? "mainboard");
