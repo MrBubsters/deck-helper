@@ -5,7 +5,7 @@ import DeckView from "./components/DeckView";
 import NewDeckDialog from "./components/NewDeckDialog";
 import { ToastProvider, useToast } from "./components/Toast";
 import { CountRing, Icon, ManaPips, Mark, Wordmark, identityGradient } from "./brand";
-import { ago } from "./util";
+import { ago, coverImage } from "./util";
 
 function useHashSlug(): [string | null, (s: string | null) => void] {
   const read = () => {
@@ -27,7 +27,7 @@ function useHashSlug(): [string | null, (s: string | null) => void] {
 function DeckThumb({ d, size = 40 }: { d: DeckSummary; size?: number }) {
   return (
     <span className="deck-thumb" style={{ width: size, height: size }}>
-      {d.commander_art ? <img src={d.commander_art} alt="" loading="lazy" /> : <Mark size={size * 0.7} />}
+      {coverImage(d, d.commander_art) ? <img src={coverImage(d, d.commander_art)!} alt="" loading="lazy" /> : <Mark size={size * 0.7} />}
     </span>
   );
 }
@@ -58,14 +58,14 @@ function Welcome({ decks, onNew }: { decks: DeckSummary[]; onNew: () => void }) 
           <div className="shelf-grid">
             {recent.map((d) => (
               <a key={d.slug} className="shelf-card" href={`#/deck/${encodeURIComponent(d.slug)}`}>
-                <span className="shelf-art" style={d.commander_art ? { backgroundImage: `url(${d.commander_art})` } : undefined} />
+                <span className="shelf-art" style={coverImage(d, d.commander_art) ? { backgroundImage: `url("${coverImage(d, d.commander_art)!.replace(/"/g, "%22")}")` } : undefined} />
                 <span className="shelf-rule" style={{ background: identityGradient(d.color_identity || "") }} />
                 <span className="shelf-body">
                   <span className="shelf-name">{d.name}</span>
-                  <span className="shelf-sub">{d.commanders.join(" / ") || "No commander yet"}</span>
+                  <span className="shelf-sub">{d.commanders.join(" / ") || (d.format === "commander" ? "No commander yet" : d.format_label)}</span>
                   <span className="row gap shelf-meta">
                     <ManaPips colors={d.color_identity || ""} size={12} />
-                    <span className={d.cards === 100 ? "ok" : "warn"}>{d.cards}/100</span>
+                    <span className={(d.deck_size.exact ? d.cards === d.deck_size.min : d.cards >= d.deck_size.min) ? "ok" : "warn"}>{d.cards}{d.deck_size.min ? `/${d.deck_size.min}` : ""}</span>
                     {d.updated && <span className="muted">· {ago(d.updated)}</span>}
                   </span>
                 </span>
@@ -150,10 +150,10 @@ function Shell() {
                 <span className="deck-item-name">{d.name}</span>
                 <span className="deck-item-sub">
                   <ManaPips colors={d.color_identity || ""} size={10} />
-                  {d.commanders.join(" / ") || "no commander"}
+                  {d.commanders.join(" / ") || (d.format === "commander" ? "no commander" : d.format_label)}
                 </span>
               </span>
-              <CountRing count={d.cards} size={30} />
+              <CountRing count={d.cards} target={d.deck_size.min || d.cards || 1} exact={!!d.deck_size.exact} size={30} />
             </a>
           ))}
         </nav>

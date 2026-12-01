@@ -40,7 +40,25 @@ export interface HistoryEntry {
   board: string;
   reason: string;
 }
+/**
+ * The deck's cover art (thumbnail + header banner). Default (null): the commander's art, or for decks without a
+ * commander the most-played nonland card. `card` picks a card's art; `url` links an image; `upload` names a file in
+ * <decksDir>/covers/.
+ */
+export type Cover = { card: string } | { url: string } | { upload: string };
+
+/** Saved mana base analysis settings (see manabase.ts). */
+export interface ManabaseSettings {
+  free_mulligan?: boolean;
+  /** Generic mana off a card's cost, e.g. {"The Great Henge": 4}. */
+  discounts?: Record<string, number>;
+  /** Cards left out of the analysis. */
+  ignore?: string[];
+}
+
 export interface DeckJson {
+  cover?: Cover | null;
+  manabase?: ManabaseSettings | null;
   schema?: number;
   name: string;
   format?: string;
@@ -67,6 +85,9 @@ export interface DeckFile {
   sources: Record<string, string>;
   blocks: Block[];
   history: HistoryEntry[];
+  /** Written only when set, so older files and readers are unaffected. */
+  cover?: Cover;
+  manabase?: ManabaseSettings;
 }
 
 export class DeckNotFound extends Error {
@@ -80,7 +101,16 @@ export function now(): string {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
 }
 
-export const slugify = (name: string): string => name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "deck";
+/**
+ * File-safe ASCII slug. Names with no letters or digits (e.g. only emoji) use the emoji's code points, so "🕊️" and
+ * "🦦" get different slugs ("1f54a", "1f9a6") instead of both becoming "deck".
+ */
+export const slugify = (name: string): string => {
+  const s = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+  if (s) return s;
+  const pics = [...name].filter((c) => /\p{Extended_Pictographic}/u.test(c)).map((c) => c.codePointAt(0)!.toString(16));
+  return pics.join("-") || "deck";
+};
 
 /** Code-point order, like Python's sorted() on strings (not locale-aware). */
 export const byCodepoint = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
@@ -149,6 +179,8 @@ export class Deck {
   sources: Record<string, string>;
   blocks: Block[];
   history: HistoryEntry[];
+  cover: Cover | null;
+  manabase: ManabaseSettings | null;
 
   constructor(init: Partial<DeckJson> & { name: string; slug?: string }) {
     this.name = init.name;
@@ -163,6 +195,8 @@ export class Deck {
     this.sources = { ...(init.sources ?? {}) };
     this.blocks = (init.blocks ?? []).map((b) => ({ ...b, cards: [...b.cards] }));
     this.history = [...(init.history ?? [])];
+    this.cover = init.cover ?? null;
+    this.manabase = init.manabase ?? null;
     if (this.moxfieldId && !("moxfield" in this.sources)) this.sources.moxfield = `https://moxfield.com/decks/${this.moxfieldId}`;
   }
 
@@ -184,6 +218,8 @@ export class Deck {
       sources: this.sources,
       blocks: this.blocks,
       history: this.history,
+      ...(this.cover ? { cover: this.cover } : {}),
+      ...(this.manabase && Object.keys(this.manabase).length ? { manabase: this.manabase } : {}),
     };
   }
 
@@ -232,6 +268,7 @@ export class Deck {
           moxfield_id: d.moxfield_id ?? null,
           sources: d.sources ?? {},
           updated: d.history?.at(-1)?.at ?? null,
+          cover: d.cover ?? null,
         };
       });
   }
@@ -318,7 +355,7 @@ export class Deck {
   toText({ includeMaybe = true, tags = false }: { includeMaybe?: boolean; tags?: boolean } = {}): string {
     const t = (n: string) =>
       tags ? this.blocks.filter((b) => b.cards.includes(n) && !b.suggested).map((b) => ` #${b.name}`).join("") : "";
-    const lines = ["Commander", ...this.commanders.map((c) => `1 ${c}${t(c)}`), "", "Deck"];
+    const lines = this.commanders.length ? ["Commander", ...this.commanders.map((c) => `1 ${c}${t(c)}`), "", "Deck"] : ["Deck"];
     lines.push(...sortedEntries(this.boards.mainboard).map(([n, q]) => `${q} ${n}${t(n)}`));
     if (Object.keys(this.boards.sideboard).length)
       lines.push("", "Sideboard", ...sortedEntries(this.boards.sideboard).map(([n, q]) => `${q} ${n}`));

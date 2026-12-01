@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
 import { api } from "../api";
-import type { Board, Deck } from "../types";
-import { money } from "../util";
+import type { Board, Deck, FormatInfo } from "../types";
+import { coverImage, money } from "../util";
+import CoverPicker from "./CoverPicker";
 import { useToast } from "./Toast";
 import CardsTab from "./CardsTab";
 import AnalyzeTab from "./AnalyzeTab";
@@ -23,12 +24,17 @@ export interface DeckOps {
   move: (names: string[], src: Board, dst: Board, reason?: string) => Promise<void>;
   setQty: (name: string, qty: number, board: Board) => Promise<void>;
   setCommanders: (names: string[]) => Promise<void>;
+  setCover: (cover: { card?: string; url?: string } | null) => Promise<void>;
   refresh: () => Promise<void>;
 }
 
 export default function DeckView({ slug, onChanged, onDeleted }: { slug: string; onChanged: () => void; onDeleted: () => void }) {
   const [deck, setDeck] = useState<Deck | null>(null);
   const [tab, setTab] = useState<Tab>("cards");
+  const [coverOpen, setCoverOpen] = useState(false);
+  const [formats, setFormats] = useState<FormatInfo[]>([]);
+  useEffect(() => { api.formats().then(setFormats).catch(() => setFormats([])); }, []);
+  const [cardFocus, setCardFocus] = useState<{ name: string; board: "commanders"; n: number } | null>(null);
   const [editingNotes, setEditingNotes] = useState(false);
   const [notesDraft, setNotesDraft] = useState("");
   const [showAgent, setShowAgent] = useState(() => localStorage.getItem("dh.agent") === "1");
@@ -70,17 +76,33 @@ export default function DeckView({ slug, onChanged, onDeleted }: { slug: string;
     move: (names, src, dst, reason = "moved in web editor") => run(api.moveCards(slug, names, src, dst, reason)),
     setQty: (name, qty, board) => run(api.setQty(slug, name, qty, board, "quantity changed in web editor")),
     setCommanders: (names) => run(api.patchDeck(slug, { commanders: names }) as Promise<object>),
+    setCover: (cover) => run(api.setCover(slug, cover) as Promise<object>),
     refresh,
   };
 
   if (!deck) return <div className="pad muted">Loading…</div>;
 
+  const fmt = deck.format_rules;
+  const size = fmt.size.min;
+  const legalSize = fmt.size.exact ? deck.card_count === size : deck.card_count >= size;
   const commanderCards = deck.commanders.map((c) => deck.cards?.[c]);
-  const banner = commanderCards[0]?.images?.art_crop;
+  // Cover: a linked/uploaded image, a chosen card's art, else the commander's (or the most-played nonland card's) art.
+  const defaultArt = commanderCards[0]?.images?.art_crop
+    || Object.entries(deck.boards.mainboard).filter(([n]) => !(deck.cards?.[n]?.type_line || "").includes("Land")).sort((a, b) => b[1] - a[1]).map(([n]) => deck.cards?.[n]?.images?.art_crop).find(Boolean);
+  const banner = coverImage(deck, deck.cover && "card" in deck.cover ? deck.cards?.[deck.cover.card]?.images?.art_crop || defaultArt : defaultArt);
   const price =
     Object.entries(deck.boards.mainboard).reduce((s, [n, q]) => s + (deck.cards?.[n]?.usd || 0) * q, 0) +
     commanderCards.reduce((s, c) => s + (c?.usd || 0), 0);
-  const ci = Array.from(new Set(commanderCards.flatMap((c) => c?.color_identity || []))).join("");
+  // Commander formats: the commanders' identity. Others: every color in the main deck (colorless only if none).
+  const ciSet = new Set((fmt.commander ? deck.commanders : [...deck.commanders, ...Object.keys(deck.boards.mainboard)]).flatMap((n) => deck.cards?.[n]?.color_identity || []));
+  const ci = [..."WUBRG"].filter((x) => ciSet.has(x)).join("");
+
+  const changeFormat = async (next: string) => {
+    if (next === deck.format) return;
+    const nextRules = formats.find((f) => f.id === next);
+    if (nextRules && !nextRules.commander && deck.commanders.length && !confirm(`${nextRules.label} has no commander. Move ${deck.commanders.join(" and ")} into the main deck?`)) return;
+    await run(api.patchDeck(slug, { format: next }) as Promise<object>);
+  };
 
   const saveNotes = async () => {
     try {
@@ -105,23 +127,53 @@ export default function DeckView({ slug, onChanged, onDeleted }: { slug: string;
   return (
     <div className="deck">
       <header className="deck-header">
-        {banner && <div className="deck-header-art" style={{ backgroundImage: `url(${banner})` }} />}
-        <div className="deck-header-inner">
+        {banner && <div className="deck-header-clip"><div className="deck-header-art" style={{ backgroundImage: `url("${banner.replace(/"/g, "%22")}")` }} /></div>}
+        <div className="cover-anchor">
+          <button className="btn small ghost cover-btn" onClick={() => setCoverOpen((v) => !v)} title="Change the deck's cover art">
+            <Icon name="cards" size={14} /> Cover
+          </button>
+          {coverOpen && <CoverPicker deck={deck} onChanged={refresh} onClose={() => setCoverOpen(false)} />}
+        </div>
+        <div className={`deck-header-inner ${commanderCards.length ? "has-cmdr" : ""}`}>
+          {commanderCards.length > 0 && (
+            <div className="deck-commanders">
+              {deck.commanders.map((name, i) => {
+                const img = commanderCards[i]?.images?.normal || commanderCards[i]?.images?.small;
+                return (
+                  <button
+                    key={name}
+                    className="commander-card"
+                    title={`${name} (click for details)`}
+                    onClick={() => { setTab("cards"); setCardFocus({ name, board: "commanders", n: Date.now() }); }}
+                  >
+                    {img ? <img src={img} alt={name} draggable={false} /> : <span>{name}</span>}
+                  </button>
+                );
+              })}
+            </div>
+          )}
           <div className="deck-title">
-            <div className="eyebrow">{deck.format === "commander" ? "Commander deck" : deck.format}</div>
+            <div className="eyebrow">
+              <select className="format-select" value={deck.format} onChange={(e) => changeFormat(e.target.value)} title="Deck format">
+                {(formats.some((f) => f.id === deck.format) ? formats : [{ id: deck.format, label: fmt.label }, ...formats]).map((f) => (
+                  <option key={f.id} value={f.id}>{f.label}</option>
+                ))}
+              </select>{" "}
+              deck
+            </div>
             <h1>{deck.name}</h1>
             <div className="deck-meta">
-              <span className="commanders">{deck.commanders.join(" / ") || "No commander set"}</span>
+              {fmt.commander && <span className="commanders">{deck.commanders.join(" / ") || "No commander set"}</span>}
               <ManaPips colors={ci} size={20} />
             </div>
             <div className="deck-stats">
               <span className="stat">
-                <CountRing count={deck.card_count} size={44} />
+                <CountRing count={deck.card_count} target={size || deck.card_count || 1} exact={!!fmt.size.exact} size={44} />
                 <span>
-                  <b className={deck.card_count === 100 ? "ok" : "warn"}>
-                    {deck.card_count === 100 ? "Legal size" : deck.card_count > 100 ? `${deck.card_count - 100} over` : `${100 - deck.card_count} to go`}
+                  <b className={legalSize ? "ok" : "warn"}>
+                    {legalSize ? "Legal size" : deck.card_count > size ? `${deck.card_count - size} over` : `${size - deck.card_count} to go`}
                   </b>
-                  <small>{deck.card_count} of 100 cards</small>
+                  <small>{fmt.size.exact ? `${deck.card_count} of ${size} cards` : `${deck.card_count} cards${size ? ` (min ${size})` : ""}`}</small>
                 </span>
               </span>
               <span className="stat">
@@ -178,7 +230,7 @@ export default function DeckView({ slug, onChanged, onDeleted }: { slug: string;
 
       <div className={`deck-body ${showAgent ? "with-agent" : ""}`}>
         <div className="deck-content">
-          {tab === "cards" && <CardsTab deck={deck} ops={ops} />}
+          {tab === "cards" && <CardsTab deck={deck} ops={ops} focus={cardFocus} />}
           {tab === "scan" && <ScanTab deck={deck} ops={ops} agentAvailable={agentAvailable} />}
           {tab === "blocks" && <BlocksTab deck={deck} ops={ops} agentAvailable={agentAvailable} onAskAgent={askAgent} />}
           {tab === "combos" && <CombosTab deck={deck} ops={ops} />}

@@ -110,7 +110,8 @@ const TOP: Record<string, Command | Group> = {
   recommend: {
     help: "Ranked card candidates from EDHREC + Scryfall",
     options: {
-      deck: { type: "string", help: "local deck: uses its commanders, excludes cards already in it" },
+      deck: { type: "string", help: "local deck: uses its commanders and format, excludes cards already in it" },
+      format: { type: "string", help: "format when there's no deck (default commander); non-commander formats need --query" },
       commander: { type: "string", multiple: true, help: "commander name (repeat for partners)" },
       colors: { type: "string", help: "color identity when there's no commander (e.g. WB)" },
       theme: { type: "string", multiple: true, help: "EDHREC theme slug" },
@@ -130,7 +131,7 @@ const TOP: Record<string, Command | Group> = {
     },
     async run(a) {
       const res = await svc.recommendCards({
-        deck: a.deck, commanders: a.commander, colors: a.colors, themes: a.theme, queries: a.query, roles: a.role, types: a.type,
+        deck: a.deck, format: a.format, commanders: a.commander, colors: a.colors, themes: a.theme, queries: a.query, roles: a.role, types: a.type,
         text: a.text, max_usd: a.maxUsd, no_game_changers: a.noGameChangers, new_only: a.new, since: a.since,
         include_lands: !a.noLands, budget_page: a.budgetPage, limit: a.limit, with_text: !a.noText,
       });
@@ -148,23 +149,24 @@ const TOP: Record<string, Command | Group> = {
         help: "Create a deck",
         positionals: [{ name: "name" }],
         options: {
+          format: { type: "string", default: "commander", help: "commander, standard, pauper, modern, brawl, ... (dh deck formats)" },
           commander: { type: "string", multiple: true }, slug: { type: "string" }, notes: { type: "string", help: "the plan" },
           "from-average": { type: "boolean", help: "seed with EDHREC's average deck" }, force: { type: "boolean" },
         },
-        run: async (a) => emit(await svc.createDeck(a.name, { commanders: a.commander, notes: a.notes, from_average: a.fromAverage, slug: a.slug, force: a.force })),
+        run: async (a) => emit(await svc.createDeck(a.name, { format: a.format, commanders: a.commander, notes: a.notes, from_average: a.fromAverage, slug: a.slug, force: a.force })),
       },
       import: {
         help: "Import a text decklist (Moxfield/MTGO/Arena/Archidekt text); '-' reads stdin",
         positionals: [{ name: "file" }],
         options: {
-          name: { type: "string", required: true }, commander: { type: "string", multiple: true }, slug: { type: "string" },
+          name: { type: "string", required: true }, format: { type: "string", help: "deck format (default commander)" }, commander: { type: "string", multiple: true }, slug: { type: "string" },
           "moxfield-id": { type: "string", help: "the deck's Moxfield URL or id (links it, marks it synced)" },
           "as-synced": { type: "boolean", help: "treat the imported list as matching the host" }, force: { type: "boolean" },
         },
         run(a) {
           const text = a.file === "-" ? readFileSync(0, "utf8") : readFileSync(a.file, "utf8");
           const source = a.moxfieldId ? moxfield.deckUrl(moxfield.publicId(a.moxfieldId)) : undefined;
-          const r = svc.importText(text, a.name, { commanders: a.commander, slug: a.slug, source_url: source, force: a.force });
+          const r = svc.importText(text, a.name, { format: a.format, commanders: a.commander, slug: a.slug, source_url: source, force: a.force });
           if (a.asSynced && !source) svc.markSynced(r.slug);
           emit(r);
         },
@@ -202,6 +204,26 @@ const TOP: Record<string, Command | Group> = {
         options: { src: { type: "string", choices: BOARD, default: "maybeboard" }, dst: { type: "string", choices: BOARD, default: "mainboard" }, reason: { type: "string" } },
         run: (a) => emit(svc.moveCards(a.deck, names(a.cards), { src: a.src, dst: a.dst, reason: a.reason })),
       },
+      cover: {
+        help: "Set the deck's cover art: --card <name in deck> | --url <image> | --file <png/jpg/webp/gif> | --clear",
+        positionals: [{ name: "deck" }],
+        options: { card: { type: "string" }, url: { type: "string" }, file: { type: "string" }, clear: { type: "boolean" } },
+        async run(a) {
+          if (a.file) {
+            const ext = a.file.toLowerCase().split(".").pop() ?? "";
+            const type = ({ png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", webp: "image/webp", gif: "image/gif" } as Record<string, string>)[ext] ?? "";
+            return emit(svc.uploadCover(a.deck, readFileSync(a.file), type));
+          }
+          if (!a.card && !a.url && !a.clear) throw new Error("Give --card, --url, --file or --clear");
+          emit(await svc.setCover(a.deck, a.clear ? null : { card: a.card, url: a.url }));
+        },
+      },
+      formats: { help: "Formats a deck can use", run: () => emit(svc.listFormats()) },
+      format: {
+        help: "Change a deck's format (leaving a commander format moves commanders into the main deck)",
+        positionals: [{ name: "deck" }, { name: "format" }],
+        run: (a) => emit(svc.setFormat(a.deck, a.format)),
+      },
       "set-commander": {
         help: "Set the commander(s); replaced commanders return to the 99",
         positionals: [{ name: "deck" }, { name: "commanders", variadic: true }],
@@ -218,6 +240,46 @@ const TOP: Record<string, Command | Group> = {
         positionals: [{ name: "deck" }],
         options: { "role-cards": { type: "boolean", help: "list the cards in each role" } },
         run: async (a) => emit(await svc.analyze(a.deck, a.roleCards)),
+      },
+      manabase: {
+        help: "Mana base color analysis: on-curve cast rate and delay per spell, sources per color, +1 land variants",
+        positionals: [{ name: "deck" }],
+        options: {
+          sims: { type: "number", default: 8000 }, "no-variants": { type: "boolean" }, brief: { type: "boolean" }, limit: { type: "number", default: 12 },
+        },
+        async run(a) {
+          const r = await svc.manabase(a.deck, { sims: a.sims, variants: !a.noVariants });
+          if (!a.brief) return emit(r);
+          const pct = (x: number) => `${(x * 100).toFixed(1)}%`;
+          console.log(`${r.deck}: ${pct(r.cast_rate)} on curve, ${r.avg_delay.toFixed(2)} turns avg delay  [${r.rating}]  lands ${r.lands}/${r.deck_size}, ramp ${r.ramp.reduce((s, x) => s + x.qty, 0)}  (${r.sims} games)`);
+          for (const [c, v] of Object.entries(r.by_color)) console.log(`  ${c}: ${v.sources} sources, ${v.spells} spells, ${pct(v.cast_rate)} on curve, ${v.avg_delay.toFixed(2)} delay`);
+          if (r.variants.length) console.log(`  swap a spell for: ${r.variants.map((v) => `${v.add} ${v.cast_rate_delta >= 0 ? "+" : ""}${(v.cast_rate_delta * 100).toFixed(1)}pt`).join(", ")}`);
+          console.log(`  settings: free mulligan ${r.settings.free_mulligan ? "yes" : "no"}${Object.keys(r.settings.discounts).length ? `, discounts ${JSON.stringify(r.settings.discounts)}` : ""}${r.settings.ignore.length ? `, ignoring ${r.settings.ignore.join(", ")}` : ""}`);
+          console.log("  hardest on curve:");
+          for (const s of r.spells.slice(0, a.limit)) console.log(`    ${pct(s.cast_rate).padStart(6)}  ${s.avg_delay.toFixed(2)}  t${s.turn}  ${s.name}  ${s.mana_cost}`);
+          for (const n of r.notes) console.log(`  ! ${n}`);
+        },
+      },
+      "manabase-settings": {
+        help: "Save mana analysis settings: --discount '4 The Great Henge' (repeatable; 0 removes), --ignore <card> (repeatable), --free-mulligan/--no-free-mulligan, --clear",
+        positionals: [{ name: "deck" }],
+        options: {
+          discount: { type: "string", multiple: true }, ignore: { type: "string", multiple: true },
+          "free-mulligan": { type: "boolean" }, "no-free-mulligan": { type: "boolean" }, clear: { type: "boolean" },
+        },
+        run(a) {
+          const discounts: Record<string, number> = {};
+          for (const x of (a.discount as string[] | undefined) ?? []) {
+            const m = /^(\d+)\s+(.+)$/.exec(x.trim());
+            if (!m) throw new Error(`--discount takes "<amount> <card name>", got: ${x}`);
+            discounts[m[2]] = Number(m[1]);
+          }
+          emit(svc.setManabaseSettings(a.deck, {
+            clear: a.clear,
+            free_mulligan: a.freeMulligan ? true : a.noFreeMulligan ? false : undefined,
+            ...(Object.keys(discounts).length ? { discounts } : {}), ...(a.ignore ? { ignore: a.ignore as string[] } : {}),
+          }));
+        },
       },
       export: {
         help: "The deck as text (Moxfield bulk-edit format)",
@@ -240,7 +302,8 @@ const TOP: Record<string, Command | Group> = {
         async run(a) {
           const res = await svc.combos(a.deck, a.limit);
           if (!a.brief) return emit(res);
-          console.log(`Commander Spellbook estimate: ${res.bracket_estimate.label}  |  ${res.included.length} combo(s) in deck, ${res.almost_total} one card away`);
+          const est = res.bracket_estimate ? `Commander Spellbook estimate: ${res.bracket_estimate.label}  |  ` : "";
+          console.log(`${est}${res.included.length} combo(s) in deck, ${res.almost_total} one card away`);
           const pieces = (c: { cards: Array<{ name: string }> }) => c.cards.map((x) => x.name).join(" + ");
           for (const c of res.included) {
             const flags = Object.entries(c.flags ?? {}).filter(([k, v]) => v === true && k !== "relevant").map(([k]) => k);

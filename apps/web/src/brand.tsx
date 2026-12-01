@@ -93,12 +93,12 @@ export function identityGradient(colors: string, angle = 90): string {
   return `linear-gradient(${angle}deg, ${stops.map((c, i) => `${MANA[c].fill} ${(i / (stops.length - 1)) * 100}%`).join(", ")})`;
 }
 
-/** Progress toward a legal 100-card deck: brass while filling, green when exact, amber when over. */
-export function CountRing({ count, target = 100, size = 40, label = true }: { count: number; target?: number; size?: number; label?: boolean }) {
+/** Progress toward a legal deck size: brass while filling, green when legal, amber when over an exact size. */
+export function CountRing({ count, target = 100, exact = true, size = 40, label = true }: { count: number; target?: number; exact?: boolean; size?: number; label?: boolean }) {
   const r = 15.5;
   const c = 2 * Math.PI * r;
   const frac = Math.min(count / target, 1);
-  const state = count === target ? "exact" : count > target ? "over" : "under";
+  const state = count === target || (!exact && count > target) ? "exact" : count > target ? "over" : "under";
   return (
     <span className={`ring ring-${state}`} style={{ width: size, height: size }} title={`${count} / ${target} cards`}>
       <svg viewBox="0 0 36 36" width={size} height={size} aria-hidden="true">

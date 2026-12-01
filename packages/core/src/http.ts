@@ -22,24 +22,62 @@ export class HttpError extends Error {
   }
 }
 
-/** Minimum seconds between requests to each host (be a good citizen). */
+/**
+ * Minimum seconds between requests, per host and (optionally) per "host/path" prefix. A request waits for
+ * every bucket it falls in. Scryfall allows 10 req/s overall but only 2 req/s on its search, named,
+ * random and collection endpoints (https://scryfall.com/docs/api/rate-limits).
+ */
 const RATE: Record<string, number> = {
   "api.scryfall.com": 0.1,
+  "api.scryfall.com/cards/search": 0.5,
+  "api.scryfall.com/cards/named": 0.5,
+  "api.scryfall.com/cards/random": 0.5,
+  "api.scryfall.com/cards/collection": 0.5,
+  "api.scryfall.com/cards/manifest": 6.0,
   "json.edhrec.com": 0.25,
   "api2.moxfield.com": 1.0,
   "archidekt.com": 1.0,
   "backend.commanderspellbook.com": 0.5,
 };
-const nextSlot = new Map<string, number>();
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+/** Seconds a host locks us out after a 429 when it sends no Retry-After (Scryfall documents 30 s). */
+const COOLDOWN: Record<string, number> = { "api.scryfall.com": 30 };
+/** Multiplier for every wait (tests set it to 0). */
+export const timing = { scale: 1 };
 
-/** Reserve the next request slot for a host; concurrent callers queue up behind each other. */
-async function throttle(host: string): Promise<void> {
-  const gap = (RATE[host] ?? 0.2) * 1000;
+const nextSlot = new Map<string, number>();
+const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const sleep = (ms: number) => wait(ms * timing.scale);
+
+/** Rate buckets a URL belongs to: its host, plus any configured "host/path" prefix it matches. */
+export function rateBuckets(url: URL): string[] {
+  const keys = [url.host];
+  const hp = url.host + url.pathname;
+  for (const k of Object.keys(RATE)) if (k.includes("/") && (hp === k || hp.startsWith(`${k}/`))) keys.push(k);
+  return keys;
+}
+
+/** Reserve the next request slot in every bucket; concurrent callers queue up behind each other. */
+async function throttle(keys: string[]): Promise<void> {
   const now = Date.now();
-  const at = Math.max(now, nextSlot.get(host) ?? 0);
-  nextSlot.set(host, at + gap);
-  if (at > now) await sleep(at - now);
+  const at = Math.max(now, ...keys.map((k) => nextSlot.get(k) ?? 0));
+  for (const k of keys) nextSlot.set(k, at + (RATE[k] ?? 0.2) * 1000 * timing.scale);
+  if (at > now) await wait(at - now);
+}
+
+/** After a 429, hold back every request to the host (not just this one) until the lockout is over. */
+function coolDown(host: string, seconds: number): void {
+  const until = Date.now() + seconds * 1000 * timing.scale;
+  nextSlot.set(host, Math.max(nextSlot.get(host) ?? 0, until));
+}
+
+/** Retry-After in seconds (delta-seconds or HTTP date), if the response sent one. */
+function retryAfter(res: Response): number | undefined {
+  const v = res.headers.get("retry-after");
+  if (!v) return undefined;
+  const n = Number(v);
+  if (Number.isFinite(n)) return Math.max(0, n);
+  const t = Date.parse(v);
+  return Number.isNaN(t) ? undefined : Math.max(0, (t - Date.now()) / 1000);
 }
 
 /** JSON with sorted object keys, so equal bodies give equal cache keys. */
@@ -113,9 +151,11 @@ export async function requestJson<T = any>(method: "GET" | "POST", url: string, 
   const hdrs: Record<string, string> = { "User-Agent": config.userAgent, Accept: "application/json", ...headers };
   if (body !== undefined) hdrs["Content-Type"] = "application/json";
   const host = new URL(url).host;
+  const buckets = rateBuckets(new URL(url));
 
+  let last: HttpError | undefined;
   for (let attempt = 0; attempt < retries; attempt++) {
-    await throttle(host);
+    await throttle(buckets);
     let res: Response;
     try {
       res = await fetch(url, {
@@ -136,13 +176,21 @@ export async function requestJson<T = any>(method: "GET" | "POST", url: string, 
       return result;
     }
     const text = await res.text().catch(() => "");
-    if (res.status === 429 || res.status >= 500) {
-      await sleep(1500 * (attempt + 1));
+    if (res.status === 429) {
+      // Rate limited: wait out the lockout (Retry-After, or the host's documented cooldown) before any
+      // further request to this host. Retrying sooner only extends the lockout.
+      last = new HttpError(429, url, text);
+      if (attempt < retries - 1) coolDown(host, retryAfter(res) ?? COOLDOWN[host] ?? 1.5 * (attempt + 1));
+      continue;
+    }
+    if (res.status >= 500) {
+      last = new HttpError(res.status, url, text);
+      if (attempt < retries - 1) await sleep(1500 * (attempt + 1));
       continue;
     }
     throw new HttpError(res.status, url, text);
   }
-  throw new HttpError(429, url, "gave up after retries");
+  throw last ?? new HttpError(429, url, "gave up after retries");
 }
 
 export const getJson = <T = any>(url: string, opts: Omit<RequestOptions, "body"> = {}) => requestJson<T>("GET", url, opts);

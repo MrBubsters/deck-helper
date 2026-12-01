@@ -1,26 +1,34 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { api } from "../api";
 import { ManaCost } from "../brand";
 import type { Board, Card, Deck } from "../types";
-import { TYPE_ORDER, primaryType } from "../util";
+import { TYPE_ORDER, browserFontPx, primaryType } from "../util";
 import type { DeckOps } from "./DeckView";
 import CardTile from "./CardTile";
 import CardDetail from "./CardDetail";
 import CardNameInput from "./CardNameInput";
-import { ScaleControl, useViewScale, type View } from "./viewScale";
+import SearchPanel from "./SearchPanel";
+import TextColumns from "./TextColumns";
+import { useToast } from "./Toast";
+import { acceptsDrag, dragSource, externalText, externalUrls, readDrag } from "../dnd";
+import { ScaleControl, useStoredChoice, useViewScale, type View } from "./viewScale";
 
-/** Rows kept together with a group's header in the text view so a header is never stranded at a column's foot. */
-const TEXT_HEAD_ROWS = 3;
-
-type Group = { type: string; entries: { name: string; qty: number; card?: Card }[] };
+/** `also`: the other group a double-faced spell/land card is listed under too. */
+type Group = { type: string; entries: { name: string; qty: number; card?: Card; also?: string }[] };
 
 function groupBoard(deck: Deck, board: Board): Group[] {
   const groups = new Map<string, Group>();
   for (const [name, qty] of Object.entries(deck.boards[board] || {})) {
     const card = deck.cards?.[name];
     const t = primaryType(card);
-    if (!groups.has(t)) groups.set(t, { type: t, entries: [] });
-    groups.get(t)!.entries.push({ name, qty, card });
+    const add = (type: string, also?: string) => {
+      if (!groups.has(type)) groups.set(type, { type, entries: [] });
+      groups.get(type)!.entries.push({ name, qty, card, ...(also ? { also } : {}) });
+    };
+    // Modal double-faced spell // land cards (Agadeem's Awakening) are listed under their spell type and under Land.
+    const landBack = card?.layout === "modal_dfc" && t !== "Land" && (card.type_line || "").split("//")[1]?.includes("Land");
+    add(t, landBack ? "Land" : undefined);
+    if (landBack) add("Land", t);
   }
   for (const g of groups.values()) g.entries.sort((a, b) => (a.card?.cmc ?? 99) - (b.card?.cmc ?? 99) || a.name.localeCompare(b.name));
   return TYPE_ORDER.filter((t) => groups.has(t)).map((t) => groups.get(t)!);
@@ -84,13 +92,75 @@ function BlockChips({ deck, name, ops }: { deck: Deck; name: string; ops: DeckOp
   );
 }
 
-export default function CardsTab({ deck, ops }: { deck: Deck; ops: DeckOps }) {
+export default function CardsTab({ deck, ops, focus }: { deck: Deck; ops: DeckOps; /** Opens a card's detail pane (set from outside, e.g. clicking a commander in the deck header). */ focus?: { name: string; board: Board | "commanders"; n: number } | null }) {
   const [selected, setSelected] = useState<{ name: string; board: Board | "commanders" } | null>(null);
   const [addName, setAddName] = useState("");
   const [addBoard, setAddBoard] = useState<Board>("mainboard");
-  const [view, setView] = useState<View>("grid");
+  const [view, setView] = useStoredChoice<View>("dh.cardsView", "grid", ["grid", "text", "list"]);
   const { scale, effScale, setScale } = useViewScale("dh.cardsScale.v2", view);
-  const [groupBy, setGroupBy] = useState<"type" | "block">("type");
+  const [groupBy, setGroupBy] = useStoredChoice<"type" | "block">("dh.cardsGroupBy", "type", ["type", "block"]);
+  const toast = useToast();
+  useEffect(() => { if (focus) setSelected({ name: focus.name, board: focus.board }); }, [focus]);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [dragging, setDragging] = useState(false);
+  const [overBoard, setOverBoard] = useState<Board | null>(null);
+
+  // Track any card drag so empty boards can show up as drop targets.
+  useEffect(() => {
+    const start = (e: DragEvent) => setDragging(Array.from(e.dataTransfer?.types ?? []).includes("application/x-deck-helper-card"));
+    const end = () => { setDragging(false); setOverBoard(null); };
+    window.addEventListener("dragstart", start);
+    window.addEventListener("dragend", end);
+    window.addEventListener("drop", end);
+    return () => { window.removeEventListener("dragstart", start); window.removeEventListener("dragend", end); window.removeEventListener("drop", end); };
+  }, []);
+
+  // A drop that misses every board must never navigate the page to the dropped image/link; treat it as "add to mainboard".
+  useEffect(() => {
+    const over = (e: DragEvent) => {
+      if (Array.from(e.dataTransfer?.types ?? []).some((t) => t === "text/uri-list" || t === "text/html" || t === "text/plain")) e.preventDefault();
+    };
+    const drop = (e: DragEvent) => {
+      if (e.defaultPrevented) return;
+      e.preventDefault();
+      toast.error("Drop onto a board (Mainboard, Maybeboard or Sideboard) to add a card.");
+    };
+    window.addEventListener("dragover", over);
+    window.addEventListener("drop", drop);
+    return () => { window.removeEventListener("dragover", over); window.removeEventListener("drop", drop); };
+  }, [toast]);
+
+  /** Drop zone props for a board: dragged cards are added (from search) or moved (from another board). */
+  const dropZone = (board: Board) => ({
+    onDragOver: (e: React.DragEvent) => {
+      if (!acceptsDrag(e)) return;
+      e.preventDefault();
+      // Don't force an effect: a link/image dragged from another page may only allow "link", and a mismatch cancels the drop.
+      setOverBoard(board);
+    },
+    onDragLeave: (e: React.DragEvent) => {
+      if (!e.currentTarget.contains(e.relatedTarget as Node)) setOverBoard((b) => (b === board ? null : b));
+    },
+    onDrop: async (e: React.DragEvent) => {
+      e.preventDefault(); // stops the browser navigating to a dropped image/link
+      const p = readDrag(e);
+      setOverBoard(null);
+      setDragging(false);
+      if (!p) {
+        // Dragged in from another tab (e.g. a card image on scryfall.com).
+        const urls = externalUrls(e);
+        const text = externalText(e);
+        const card = urls.length ? await api.resolveDrop(urls).catch(() => null) : null;
+        if (card) ops.add([card.name], board, "added by dragging from Scryfall");
+        else if (text) ops.add([text], board, "added by dragging text into the web editor");
+        else toast.error("That doesn't look like a Scryfall or EDHREC card image or link.");
+        return;
+      }
+      if (p.from === "search") ops.add([p.name], board, "added from search in web editor");
+      else if (p.from !== "commanders" && p.from !== board) ops.move([p.name], p.from, board, "moved by drag and drop");
+    },
+  });
+  const zoneClass = (board: Board) => `board-zone ${dragging ? "armed" : ""} ${overBoard === board ? "over" : ""}`;
 
   const main = useMemo(() => (groupBy === "block" ? groupByBlock(deck) : groupBoard(deck, "mainboard")), [deck, groupBy]);
   const maybe = useMemo(() => groupBoard(deck, "maybeboard"), [deck]);
@@ -128,37 +198,34 @@ export default function CardsTab({ deck, ops }: { deck: Deck; ops: DeckOps }) {
       className={`text-row ${selected?.name === e.name ? "active" : ""}`}
       title={e.name}
       onClick={() => setSelected({ name: e.name, board })}
+      {...(board !== "commanders" ? dragSource(e.name, board) : {})}
     >
       <span className="qty">{e.qty}</span>
       <span className="name">{e.name}</span>
-      <ManaCost cost={e.card?.mana_cost} size={12 * effScale} />
+      {e.also && <span className="mdfc-tag" title={`Double-faced: also listed under ${e.also}`}>MDFC</span>}
+      <ManaCost cost={e.card?.mana_cost} size={12 * effScale * (browserFontPx() / 16)} />
     </div>
   );
 
   const renderTextGroups = (groups: Group[], board: Board, commanders?: Group) => {
     const sections: { g: Group; board: Board | "commanders" }[] = groups.map((g) => ({ g, board }));
     if (commanders?.entries.length) sections.unshift({ g: commanders, board: "commanders" });
+    // Categories stay whole; TextColumns fits as many balanced columns as the width allows.
     return (
-      <div className="text-cols">
-        {sections.map(({ g, board }) => (
+      <TextColumns
+        items={sections}
+        scale={effScale}
+        rows={({ g }) => g.entries.length}
+        render={({ g, board }) => (
           <section key={`${board}:${g.type}`} className="text-group">
-            {/* The header and its first rows never split across a column break; the rest of the group may flow on. */}
-            <div className="text-group-head">
-              <h4>
-                {g.type} <span className="muted">{g.entries.reduce((s, e) => s + e.qty, 0)}</span>
-              </h4>
-              {g.entries.slice(0, TEXT_HEAD_ROWS).map((e) => textRow(e, board))}
-            </div>
-            {g.entries.slice(TEXT_HEAD_ROWS).map((e) => textRow(e, board))}
+            <h4>
+              {g.type} <span className="muted">{g.entries.reduce((s, e) => s + e.qty, 0)}</span>
+            </h4>
+            {g.entries.map((e) => textRow(e, board))}
           </section>
-        ))}
-      </div>
+        )}
+      />
     );
-  };
-
-  const commanderGroup: Group = {
-    type: "Commander",
-    entries: deck.commanders.map((c) => ({ name: c, qty: 1, card: deck.cards?.[c] })),
   };
 
   const renderGroups = (groups: Group[], board: Board) =>
@@ -170,23 +237,25 @@ export default function CardsTab({ deck, ops }: { deck: Deck; ops: DeckOps }) {
         {view === "grid" ? (
           <div className="grid">
             {g.entries.map((e) => (
+              <div key={e.name} {...dragSource(e.name, board)}>
               <CardTile
-                key={e.name}
                 name={e.name}
                 card={e.card}
                 qty={e.qty}
+                badge={e.also ? "MDFC" : undefined}
                 onClick={() => setSelected({ name: e.name, board })}
                 actions={tileActions(e.name, e.qty, board)}
               />
+              </div>
             ))}
           </div>
         ) : (
           <table className="list">
             <tbody>
               {g.entries.map((e) => (
-                <tr key={e.name} className={selected?.name === e.name ? "active" : ""} onClick={() => setSelected({ name: e.name, board })}>
+                <tr key={e.name} {...dragSource(e.name, board)} className={selected?.name === e.name ? "active" : ""} onClick={() => setSelected({ name: e.name, board })}>
                   <td className="qty">{e.qty}</td>
-                  <td className="name">{e.name}</td>
+                  <td className="name">{e.name}{e.also && <span className="mdfc-tag" title={`Double-faced: also listed under ${e.also}`}>MDFC</span>}</td>
                   <td className="cost"><ManaCost cost={e.card?.mana_cost} size={13 * effScale} /></td>
                   <td className="muted">{e.card?.type_line}</td>
                   <td className="muted right">{e.card?.usd != null ? `$${e.card.usd.toFixed(2)}` : ""}</td>
@@ -200,7 +269,7 @@ export default function CardsTab({ deck, ops }: { deck: Deck; ops: DeckOps }) {
     ));
 
   return (
-    <div className={`cards-tab ${selected ? "with-detail" : ""}`}>
+    <div className={`cards-tab ${selected ? "with-detail" : ""} ${searchOpen ? "with-search" : ""}`}>
       <div className="cards-main" style={{ "--scale": effScale } as React.CSSProperties}>
         <div className="toolbar">
           <div className="add-box">
@@ -221,6 +290,7 @@ export default function CardsTab({ deck, ops }: { deck: Deck; ops: DeckOps }) {
             <button className={view === "text" ? "active" : ""} onClick={() => setView("text")} title="Compact multi-column list: name and mana cost">Text</button>
             <button className={view === "list" ? "active" : ""} onClick={() => setView("list")}>List</button>
           </div>
+          <button className={`btn ${searchOpen ? "primary" : ""}`} onClick={() => setSearchOpen((v) => !v)} title="Search Scryfall and drag cards into the deck">Search</button>
           <ScaleControl view={view} scale={scale} onChange={setScale} />
         </div>
 
@@ -228,7 +298,7 @@ export default function CardsTab({ deck, ops }: { deck: Deck; ops: DeckOps }) {
           <div className="banner warn">Not recognised on Scryfall: {deck.not_found.join(", ")}. Fix the spelling or remove them.</div>
         )}
 
-        {deck.commanders.length === 0 && (
+        {deck.format_rules.commander && deck.commanders.length === 0 && (
           <div className="banner warn">
             <div><b>No commander set.</b> Pick one from the deck (it moves out of the 99), or click any card and choose “Make commander”.</div>
             {candidates.length > 0 && (
@@ -241,32 +311,28 @@ export default function CardsTab({ deck, ops }: { deck: Deck; ops: DeckOps }) {
           </div>
         )}
 
-        {view !== "text" && deck.commanders.length > 0 && (
-          <section className="group">
-            <h4>Commander</h4>
-            <div className="grid">
-              {deck.commanders.map((c) => (
-                <CardTile key={c} name={c} card={deck.cards?.[c]} badge="CMDR" onClick={() => setSelected({ name: c, board: "commanders" })} />
-              ))}
-            </div>
-          </section>
-        )}
+        <div className={zoneClass("mainboard")} {...dropZone("mainboard")}>
+          {view === "text" ? renderTextGroups(main, "mainboard") : renderGroups(main, "mainboard")}
+          {main.length === 0 && <p className="muted pad">Drop cards here to add them to the mainboard.</p>}
+        </div>
 
-        {view === "text" ? renderTextGroups(main, "mainboard", commanderGroup) : renderGroups(main, "mainboard")}
-
-        {maybe.length > 0 && (
-          <div className="board-split">
+        {(maybe.length > 0 || dragging || searchOpen) && (
+          <div className={`board-split ${zoneClass("maybeboard")}`} {...dropZone("maybeboard")}>
             <h3>Maybeboard <span className="muted">{Object.values(deck.boards.maybeboard).reduce((a, b) => a + b, 0)}</span></h3>
             {renderGroups(maybe, "maybeboard")}
+            {maybe.length === 0 && <p className="muted pad">Drop cards here to consider them later.</p>}
           </div>
         )}
-        {side.length > 0 && (
-          <div className="board-split">
+        {(side.length > 0 || dragging) && (
+          <div className={`board-split ${zoneClass("sideboard")}`} {...dropZone("sideboard")}>
             <h3>Sideboard</h3>
             {renderGroups(side, "sideboard")}
+            {side.length === 0 && <p className="muted pad">Drop cards here for the sideboard.</p>}
           </div>
         )}
       </div>
+
+      {searchOpen && <SearchPanel deck={deck} ops={ops} onClose={() => setSearchOpen(false)} />}
 
       {selected && (
         <CardDetail
@@ -276,15 +342,18 @@ export default function CardsTab({ deck, ops }: { deck: Deck; ops: DeckOps }) {
           extra={selected.board === "mainboard" || selected.board === "commanders" ? <BlockChips deck={deck} name={selected.name} ops={ops} /> : undefined}
           actions={
             selected.board === "commanders" ? (
+              <>
               <button
                 className="btn"
                 onClick={() => { ops.setCommanders(deck.commanders.filter((c) => c !== selected.name)); setSelected(null); }}
               >
                 Remove as commander (back to the 99)
               </button>
+              <button className="btn" onClick={() => ops.setCover({ card: selected.name })}>Use as deck art</button>
+              </>
             ) : (
               <>
-                {selected.board === "mainboard" && isCommanderCandidate(selCard) && (
+                {deck.format_rules.commander && selected.board === "mainboard" && isCommanderCandidate(selCard) && (
                   <>
                     <button className="btn primary" onClick={() => { ops.setCommanders([selected.name]); setSelected(null); }}>
                       {deck.commanders.length ? "Replace commander with this" : "Make commander"}
@@ -302,6 +371,7 @@ export default function CardsTab({ deck, ops }: { deck: Deck; ops: DeckOps }) {
                 {selected.board !== "maybeboard" && (
                   <button className="btn" onClick={() => ops.move([selected.name], selected.board as Board, "maybeboard")}>Move to maybeboard</button>
                 )}
+                <button className="btn" onClick={() => ops.setCover({ card: selected.name })}>Use as deck art</button>
                 <button className="btn danger" onClick={() => { ops.remove([selected.name], selected.board as Board); setSelected(null); }}>Remove</button>
               </>
             )

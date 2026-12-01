@@ -1,8 +1,11 @@
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, test } from "node:test";
-import { BadRequest, NotFound, TOOLS, callTool, service as svc, validate, schema as s } from "../src/index.ts";
-import { roles, primaryType } from "../src/analysis.ts";
+import { BadRequest, NotFound, TOOLS, callTool, service as svc, slugify, validate, schema as s } from "../src/index.ts";
+import { deckColors, roles, primaryType } from "../src/analysis.ts";
+import { copyLimit, formatRules, normalizeFormat } from "../src/formats.ts";
 import { score } from "../src/recommend.ts";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
 import { isolate, mockFetch } from "./helpers.ts";
 
 /** A fake Scryfall: every name resolves to a plausible card except "Not a card"; Spellbook/Archidekt canned. */
@@ -10,7 +13,7 @@ function fakeServices(extra: (method: string, url: string, body: any) => unknown
   const card = (name: string) => ({
     id: name, name, cmc: 2, type_line: name.includes("Mountain") ? "Basic Land — Mountain" : "Artifact",
     oracle_text: name === "Skullclamp" ? "Whenever equipped creature dies, draw two cards." : "{T}: Add {C}.",
-    color_identity: [], legalities: { commander: "legal" }, prices: { usd: "1.00" }, image_uris: { art_crop: `art:${name}` },
+    color_identity: [], legalities: { commander: "legal", standard: "legal", pauper: name === "Sol Ring" ? "not_legal" : "legal", vintage: name === "Sol Ring" ? "restricted" : "legal" }, prices: { usd: "1.00" }, image_uris: { art_crop: `art:${name}` },
   });
   return mockFetch((method, url, body) => {
     const x = extra(method, url, body);
@@ -181,9 +184,9 @@ describe("combos", () => {
     }).restore;
     svc.importText("Commander\n1 Tezzeret the Seeker\n\nDeck\n1 Lithoform Engine\n1 Thran Dynamo\n1 Dramatic Reversal\n1 Isochron Scepter\n1 Sol Ring\n1 Cybermen Squadron\n1 Master Transmuter\n\nMaybeboard\n1 Blightsteel Colossus\n", "Combo Test", { force: true });
     const r = await svc.combos("combo-test");
-    assert.equal(r.bracket_estimate.label, "Spicy");
-    assert.deepEqual(r.bracket_estimate.game_changers, ["The One Ring"]);
-    assert.ok(!("combo_flags" in r.bracket_estimate));
+    assert.equal(r.bracket_estimate!.label, "Spicy");
+    assert.deepEqual(r.bracket_estimate!.game_changers, ["The One Ring"]);
+    assert.ok(!("combo_flags" in r.bracket_estimate!));
     assert.deepEqual(r.included[0].cards.map((c) => c.name), ["Dramatic Reversal", "Isochron Scepter"]); // two-card first
     assert.equal(r.included[0].flags?.two_card, true);
     assert.deepEqual(r.maybeboard_completes.map((c) => c.missing), [["Blightsteel Colossus"]]);
@@ -191,6 +194,13 @@ describe("combos", () => {
     assert.deepEqual(r.almost.map((c) => c.missing), [["The One Ring"], ["Hullbreaker Horror"]]); // by popularity
     assert.equal(r.almost_total, 3);
     assert.equal(r.almost_other_colors, 1);
+
+    // Brackets are a Commander system: no estimate for constructed formats, but combo flags still apply.
+    svc.setFormat("combo-test", "vintage");
+    const v2 = await svc.combos("combo-test");
+    assert.equal(v2.bracket_estimate, null);
+    assert.equal(v2.included.find((c) => c.id === "4-5")?.flags?.two_card, true);
+    assert.ok([...v2.included, ...v2.almost].every((c) => c.bracket === null && c.bracket_tag === null));
   });
 });
 
@@ -219,6 +229,134 @@ describe("analysis + scoring", () => {
     assert.equal(a.est_price_usd, 13);
   });
 
+  test("formats: aliases and copy limits", () => {
+    assert.equal(normalizeFormat("EDH"), "commander");
+    assert.equal(normalizeFormat("pauperEdh"), "paupercommander");
+    assert.equal(normalizeFormat("historicBrawl"), "brawl");
+    assert.equal(normalizeFormat("Standard"), "standard");
+    assert.equal(normalizeFormat("nope"), null);
+    const std = formatRules("standard");
+    assert.equal(copyLimit({ type_line: "Instant", oracle_text: "" }, std), 4);
+    assert.equal(copyLimit({ type_line: "Basic Land — Island", oracle_text: "" }, std), Infinity);
+    assert.equal(copyLimit({ type_line: "Creature", oracle_text: "A deck can have up to seven cards named Seven Dwarves." }, std), 7);
+    assert.equal(copyLimit({ type_line: "Artifact", oracle_text: "" }, formatRules("vintage"), "restricted"), 1);
+    assert.equal(formatRules("custom").known, false);
+  });
+
+  test("analyze: constructed format rules (pauper)", async () => {
+    svc.importText("Deck\n5 Skullclamp\n1 Sol Ring\n40 Mountain\n\nSideboard\n16 Mountain\n", "Pau", { force: true });
+    svc.setFormat("pau", "pauper");
+    const a = await svc.analyze("pau");
+    assert.equal(a.format, "pauper");
+    assert.ok(a.issues.includes("Too many copies (max 4): 5x Skullclamp"), a.issues.join("; "));
+    assert.ok(a.issues.includes("Not Pauper-legal: Sol Ring (not legal)"));
+    assert.ok(a.issues.includes("Deck has 46 cards (needs at least 60)"));
+    assert.ok(a.issues.includes("Sideboard has 16 cards (max 15)"));
+    assert.ok(!a.issues.some((i) => i.startsWith("Singleton")));
+    assert.equal(a.role_gaps.ramp, undefined); // constructed targets only check lands
+  });
+
+  test("deck colors: commander identity vs. main deck colors", () => {
+    const cards = { Cmdr: { color_identity: ["R"] }, Bolt: { color_identity: ["R"] }, Counterspell: { color_identity: ["U"] }, Wastes: { color_identity: [] } };
+    const main = { Bolt: 4, Counterspell: 4 };
+    assert.equal(deckColors({ format: "commander", commanders: ["Cmdr"], boards: { mainboard: main } }, cards), "R");
+    assert.equal(deckColors({ format: "standard", commanders: [], boards: { mainboard: main } }, cards), "UR");
+    assert.equal(deckColors({ format: "standard", commanders: [], boards: { mainboard: { Wastes: 20 } } }, cards), "");
+  });
+
+  test("deck list: constructed decks get main-deck colors and format size", async () => {
+    svc.importText("Deck\n4 Skullclamp\n56 Mountain\n", "Lst", { format: "standard", force: true });
+    const d = (await svc.listDecks()).find((x) => x.slug === "lst")!;
+    assert.equal(d.cards, 60);
+    assert.deepEqual(d.deck_size, { min: 60 });
+    assert.equal(d.format_label, "Standard");
+    assert.equal(d.commander_art, "art:Skullclamp"); // most-played nonland card
+  });
+
+  test("cover art: card, url, upload, reset, delete", async () => {
+    svc.importText("Deck\n4 Skullclamp\n56 Mountain\n", "Cov", { format: "standard", force: true });
+    await assert.rejects(svc.setCover("cov", { card: "Sol Ring" }), BadRequest); // not in the deck
+    await svc.setCover("cov", { card: "Skullclamp" });
+    assert.equal((await svc.listDecks()).find((x) => x.slug === "cov")!.commander_art, "art:Skullclamp");
+    await assert.rejects(svc.setCover("cov", { url: "javascript:alert(1)" }), BadRequest);
+    assert.deepEqual((await svc.setCover("cov", { url: "https://example.com/a.png" })).cover, { url: "https://example.com/a.png" });
+    const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]);
+    assert.throws(() => svc.uploadCover("cov", png, "image/svg+xml"), BadRequest);
+    assert.throws(() => svc.uploadCover("cov", new Uint8Array(12), "image/png"), BadRequest); // contents aren't a PNG
+    const { cover } = svc.uploadCover("cov", png, "image/png");
+    assert.ok("upload" in cover! && cover.upload.endsWith(".png"));
+    assert.deepEqual(svc.coverFile("cov")?.bytes, png);
+    const file = join(process.env.DECKHELPER_DECKS_DIR!, "covers", (cover as { upload: string }).upload);
+    assert.ok(existsSync(file));
+    await svc.setCover("cov", null); // reset removes the uploaded file
+    assert.ok(!existsSync(file));
+    assert.equal(svc.coverFile("cov"), null);
+    svc.uploadCover("cov", png, "image/png");
+    const again = (await svc.getDeck("cov")).cover as { upload: string };
+    svc.deleteDeck("cov"); // deleting the deck removes its upload too
+    assert.ok(!existsSync(join(process.env.DECKHELPER_DECKS_DIR!, "covers", again.upload)));
+  });
+
+  test("slugs: emoji-only names and different names that slugify the same", async () => {
+    assert.equal(slugify("Krenko Goblins"), "krenko-goblins");
+    assert.equal(slugify("🕊️"), "1f54a"); // the variation selector is dropped
+    assert.equal(slugify("🦦"), "1f9a6");
+    assert.equal(slugify("!!!"), "deck");
+    assert.equal(svc.importText("Deck\n1 Mountain\n", "🕊️").slug, "1f54a");
+    assert.equal(svc.importText("Deck\n1 Mountain\n", "🦦").slug, "1f9a6");
+    assert.equal(svc.importText("Deck\n1 Mountain\n", "Otters!").slug, "otters");
+    assert.equal(svc.importText("Deck\n1 Mountain\n", "otters?").slug, "otters-2");
+    assert.equal((await svc.createDeck("OTTERS", { format: "standard" })).slug, "otters-3");
+    assert.throws(() => svc.importText("Deck\n1 Mountain\n", "Otters!"), BadRequest); // same name: a re-import
+    assert.throws(() => svc.importText("Deck\n1 Mountain\n", "otters?"), BadRequest); // found at otters-2
+    assert.throws(() => svc.importText("Deck\n1 Mountain\n", "New", { slug: "otters" }), BadRequest); // explicit slug kept
+    assert.equal(svc.importText("Deck\n2 Mountain\n", "Otters!", { force: true }).slug, "otters");
+  });
+
+  test("mana analysis settings: saved, merged, validated, used", async () => {
+    svc.importText("Deck\n1 Skullclamp\n1 Sol Ring\n38 Mountain\n", "Mbs", { format: "standard", force: true });
+    svc.setManabaseSettings("mbs", { discounts: { skullclamp: 1 }, free_mulligan: true });
+    svc.setManabaseSettings("mbs", { ignore: ["sol ring"] });
+    assert.deepEqual((await svc.getDeck("mbs")).manabase, { discounts: { Skullclamp: 1 }, free_mulligan: true, ignore: ["Sol Ring"] });
+    assert.throws(() => svc.setManabaseSettings("mbs", { discounts: { "Black Lotus": 2 } }), BadRequest);
+    const r = await svc.manabase("mbs", { sims: 300, variants: false });
+    assert.equal(r.settings.free_mulligan, true);
+    assert.deepEqual(r.settings.discounts, { Skullclamp: 1 });
+    assert.ok(!r.spells.some((x) => x.name === "Sol Ring"));
+    assert.equal((await svc.manabase("mbs", { sims: 300, variants: false, free_mulligan: false })).settings.free_mulligan, false); // override
+    svc.setManabaseSettings("mbs", { discounts: { Skullclamp: 0 }, ignore: [] });
+    assert.deepEqual((await svc.getDeck("mbs")).manabase, { free_mulligan: true });
+    svc.setManabaseSettings("mbs", { clear: true });
+    assert.equal((await svc.getDeck("mbs")).manabase, undefined);
+    // the MCP schema accepts a name -> number map
+    assert.deepEqual(validate(TOOLS.find((t) => t.name === "set_manabase_settings")!.inputSchema, { deck: "mbs", discounts: { "The Great Henge": 4 } }).errors, []);
+    assert.ok(validate(TOOLS.find((t) => t.name === "set_manabase_settings")!.inputSchema, { deck: "mbs", discounts: { x: "lots" } }).errors.length);
+  });
+
+  test("analyze: vintage restricted list", async () => {
+    svc.importText("Deck\n2 Sol Ring\n58 Mountain\n", "Vin", { force: true });
+    svc.setFormat("vin", "vintage");
+    const a = await svc.analyze("vin");
+    assert.ok(a.issues.includes("Restricted (max 1): 2x Sol Ring"), a.issues.join("; "));
+    assert.ok(!a.issues.some((i) => i.startsWith("Deck has")));
+  });
+
+  test("format changes: commanders, create, text export", async () => {
+    await svc.createDeck("Fmt", { commanders: ["Krenko, Mob Boss"], force: true });
+    await assert.rejects(svc.createDeck("Std", { format: "standard", commanders: ["Krenko, Mob Boss"], force: true }), BadRequest);
+    await assert.rejects(svc.createDeck("Std", { format: "standard", from_average: true, force: true }), BadRequest);
+    await assert.rejects(svc.createDeck("Bad", { format: "not-a-format", force: true }), BadRequest);
+    const r = svc.setFormat("fmt", "Standard");
+    assert.equal(r.format, "standard");
+    assert.deepEqual(r.commanders, []);
+    const d = await svc.getDeck("fmt");
+    assert.equal(d.boards.mainboard["Krenko, Mob Boss"], 1);
+    assert.equal(d.format_rules.label, "Standard");
+    await assert.rejects(svc.setCommanders("fmt", ["Krenko, Mob Boss"]), BadRequest);
+    assert.ok(svc.deckText("fmt").startsWith("Deck\n"));
+    assert.ok(svc.listFormats().some((f) => f.id === "pauper"));
+  });
+
   test("score explains itself", () => {
     const base = { name: "X", sources: ["commander", "commander:tokens"], lists: new Set(["newcards"]), synergy: 0.5, inclusion: 0.4, trend_zscore: 3, num_decks: 10 };
     const [sc, why] = score(base);
@@ -231,9 +369,9 @@ describe("analysis + scoring", () => {
 });
 
 describe("tool registry", () => {
-  test("31 tools, unique names, valid object schemas", () => {
-    assert.equal(TOOLS.length, 31);
-    assert.equal(new Set(TOOLS.map((t) => t.name)).size, 31);
+  test("35 tools, unique names, valid object schemas", () => {
+    assert.equal(TOOLS.length, 35);
+    assert.equal(new Set(TOOLS.map((t) => t.name)).size, 35);
     for (const t of TOOLS) {
       assert.equal(t.inputSchema.type, "object", t.name);
       assert.ok(t.description.length > 20, t.name);

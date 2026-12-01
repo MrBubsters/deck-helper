@@ -4,15 +4,20 @@
  * surface; front ends are thin wrappers.
  */
 
-import { existsSync, unlinkSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { randomBytes } from "node:crypto";
+import { join } from "node:path";
+import { config } from "./config.ts";
 import * as analysis from "./analysis.ts";
+import * as manabaseLib from "./manabase.ts";
 import * as archidekt from "./archidekt.ts";
-import { BOARDS, type Board, type Block, Deck, type DeckFile, DeckNotFound, diffBoards } from "./deck.ts";
+import { BOARDS, type Board, type Block, type Cover, Deck, type ManabaseSettings, type DeckFile, DeckNotFound, diffBoards } from "./deck.ts";
 import * as edhrec from "./edhrec.ts";
 import { HttpError } from "./http.ts";
 import * as moxfield from "./moxfield.ts";
 import * as recommend from "./recommend.ts";
 import * as scryfall from "./scryfall.ts";
+import { FORMATS, formatRules, normalizeFormat } from "./formats.ts";
 import * as spellbook from "./spellbook.ts";
 
 export class NotFound extends Error {
@@ -54,30 +59,60 @@ export async function cards(list: string[] | string) {
 }
 
 export const search = (query: string, limit = 50, order = "edhrec") => scryfall.search(query, limit, order);
+/** Resolve dropped Scryfall URLs (image or card page) to cards; the first URL that resolves wins. */
+export async function resolveDrop(urls: string[]) {
+  for (const u of urls.slice(0, 6)) {
+    const c = await scryfall.fromUrl(u).catch(() => null);
+    if (c) return c;
+  }
+  return null;
+}
 export const autocomplete = (partial: string) => scryfall.autocomplete(partial);
 
 // ---------------- decks ----------------
 
-/** All decks, with commander art + color identity for the deck picker (from the card cache). */
+/**
+ * All decks for the deck picker (card data from the cache): art, colors and format size. Commander formats use the
+ * commanders' art and color identity; other formats use their most-played nonland card's art and the main deck's colors.
+ */
 export async function listDecks() {
-  const decks = Deck.listAll();
-  const cmdrs = new Set(decks.flatMap((d) => d.commanders));
+  const decks = Deck.listAll().map((d) => {
+    const rules = formatRules(d.format);
+    const mainboard = rules.commander ? {} : (Deck.load(d.slug).boards.mainboard ?? {});
+    return { d, rules, mainboard };
+  });
+  const wanted = new Set(decks.flatMap(({ d, mainboard }) => [...d.commanders, ...Object.keys(mainboard), ...(d.cover && "card" in d.cover ? [d.cover.card] : [])]));
   let found: Record<string, scryfall.CardSummary> = {};
   try {
-    if (cmdrs.size) found = (await scryfall.collection(cmdrs)).found;
+    if (wanted.size) found = (await scryfall.collection(wanted)).found;
   } catch {
-    // offline: the list still works without art
+    // offline: the list still works without art or colors
   }
-  return decks.map((d) => {
-    const cs = d.commanders.map((c) => found[c]).filter(Boolean);
-    const ci = new Set(cs.flatMap((c) => c.color_identity));
-    return { ...d, commander_art: cs.find((c) => c.images.art_crop)?.images.art_crop ?? null, color_identity: [..."WUBRG"].filter((x) => ci.has(x)).join("") };
+  return decks.map(({ d, rules, mainboard }) => {
+    const art = rules.commander
+      ? d.commanders.map((c) => found[c]?.images.art_crop).find(Boolean)
+      : Object.entries(mainboard)
+          .filter(([n]) => found[n] && analysis.primaryType(found[n]) !== "Land")
+          .sort((a, b) => b[1] - a[1])
+          .map(([n]) => found[n].images.art_crop)
+          .find(Boolean);
+    const coverCard = d.cover && "card" in d.cover ? found[d.cover.card]?.images.art_crop : null;
+    return {
+      ...d,
+      format_label: rules.label,
+      deck_size: rules.size,
+      /** Default or chosen-card art; the UI shows `cover` url/upload instead when set. */
+      commander_art: coverCard ?? art ?? null,
+      color_identity: analysis.deckColors({ format: d.format, commanders: d.commanders, boards: { mainboard } }, found),
+    };
   });
 }
 
 /** A deck as the API returns it: the deck file without the sync snapshot, plus slug/count and optional card data. */
 export type DeckView = Omit<DeckFile, "remote"> & {
   slug: string;
+  /** The deck's format rules (formats.ts). */
+  format_rules: ReturnType<typeof formatRules>;
   card_count: number;
   cards?: Record<string, scryfall.CardSummary>;
   not_found?: string[];
@@ -87,7 +122,7 @@ export async function getDeck(ref: string, opts: { with_cards?: boolean; history
   const { with_cards = false, history = 10 } = opts;
   const d = load(ref);
   const { remote: _remote, ...json } = d.toJSON();
-  const out: DeckView = { ...json, slug: d.slug, card_count: d.count(), history: history ? d.history.slice(-history) : [] };
+  const out: DeckView = { ...json, slug: d.slug, format_rules: formatRules(d.format), card_count: d.count(), history: history ? d.history.slice(-history) : [] };
   if (with_cards) {
     const { found, missing } = await scryfall.collection(d.allNames());
     out.cards = found; // keyed by the name as it appears in the boards
@@ -101,10 +136,31 @@ export function deckText(ref: string, opts: { include_maybe?: boolean; tags?: bo
 }
 
 const exists = (d: Deck) => existsSync(d.path);
+const sameName = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
 
-export async function createDeck(name: string, opts: { commanders?: string[] | string; notes?: string; from_average?: boolean; slug?: string; force?: boolean } = {}) {
-  const d = new Deck({ name, commanders: names(opts.commanders), slug: opts.slug });
-  if (exists(d) && !opts.force) throw new BadRequest(`Deck '${d.slug}' exists (pass force=true to overwrite)`);
+/**
+ * Pick the slug for a new deck. A deck with the same name already there is a re-import: refuse unless force.
+ * A different deck that merely slugifies the same (e.g. "Otters!" vs "otters?") gets "-2", "-3", ... instead.
+ * An explicit slug is never changed.
+ */
+function claimSlug(d: Deck, opts: { slug?: string | null; force?: boolean }) {
+  if (!exists(d) || opts.force) return;
+  const taken = () => new BadRequest(`Deck '${d.slug}' exists (pass force=true to overwrite)`);
+  if (opts.slug) throw taken();
+  const base = d.slug;
+  for (let i = 2; exists(d); i++) {
+    if (sameName(Deck.load(d.path).name, d.name)) throw taken();
+    d.slug = `${base}-${i}`;
+  }
+}
+
+export async function createDeck(name: string, opts: { format?: string; commanders?: string[] | string; notes?: string; from_average?: boolean; slug?: string; force?: boolean } = {}) {
+  const format = parseFormat(opts.format ?? "commander");
+  const rules = formatRules(format);
+  const d = new Deck({ name, commanders: names(opts.commanders), slug: opts.slug, format });
+  if (!rules.commander && d.commanders.length) throw new BadRequest(`${rules.label} decks have no commander`);
+  if (opts.from_average && format !== "commander") throw new BadRequest("from_average uses EDHREC's Commander data and only works for Commander decks");
+  claimSlug(d, opts);
   if (d.commanders.length) {
     const { found, missing } = await scryfall.collection(d.commanders);
     if (missing.length) throw new BadRequest(`Unknown commander name(s): ${missing.join(", ")}`);
@@ -123,10 +179,17 @@ export async function createDeck(name: string, opts: { commanders?: string[] | s
   return { slug: d.slug, path: d.path, commanders: d.commanders, cards: d.count() };
 }
 
-export function importText(text: string, name: string, opts: { commanders?: string[] | string; slug?: string; source_url?: string | null; force?: boolean } = {}) {
+export function importText(text: string, name: string, opts: { format?: string; commanders?: string[] | string; slug?: string; source_url?: string | null; force?: boolean } = {}) {
   const d = Deck.fromText(text, name, names(opts.commanders));
+  if (opts.format) {
+    d.format = parseFormat(opts.format);
+    if (!formatRules(d.format).commander) {
+      for (const c of d.commanders) d.boards.mainboard[c] = (d.boards.mainboard[c] ?? 0) + 1;
+      d.commanders = [];
+    }
+  }
   if (opts.slug) d.slug = opts.slug;
-  if (exists(d) && !opts.force) throw new BadRequest(`Deck '${d.slug}' exists (pass force=true to overwrite)`);
+  claimSlug(d, opts);
   const url = opts.source_url;
   if (url && url.includes("moxfield.com")) {
     d.moxfieldId = moxfield.publicId(url);
@@ -151,15 +214,85 @@ export async function importUrl(url: string, opts: { name?: string; slug?: strin
     }
     if (opts.name) d.name = opts.name;
   } else throw new BadRequest("Only archidekt.com and moxfield.com URLs are supported; paste text for other sites.");
-  if (exists(d) && !opts.force) throw new BadRequest(`Deck '${d.slug}' exists (pass force=true to overwrite)`);
+  claimSlug(d, opts);
   d.save();
   return { slug: d.slug, name: d.name, commanders: d.commanders, cards: d.count(), sources: d.sources };
 }
 
 export function deleteDeck(ref: string) {
   const d = load(ref);
+  removeUpload(d);
   unlinkSync(d.path);
   return { deleted: d.slug };
+}
+
+// ---------------- cover art ----------------
+
+const COVER_TYPES: Record<string, { ext: string; magic: (b: Uint8Array) => boolean }> = {
+  "image/png": { ext: "png", magic: (b) => b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47 },
+  "image/jpeg": { ext: "jpg", magic: (b) => b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff },
+  "image/webp": { ext: "webp", magic: (b) => String.fromCharCode(...b.slice(0, 4)) === "RIFF" && String.fromCharCode(...b.slice(8, 12)) === "WEBP" },
+  "image/gif": { ext: "gif", magic: (b) => String.fromCharCode(...b.slice(0, 4)) === "GIF8" },
+};
+export const COVER_MAX_BYTES = 8 * 1024 * 1024;
+const coversDir = () => join(config.decksDir, "covers");
+
+function removeUpload(d: Deck) {
+  if (d.cover && "upload" in d.cover) {
+    try { unlinkSync(join(coversDir(), d.cover.upload)); } catch { /* already gone */ }
+  }
+}
+
+/** Choose the deck's cover: a card's art (`card`, any card in the deck), an image `url`, or null for the default. */
+export async function setCover(ref: string, cover: { card?: string | null; url?: string | null } | null) {
+  const d = load(ref);
+  let next: Cover | null = null;
+  if (cover?.card) {
+    const { found, missing } = await scryfall.collection([cover.card]);
+    if (missing.length) throw new BadRequest(`Unknown card name: ${cover.card}`);
+    const name = found[cover.card].name;
+    if (!d.allNames().has(name)) throw new BadRequest(`${name} is not in this deck`);
+    next = { card: name };
+  } else if (cover?.url) {
+    let u: URL;
+    try { u = new URL(cover.url); } catch { throw new BadRequest("Cover URL is not a valid URL"); }
+    if (u.protocol !== "https:" && u.protocol !== "http:") throw new BadRequest("Cover URL must be http(s)");
+    next = { url: u.toString() };
+  }
+  removeUpload(d);
+  d.cover = next;
+  d.log("cover", [], "all", next ? ("card" in next ? `cover: ${next.card}` : "cover: image link") : "cover: default");
+  d.save();
+  return { cover: d.cover };
+}
+
+/** Store an uploaded cover image (PNG, JPEG, WebP or GIF; checked by content, max 8 MB) and make it the cover. */
+export function uploadCover(ref: string, bytes: Uint8Array, contentType: string) {
+  const d = load(ref);
+  const type = COVER_TYPES[contentType.split(";")[0].trim().toLowerCase()];
+  if (!type) throw new BadRequest("Cover must be a PNG, JPEG, WebP or GIF image");
+  if (bytes.length > COVER_MAX_BYTES) throw new BadRequest("Cover image is larger than 8 MB");
+  if (bytes.length < 12 || !type.magic(bytes)) throw new BadRequest("File contents don't match the image type");
+  mkdirSync(coversDir(), { recursive: true });
+  const file = `${d.slug}-${randomBytes(4).toString("hex")}.${type.ext}`; // new name per upload busts browser caches
+  writeFileSync(join(coversDir(), file), bytes);
+  removeUpload(d);
+  d.cover = { upload: file };
+  d.log("cover", [], "all", "cover: uploaded image");
+  d.save();
+  return { cover: d.cover };
+}
+
+/** The uploaded cover image for serving, or null when the deck has none. */
+export function coverFile(ref: string): { bytes: Uint8Array<ArrayBuffer>; type: string } | null {
+  const d = load(ref);
+  if (!d.cover || !("upload" in d.cover)) return null;
+  const file = d.cover.upload;
+  if (!/^[\w.-]+$/.test(file)) return null; // never follow a path out of the covers dir
+  const entry = Object.entries(COVER_TYPES).find(([, t]) => file.endsWith(`.${t.ext}`));
+  const path = join(coversDir(), file);
+  if (!entry || !existsSync(path)) return null;
+  return { bytes: new Uint8Array(readFileSync(path)), type: entry[0] };
 }
 
 export function renameDeck(ref: string, name: string) {
@@ -274,6 +407,8 @@ export async function setQuantity(ref: string, name: string, qty: number, opts: 
 
 export async function setCommanders(ref: string, list: string[] | string) {
   const d = load(ref);
+  const rules = formatRules(d.format);
+  if (!rules.commander && names(list).length) throw new BadRequest(`${rules.label} decks have no commander (change the format first)`);
   const wanted = names(list);
   const { found, missing } = await scryfall.collection(wanted);
   if (missing.length) throw new BadRequest(`Unknown card name(s): ${missing.join(", ")}`);
@@ -293,6 +428,31 @@ export async function setCommanders(ref: string, list: string[] | string) {
   return { commanders: d.commanders, count: d.count() };
 }
 
+/** Change a deck's format. Leaving a commander format moves the commanders into the main deck. */
+export function setFormat(ref: string, format: string) {
+  const d = load(ref);
+  const next = parseFormat(format);
+  if (!formatRules(next).commander && d.commanders.length) {
+    for (const c of d.commanders) d.boards.mainboard[c] = (d.boards.mainboard[c] ?? 0) + 1;
+    d.commanders = [];
+  }
+  const prev = d.format;
+  d.format = next;
+  d.log("format", [], "all", `${prev} -> ${next}`);
+  d.save();
+  return { format: d.format, format_rules: formatRules(d.format), commanders: d.commanders };
+}
+
+/** Format ids the store accepts: every known format, plus "custom" (no legality or size checks). */
+export const listFormats = () => [...FORMATS.map(({ id, label, commander, size, copies, sideboard }) => ({ id, label, commander, size, copies, sideboard })), { id: "custom", label: "Custom", commander: false, size: { min: 0 }, copies: null, sideboard: null }];
+
+function parseFormat(name: string): string {
+  if (name.trim().toLowerCase() === "custom") return "custom";
+  const f = normalizeFormat(name);
+  if (!f) throw new BadRequest(`Unknown format '${name}'; valid: ${FORMATS.map((x) => x.id).join(", ")}, custom`);
+  return f;
+}
+
 export function setNotes(ref: string, text: string, append = false) {
   const d = load(ref);
   d.notes = (d.notes && append ? d.notes + "\n" : "") + text;
@@ -302,6 +462,57 @@ export function setNotes(ref: string, text: string, append = false) {
 
 export function history(ref: string, n = 20) {
   return load(ref).history.slice(-n);
+}
+
+/** Mana base color analysis (Monte Carlo): cast rate and delay per spell, sources per color, "+1 land" variants. */
+export async function manabase(ref: string, opts: { sims?: number; seed?: number; variants?: boolean } & ManabaseSettings = {}) {
+  const d = load(ref);
+  const { found } = await scryfall.collection([...d.commanders, ...Object.keys(d.boards.mainboard)]);
+  // Saved settings, overridden by anything passed for this run.
+  const saved = d.manabase ?? {};
+  const pick = <T,>(v: T | undefined, s: T | undefined) => (v !== undefined && v !== null ? v : s);
+  return {
+    deck: d.slug,
+    ...manabaseLib.analyzeManabase(d, found, {
+      sims: opts.sims, seed: opts.seed, variants: opts.variants,
+      free_mulligan: pick(opts.free_mulligan, saved.free_mulligan),
+      discounts: pick(opts.discounts, saved.discounts), ignore: pick(opts.ignore, saved.ignore),
+    }),
+  };
+}
+
+/**
+ * Save mana base analysis settings on the deck (merged with what's there). discounts: generic mana off a card's
+ * cost ({"The Great Henge": 4}; 0 removes it); ignore: cards left out; free_mulligan.
+ */
+export function setManabaseSettings(ref: string, s: ManabaseSettings & { clear?: boolean }) {
+  const d = load(ref);
+  const cur: ManabaseSettings = s.clear ? {} : { ...(d.manabase ?? {}) };
+  const deckNames = new Map([...d.allNames()].map((n) => [n.toLowerCase(), n]));
+  const known = (n: string) => {
+    const name = deckNames.get(n.toLowerCase());
+    if (!name) throw new BadRequest(`${n} is not in this deck`);
+    return name;
+  };
+  delete (cur as Record<string, unknown>).on; // retired setting: games always draw on turn 1
+  if (s.free_mulligan !== undefined) cur.free_mulligan = s.free_mulligan ?? undefined;
+  if (s.discounts) {
+    const next = { ...(cur.discounts ?? {}) };
+    for (const [n, v] of Object.entries(s.discounts)) {
+      const name = known(n);
+      const amount = Math.floor(Number(v));
+      if (!Number.isFinite(amount) || amount < 0 || amount > 20) throw new BadRequest(`Discount for ${name} must be 0-20`);
+      if (amount === 0) delete next[name];
+      else next[name] = amount;
+    }
+    cur.discounts = Object.keys(next).length ? next : undefined;
+  }
+  if (s.ignore) cur.ignore = s.ignore.length ? [...new Set(s.ignore.map(known))] : undefined;
+  for (const k of Object.keys(cur) as (keyof ManabaseSettings)[]) if (cur[k] === undefined) delete cur[k];
+  d.manabase = Object.keys(cur).length ? cur : null;
+  d.log("manabase", [], "all", `mana analysis settings: ${JSON.stringify(d.manabase ?? {})}`);
+  d.save();
+  return { manabase: d.manabase };
 }
 
 export async function analyze(ref: string, roleCards = false) {
@@ -456,6 +667,8 @@ export async function deckOracle(ref: string, maxText = 350) {
 
 /**
  * Combos in the deck (mainboard + commanders), near-misses, and Spellbook's bracket estimate.
+ *   bracket_estimate: null outside commander-style formats (brackets are a Commander system); combo power
+ *     flags still come from the same Spellbook call
  *   included: every combo whose pieces are all present, with power flags (two-card, lock, extra turns...)
  *   maybeboard_completes: near-misses whose missing pieces are all on the maybeboard (possible accidental combos)
  *   almost: combos one card away, most popular first
@@ -474,6 +687,8 @@ export async function combos(ref: string, almostLimit = 40) {
   const flags = est.combo_flags ?? {};
   delete est.combo_flags;
   for (const c of found.included) c.flags = flags[c.id] ?? {};
+  const isCommander = formatRules(d.format).commander;
+  if (!isCommander) for (const c of [...found.included, ...found.almost]) { c.bracket = null; c.bracket_tag = null; }
   const maybe = new Set(Object.keys(d.boards.maybeboard));
   const almost = [...found.almost].sort((a, b) => b.popularity - a.popularity);
   const completes = almost.filter((c) => c.missing.length && c.missing.every((m) => maybe.has(m)));
@@ -484,7 +699,7 @@ export async function combos(ref: string, almostLimit = 40) {
   return {
     deck: d.slug,
     identity: found.identity,
-    bracket_estimate: est,
+    bracket_estimate: isCommander ? est : null,
     included,
     maybeboard_completes: completes,
     almost: almost.filter((c) => !completes.includes(c)).slice(0, almostLimit),
@@ -497,7 +712,7 @@ export async function combos(ref: string, almostLimit = 40) {
 // ---------------- recommendations ----------------
 
 export async function recommendCards(opts: {
-  deck?: string | null; commanders?: string[] | null; colors?: string | null; themes?: string[] | null; queries?: string[] | null;
+  deck?: string | null; format?: string | null; commanders?: string[] | null; colors?: string | null; themes?: string[] | null; queries?: string[] | null;
   roles?: string[] | null; types?: string[] | null; text?: string | null; max_usd?: number | null; no_game_changers?: boolean;
   new_only?: boolean; since?: string | null; include_lands?: boolean; budget_page?: string | null; limit?: number; with_text?: boolean;
 } = {}) {
@@ -507,6 +722,7 @@ export async function recommendCards(opts: {
     try { new RegExp(opts.text); } catch { throw new BadRequest(`Invalid text regex: ${opts.text}`); }
   }
   const res = await recommend.recommend({
+    format: opts.format ? parseFormat(opts.format) : null,
     commanders: [...(opts.commanders ?? [])], colors: opts.colors, themes: [...(opts.themes ?? [])], queries: [...(opts.queries ?? [])],
     deck: opts.deck ? load(opts.deck) : null, limit: opts.limit ?? 60, max_usd: opts.max_usd, no_game_changers: opts.no_game_changers,
     types: [...(opts.types ?? [])], roles: [...(opts.roles ?? [])], text: opts.text, new_only: opts.new_only, since: opts.since,

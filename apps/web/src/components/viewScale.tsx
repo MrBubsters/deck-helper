@@ -20,6 +20,25 @@ function load(storeKey: string): Record<View, number> {
   return out;
 }
 
+/**
+ * A UI choice remembered across decks and reloads (localStorage), limited to `allowed` values. Falls back to
+ * `initial` when storage is unavailable or holds something else.
+ */
+export function useStoredChoice<T extends string>(storeKey: string, initial: T, allowed: readonly T[]) {
+  const [value, setValue] = useState<T>(() => {
+    try {
+      const saved = localStorage.getItem(storeKey) as T | null;
+      if (saved && allowed.includes(saved)) return saved;
+    } catch { /* storage unavailable */ }
+    return initial;
+  });
+  const set = (next: T) => {
+    setValue(next);
+    try { localStorage.setItem(storeKey, next); } catch { /* ignore */ }
+  };
+  return [value, set] as const;
+}
+
 /** Per-view scale for one tab, remembered in localStorage under `storeKey`. */
 export function useViewScale(storeKey: string, view: View) {
   const [scales, setScales] = useState(() => load(storeKey));

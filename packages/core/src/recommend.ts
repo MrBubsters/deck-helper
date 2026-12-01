@@ -18,10 +18,20 @@ import * as edhrec from "./edhrec.ts";
 import { HttpError } from "./http.ts";
 import type { CardImages } from "./scryfall.ts";
 import { collection, search } from "./scryfall.ts";
+import type { CardSummary } from "./scryfall.ts";
+import { formatRules } from "./formats.ts";
+
+/** Legal (or restricted) in the format; summaries cached before legalities existed fall back to commander_legal. */
+function isLegal(c: CardSummary, format: string): boolean {
+  const l = c.legalities && Object.keys(c.legalities).length ? c.legalities[format] : format === "commander" ? (c.commander_legal ? "legal" : "not_legal") : "legal";
+  return l === "legal" || l === "restricted";
+}
 
 const BASIC_LANDS = new Set(["Plains", "Island", "Swamp", "Mountain", "Forest", "Wastes"]);
 
 export interface RecommendRequest {
+  /** Format id (formats.ts); defaults to the deck's format, else commander. */
+  format?: string | null;
   commanders?: string[];
   /** Needed only when there is no commander, e.g. "WB". */
   colors?: string | null;
@@ -108,7 +118,10 @@ async function buildPool(req: RecommendRequest) {
   const pool = new Map<string, PoolEntry>();
   const warnings: string[] = [];
   let meta: Record<string, unknown> = {};
-  const commanders = req.commanders ?? [];
+  const fmt = formatRules(req.format);
+  const commanders = fmt.commander ? (req.commanders ?? []) : [];
+  if (!fmt.commander && (req.themes?.length ?? 0) > 0)
+    warnings.push(`EDHREC themes are Commander data; ${fmt.label} candidates from them are only filtered for legality.`);
   if (commanders.length) {
     const page = await edhrec.commander(commanders, null, req.budget_page);
     meta = { edhrec_header: page.header, edhrec_decks: page.num_decks, edhrec_themes: page.themes.slice(0, 25) };
@@ -130,7 +143,7 @@ async function buildPool(req: RecommendRequest) {
   const ci = req.colors ?? "";
   const colorLimited = commanders.length > 0 || req.colors != null;
   for (const q of req.queries ?? []) {
-    const full = `(${q}) legal:commander` + (colorLimited ? ` id<=${ci || "C"}` : "");
+    const full = `(${q})` + (fmt.known ? ` legal:${fmt.id}` : "") + (colorLimited ? ` id<=${ci || "C"}` : "");
     for (const c of await search(full, 150)) merge(pool, { name: c.name }, `scryfall:${q}`);
   }
   return { pool, warnings, meta };
@@ -188,9 +201,15 @@ export function score(c: PoolEntry & { edhrec_rank?: number | null }): [number, 
 }
 
 export async function recommend(req: RecommendRequest) {
-  if (req.deck && !req.commanders?.length) req.commanders = [...req.deck.commanders];
+  req.format ??= req.deck?.format ?? "commander";
+  const fmt = formatRules(req.format);
+  if (!fmt.commander) req.commanders = [];
+  else if (req.deck && !req.commanders?.length) req.commanders = [...req.deck.commanders];
   const { pool, warnings, meta } = await buildPool(req);
-  if (!pool.size) return { candidates: [] as Candidate[], warnings: warnings.length ? warnings : ["Empty pool: give a commander, themes, or queries."], ...meta };
+  if (!pool.size) {
+    const hint = fmt.commander ? "Empty pool: give a commander, themes, or queries." : `Empty pool: EDHREC has no ${fmt.label} data, so give Scryfall queries (e.g. --query 'o:"draw a card"').`;
+    return { candidates: [] as Candidate[], warnings: warnings.length ? warnings : [hint], ...meta };
+  }
 
   const { found: cards, missing } = await collection(pool.keys());
   const inDeck = new Set(req.deck ? [...req.deck.commanders, ...Object.keys(req.deck.boards.mainboard)] : []);
@@ -204,7 +223,7 @@ export async function recommend(req: RecommendRequest) {
   for (const [name, p] of pool) {
     const c = cards[name];
     if (!c || inDeck.has(name) || inDeck.has(c.name)) continue;
-    if (!c.commander_legal) continue;
+    if (fmt.known && !isLegal(c, fmt.id)) continue;
     if (ci && !c.color_identity.every((x) => ci.has(x))) continue;
     if (req.max_usd != null && (c.usd ?? 0) > req.max_usd) continue;
     if (req.no_game_changers && c.game_changer) continue;

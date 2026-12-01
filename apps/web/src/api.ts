@@ -1,3 +1,4 @@
+import type { FormatInfo, ManabaseResult, ManabaseSettings } from "./types";
 import type { Analysis, Board, BlocksResult, Candidate, Card, CombosResult, Deck, DeckSummary, HistoryEntry, PublishPlan, RecommendResult } from "./types";
 
 export class ApiError extends Error {
@@ -61,13 +62,20 @@ export interface CompareResult {
 export const api = {
   listDecks: () => req<{ decks: DeckSummary[] }>("/api/decks").then((r) => r.decks),
   getDeck: (slug: string) => req<Deck>(`/api/decks/${encodeURIComponent(slug)}?cards=true&history=20`),
-  createDeck: (b: { name: string; commanders?: string[]; notes?: string; from_average?: boolean }) =>
+  formats: () => req<{ formats: FormatInfo[] }>("/api/formats").then((r) => r.formats),
+  createDeck: (b: { name: string; format?: string; commanders?: string[]; notes?: string; from_average?: boolean }) =>
     post<{ slug: string }>("/api/decks", b),
-  importText: (b: { text: string; name: string; source_url?: string; commanders?: string[] }) =>
+  importText: (b: { text: string; name: string; format?: string; source_url?: string; commanders?: string[] }) =>
     post<{ slug: string }>("/api/decks/import-text", b),
   importUrl: (b: { url: string; name?: string }) => post<{ slug: string }>("/api/decks/import-url", b),
+  setCover: (slug: string, cover: { card?: string; url?: string } | null) => put<unknown>(`/api/decks/${slug}/cover`, cover ?? {}),
+  uploadCover: async (slug: string, file: File) => {
+    const res = await fetch(`/api/decks/${slug}/cover/upload`, { method: "POST", headers: { "Content-Type": file.type }, body: file });
+    if (!res.ok) throw new ApiError(res.status, ((await res.json().catch(() => ({}))) as { message?: string }).message || `HTTP ${res.status}`);
+    return res.json();
+  },
   deleteDeck: (slug: string) => req<{ deleted: string }>(`/api/decks/${slug}`, { method: "DELETE" }),
-  patchDeck: (slug: string, b: { name?: string; notes?: string; commanders?: string[] }) => patch<unknown>(`/api/decks/${slug}`, b),
+  patchDeck: (slug: string, b: { name?: string; notes?: string; commanders?: string[]; format?: string }) => patch<unknown>(`/api/decks/${slug}`, b),
   deckText: (slug: string, maybe = true, tags = false) => req<string>(`/api/decks/${slug}/text?maybe=${maybe}&tags=${tags}`),
 
   combos: (slug: string, almostLimit = 40) => req<CombosResult>(`/api/decks/${slug}/combos?almost_limit=${almostLimit}`),
@@ -89,6 +97,8 @@ export const api = {
   /** Read the cards in one photo (a base64 data URL). */
   scan: (image: string) => post<ScanResult>("/api/scan", { image }),
   comparePhysical: (slug: string, cards: Record<string, number>) => post<CompareResult>(`/api/decks/${slug}/compare`, { cards }),
+  manabase: (slug: string) => req<ManabaseResult>(`/api/decks/${slug}/manabase`),
+  setManabaseSettings: (slug: string, b: ManabaseSettings & { clear?: boolean }) => put<{ manabase: ManabaseSettings | null }>(`/api/decks/${slug}/manabase-settings`, b),
   analyze: (slug: string) => req<Analysis>(`/api/decks/${slug}/analyze?role_cards=true`),
   history: (slug: string, n = 100) => req<{ history: HistoryEntry[] }>(`/api/decks/${slug}/history?n=${n}`).then((r) => r.history),
   publish: (slug: string) => req<PublishPlan>(`/api/decks/${slug}/publish`),
@@ -97,6 +107,7 @@ export const api = {
 
   cards: (names: string[]) => req<{ cards: Card[]; not_found: string[] }>(`/api/cards?names=${encodeURIComponent(names.join(";"))}`),
   search: (q: string, limit = 60) => req<{ cards: Card[] }>(`/api/search?q=${encodeURIComponent(q)}&limit=${limit}`).then((r) => r.cards),
+  resolveDrop: (urls: string[]) => post<{ card: Card | null }>("/api/resolve-drop", { urls }).then((r) => r.card),
   autocomplete: (q: string) => req<{ names: string[] }>(`/api/autocomplete?q=${encodeURIComponent(q)}`).then((r) => r.names),
 
   recommend: (b: Record<string, unknown>) => post<RecommendResult>("/api/recommend", b),

@@ -51,22 +51,28 @@ export function createApp(agent = new Agent()) {
   // ---------------- cards ----------------
   app.get("/api/cards", async (c) => c.json(await svc.cards(c.req.query("names") ?? "")));
   app.get("/api/search", async (c) => c.json({ cards: await svc.search(c.req.query("q") ?? "", int(c.req.query("limit"), 60), c.req.query("order") ?? "edhrec") }));
+  app.post("/api/resolve-drop", async (c) => {
+    const b = await c.req.json<{ urls?: unknown }>().catch(() => ({ urls: [] }));
+    const urls = Array.isArray(b.urls) ? b.urls.filter((u): u is string => typeof u === "string") : [];
+    return c.json({ card: await svc.resolveDrop(urls) });
+  });
   app.get("/api/autocomplete", async (c) => {
     const q = c.req.query("q") ?? "";
     return c.json({ names: q.length >= 2 ? await svc.autocomplete(q) : [] });
   });
 
   // ---------------- decks ----------------
+  app.get("/api/formats", (c) => c.json({ formats: svc.listFormats() }));
   app.get("/api/decks", async (c) => c.json({ decks: await svc.listDecks() }));
   app.post("/api/decks", async (c) => {
     const b = await body(c);
     need(b, "name");
-    return c.json(await svc.createDeck(b.name, { commanders: b.commanders, notes: b.notes ?? "", from_average: !!b.from_average, force: !!b.force }));
+    return c.json(await svc.createDeck(b.name, { format: b.format, commanders: b.commanders, notes: b.notes ?? "", from_average: !!b.from_average, force: !!b.force }));
   });
   app.post("/api/decks/import-text", async (c) => {
     const b = await body(c);
     need(b, "text", "name");
-    return c.json(svc.importText(b.text, b.name, { commanders: b.commanders, source_url: b.source_url, force: !!b.force }));
+    return c.json(svc.importText(b.text, b.name, { format: b.format, commanders: b.commanders, source_url: b.source_url, force: !!b.force }));
   });
   app.post("/api/decks/import-url", async (c) => {
     const b = await body(c);
@@ -82,8 +88,25 @@ export function createApp(agent = new Agent()) {
     let out: Record<string, unknown> = {};
     if ("name" in b) out = { ...out, ...svc.renameDeck(slug, b.name) };
     if ("notes" in b) out = { ...out, ...svc.setNotes(slug, b.notes, !!b.append) };
+    if ("format" in b) out = { ...out, ...svc.setFormat(slug, b.format) };
     if ("commanders" in b) out = { ...out, ...(await svc.setCommanders(slug, b.commanders)) };
     return c.json(out);
+  });
+  // Cover art: JSON {card} | {url} | {} (default); raw image body to upload; GET serves an uploaded image.
+  app.put("/api/decks/:slug/cover", async (c) => {
+    const b = await body(c);
+    return c.json(await svc.setCover(c.req.param("slug"), b.card || b.url ? { card: b.card, url: b.url } : null));
+  });
+  app.post("/api/decks/:slug/cover/upload", async (c) => {
+    const len = Number(c.req.header("content-length") ?? 0);
+    if (len > svc.COVER_MAX_BYTES) throw new BadRequest("Cover image is larger than 8 MB");
+    const bytes = new Uint8Array(await c.req.arrayBuffer());
+    return c.json(svc.uploadCover(c.req.param("slug"), bytes, c.req.header("content-type") ?? ""));
+  });
+  app.get("/api/decks/:slug/cover", (c) => {
+    const f = svc.coverFile(c.req.param("slug"));
+    if (!f) return c.json({ error: "not_found", message: "No uploaded cover" }, 404);
+    return c.body(f.bytes, 200, { "Content-Type": f.type, "X-Content-Type-Options": "nosniff", "Cache-Control": "private, max-age=31536000, immutable" });
   });
   app.get("/api/decks/:slug/text", (c) =>
     c.text(svc.deckText(c.req.param("slug"), { include_maybe: bool(c.req.query("maybe"), true), tags: bool(c.req.query("tags"), false) })));
@@ -125,6 +148,14 @@ export function createApp(agent = new Agent()) {
     if (typeof b.cards !== "object" || Array.isArray(b.cards)) throw new BadRequest("'cards' must be an object of card name -> quantity");
     return c.json(svc.comparePhysical(c.req.param("slug"), b.cards));
   });
+  app.get("/api/decks/:slug/manabase", async (c) => {
+    const fm = c.req.query("free_mulligan");
+    return c.json(await svc.manabase(c.req.param("slug"), {
+      sims: int(c.req.query("sims"), 8000), variants: bool(c.req.query("variants"), true),
+      free_mulligan: fm === undefined ? undefined : bool(fm, true),
+    }));
+  });
+  app.put("/api/decks/:slug/manabase-settings", async (c) => c.json(svc.setManabaseSettings(c.req.param("slug"), await body(c))));
   app.get("/api/decks/:slug/analyze", async (c) => c.json(await svc.analyze(c.req.param("slug"), bool(c.req.query("role_cards"), true))));
   app.get("/api/decks/:slug/history", (c) => c.json({ history: svc.history(c.req.param("slug"), int(c.req.query("n"), 50)) }));
   app.get("/api/decks/:slug/publish", (c) => {

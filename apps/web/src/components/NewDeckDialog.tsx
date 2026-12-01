@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import type { FormatInfo } from "../types";
 import { Icon, Mark } from "../brand";
 import { agentApi, api } from "../api";
 import { addToDecklist, photoDataUrl } from "../util";
@@ -19,6 +20,10 @@ interface Photo {
 export default function NewDeckDialog({ onClose, onCreated }: { onClose: () => void; onCreated: (slug: string) => void }) {
   const [mode, setMode] = useState<Mode>("new");
   const [name, setName] = useState("");
+  const [format, setFormat] = useState("commander");
+  const [formats, setFormats] = useState<FormatInfo[]>([]);
+  useEffect(() => { api.formats().then(setFormats).catch(() => setFormats([])); }, []);
+  const isCmd = formats.find((f) => f.id === format)?.commander ?? true;
   const [commander, setCommander] = useState("");
   const [partner, setPartner] = useState("");
   const [notes, setNotes] = useState("");
@@ -83,8 +88,8 @@ export default function NewDeckDialog({ onClose, onCreated }: { onClose: () => v
       let r: { slug: string };
       if (mode === "new") {
         if (!name.trim()) throw new Error("Give the deck a name");
-        const commanders = [commander, partner].map((s) => s.trim()).filter(Boolean);
-        r = await api.createDeck({ name: name.trim(), commanders, notes, from_average: fromAverage });
+        const commanders = isCmd ? [commander, partner].map((s) => s.trim()).filter(Boolean) : [];
+        r = await api.createDeck({ name: name.trim(), format, commanders, notes, from_average: isCmd && format === "commander" && fromAverage });
       } else if (mode === "url") {
         if (!url.trim()) throw new Error("Paste a deck URL");
         r = await api.importUrl({ url: url.trim(), name: name.trim() || undefined });
@@ -95,8 +100,9 @@ export default function NewDeckDialog({ onClose, onCreated }: { onClose: () => v
         r = await api.importText({
           text,
           name: name.trim(),
+          format,
           source_url: sourceUrl.trim() || undefined,
-          commanders: commander.trim() ? [commander.trim()] : undefined,
+          commanders: isCmd && commander.trim() ? [commander.trim()] : undefined,
         });
       }
       toast.info("Deck ready");
@@ -144,8 +150,20 @@ export default function NewDeckDialog({ onClose, onCreated }: { onClose: () => v
           </label>
         )}
 
+        {mode !== "url" && (
+          <label>
+            Format
+            <select value={format} onChange={(e) => setFormat(e.target.value)}>
+              {(formats.length ? formats : [{ id: "commander", label: "Commander" } as FormatInfo]).map((f) => (
+                <option key={f.id} value={f.id}>{f.label}</option>
+              ))}
+            </select>
+          </label>
+        )}
+
         {mode === "new" && (
           <>
+            {isCmd && (<>
             <label>
               Commander
               <CardNameInput value={commander} onChange={setCommander} placeholder="Krenko, Mob Boss" commandersOnly />
@@ -154,14 +172,15 @@ export default function NewDeckDialog({ onClose, onCreated }: { onClose: () => v
               Partner / background (optional)
               <CardNameInput value={partner} onChange={setPartner} placeholder="" commandersOnly />
             </label>
+            </>)}
             <label>
               Plan / notes
               <textarea rows={3} value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Win cons, key synergies, bracket, budget…" />
             </label>
-            <label className="row">
+            {format === "commander" && <label className="row">
               <input type="checkbox" checked={fromAverage} onChange={(e) => setFromAverage(e.target.checked)} />
               Seed with EDHREC's average deck (a generic skeleton to reshape)
-            </label>
+            </label>}
           </>
         )}
 
@@ -217,10 +236,12 @@ export default function NewDeckDialog({ onClose, onCreated }: { onClose: () => v
                 placeholder={"Commander\n1 Krenko, Mob Boss\n\nDeck\n1 Sol Ring\n12 Mountain\n\nMaybeboard\n1 Goblin Lackey"}
               />
             </label>
-            <label>
-              Commander (if the list has no “Commander” section)
-              <CardNameInput value={commander} onChange={setCommander} placeholder="Taken out of the 99 automatically" commandersOnly />
-            </label>
+            {isCmd && (
+              <label>
+                Commander (if the list has no “Commander” section)
+                <CardNameInput value={commander} onChange={setCommander} placeholder="Taken out of the 99 automatically" commandersOnly />
+              </label>
+            )}
             <label>
               Source URL (optional, e.g. the Moxfield link)
               <input value={sourceUrl} onChange={(e) => setSourceUrl(e.target.value)} placeholder="https://moxfield.com/decks/..." />

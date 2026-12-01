@@ -277,7 +277,8 @@ input[type="checkbox"] { accent-color: var(--accent); width: 15px; height: 15px;
 .pillar p { margin: 0; color: var(--muted); line-height: 1.5; font-size: 0.9rem; }
 
 /* ---------- deck header ---------- */
-.deck-header { position: relative; overflow: hidden; background: var(--bg-2); }
+.deck-header { position: relative; background: var(--bg-2); z-index: 6; }
+.deck-header-clip { position: absolute; inset: 0; overflow: hidden; }
 .deck-header-art {
   position: absolute; inset: 0; background-size: cover; background-position: center 28%;
   filter: saturate(1.05); transform: scale(1.04);
@@ -289,6 +290,11 @@ input[type="checkbox"] { accent-color: var(--accent); width: 15px; height: 15px;
     linear-gradient(0deg, rgba(15, 16, 19, 0.9) 0%, transparent 60%);
 }
 .deck-header-inner { position: relative; z-index: 2; display: grid; grid-template-columns: 1fr minmax(280px, 400px); gap: 2rem; padding: 1.7rem 1.75rem 1.4rem; }
+.deck-header-inner.has-cmdr { grid-template-columns: auto 1fr minmax(280px, 400px); }
+.deck-commanders { display: flex; gap: 0.6rem; align-self: start; }
+.commander-card { padding: 0; border: 0; background: none; cursor: pointer; width: 150px; border-radius: 4.75% / 3.5%; box-shadow: var(--shadow-2), 0 0 0 1px rgba(0, 0, 0, 0.7); transition: transform 0.15s, box-shadow 0.15s; }
+.commander-card:hover { transform: translateY(-2px); box-shadow: var(--shadow-2), 0 0 0 2px var(--accent); }
+.commander-card img { width: 100%; display: block; border-radius: 4.75% / 3.5%; }
 .deck-title h1 { font-size: clamp(1.9rem, 3.4vw, 2.6rem); margin: 0.35rem 0 0.4rem; font-weight: 700; }
 .deck-meta { display: flex; flex-wrap: wrap; gap: 0.75rem; align-items: center; color: var(--muted); }
 .commanders { color: var(--text-2); font-size: 1rem; }
@@ -314,6 +320,8 @@ input[type="checkbox"] { accent-color: var(--accent); width: 15px; height: 15px;
 /* ---------- cards tab ---------- */
 .cards-tab, .rec { display: grid; grid-template-columns: 1fr; }
 .cards-tab.with-detail, .rec.with-detail { grid-template-columns: 1fr 350px; }
+.cards-tab.with-search { grid-template-columns: 1fr 380px; }
+.cards-tab.with-search.with-detail { grid-template-columns: 1fr 380px 350px; }
 .cards-main, .rec-main { min-width: 0; }
 .scale { display: inline-flex; align-items: center; gap: 0.5rem; color: var(--muted); font-size: 0.85rem; }
 .scale input { width: 7rem; accent-color: var(--accent); }
@@ -359,20 +367,25 @@ input[type="checkbox"] { accent-color: var(--accent); width: 15px; height: 15px;
 .list .row-actions { white-space: nowrap; text-align: right; opacity: 0; }
 .list tr:hover .row-actions { opacity: 1; }
 .row-actions button { margin-left: 0.2rem; }
-/* Text view: dense name + cost rows in CSS columns, so a whole deck fits on a laptop screen without scrolling. */
-.text-cols { column-width: calc(18.5rem * var(--scale, 1)); column-gap: 2rem; column-rule: 1px solid var(--line); padding: 0 1.25rem 0.8rem; }
+/* Text view: dense name + cost rows in balanced columns (TextColumns), so a whole deck fits on a laptop screen. */
+/* Sized from the browser's default font size (`medium`), not the app's pinned root size; same look at the 16px default. */
+.text-cols { display: grid; column-gap: 2rem; padding: 0 1.25rem 0.8rem; align-items: start; font-size: medium; }
+.text-col { min-width: 0; }
+/* Divider centered in the 2rem gap: 1rem of space on either side of it. */
+.text-col + .text-col { border-left: 1px solid var(--line); padding-left: 1rem; margin-left: -1rem; }
 .board-split .text-cols { padding-top: 0.2rem; }
+/* Each category stays whole in one column. */
 .text-group { padding-bottom: 2.2rem; }
-.text-group-head { break-inside: avoid; }
-.text-group h4 { margin: 0 0 0.45rem; padding-top: 0.5rem; }
+.text-group h4 { margin: 0 0 0.45rem; padding-top: 0.5rem; font-size: 0.92em; } /* 1.05rem at the 16px default */
 .text-group h4::after { content: ""; flex: 1; height: 1px; background: linear-gradient(90deg, var(--line-2), transparent); }
 .text-row {
   display: flex; align-items: center; gap: 0.4rem; padding: 0.22rem 0.4rem; margin: 0 -0.4rem; border-radius: 4px;
-  font-size: calc(15px * var(--scale, 1)); line-height: 1.35; cursor: pointer; break-inside: avoid;
+  font-size: calc(0.9375em * var(--scale, 1)); line-height: 1.35; cursor: pointer; break-inside: avoid;
 }
 .text-row:hover, .text-row.active { background: var(--bg-2); }
 .text-row.active { box-shadow: inset 2px 0 0 var(--accent); }
-.text-row .qty { flex: none; min-width: 1.1em; color: var(--muted); font-variant-numeric: tabular-nums; }
+/* Count right-aligned in its slot and tucked against the name (the row's gap is 0.4rem; this leaves ~0.25em). */
+.text-row .qty { flex: none; min-width: 1.1em; text-align: right; margin-right: calc(0.25em - 0.4rem); color: var(--muted); font-variant-numeric: tabular-nums; }
 .text-row .name { flex: 1; min-width: 0; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .text-row .mana-cost { flex: none; }
 
@@ -592,7 +605,8 @@ details.inline summary { cursor: pointer; }
   .sidebar:not(.nav-open) .deck-list,
   .sidebar:not(.nav-open) .sidebar-foot { display: none; }
   .sidebar.nav-open .deck-list { max-height: 55vh; }
-  .deck-header-inner { grid-template-columns: 1fr; gap: 1rem; padding: 1.1rem 1rem 1rem; }
+  .deck-header-inner, .deck-header-inner.has-cmdr { grid-template-columns: 1fr; gap: 1rem; padding: 1.1rem 1rem 1rem; }
+  .commander-card { width: 120px; }
   .deck-title h1 { font-size: 1.8rem; }
   .deck-stats { gap: 1.1rem; margin-top: 0.9rem; }
   .deck-tabs { position: static; overflow-x: auto; backdrop-filter: none; scrollbar-width: none; }
@@ -664,3 +678,55 @@ textarea { font-family: var(--font-body); }
   .scan-commit { justify-content: stretch; padding: 0.7rem 0.8rem; }
   .scan-commit .btn { flex: 1; }
 }
+/* ---------- drag and drop + search panel ---------- */
+.board-zone { border: 2px dashed transparent; border-radius: 10px; transition: border-color 0.12s, background 0.12s; }
+.board-zone.armed { border-color: var(--line-2); min-height: 4rem; }
+.board-zone.over { border-color: var(--accent); background: rgba(255, 255, 255, 0.03); }
+[draggable="true"] { cursor: grab; }
+.search-panel {
+  position: sticky; top: var(--tabs-h); align-self: start; max-height: calc(100vh - var(--tabs-h)); overflow: auto;
+  border-left: 1px solid var(--line); background: var(--bg-2); padding: 0.9rem; display: flex; flex-direction: column; gap: 0.6rem;
+}
+.search-head { display: flex; justify-content: space-between; align-items: center; }
+.search-head h3 { margin: 0; }
+.detail-close.static { position: static; }
+.search-form { display: flex; gap: 0.4rem; }
+.search-form input { flex: 1; min-width: 0; }
+.search-opt { font-size: 0.82rem; color: var(--text-2); display: flex; gap: 0.4rem; align-items: center; }
+.search-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 0.6rem; }
+
+/* ---------- format picker (deck header eyebrow) ---------- */
+.format-select {
+  font: inherit; letter-spacing: inherit; text-transform: inherit; color: inherit;
+  background: rgba(15, 16, 19, 0.5); border: 1px solid var(--line-2); border-radius: 6px; padding: 0.05rem 0.3rem; cursor: pointer;
+}
+.format-select:hover { border-color: var(--accent); }
+
+/* ---------- cover art picker ---------- */
+.cover-anchor { position: absolute; top: 0.7rem; right: 0.9rem; z-index: 4; }
+.cover-btn { background: rgba(15, 16, 19, 0.6); opacity: 0.55; transition: opacity 0.15s; }
+.deck-header:hover .cover-btn, .cover-btn:focus-visible { opacity: 1; }
+.cover-picker {
+  position: absolute; right: 0; top: calc(100% + 0.4rem); width: min(380px, 90vw); display: flex; flex-direction: column; gap: 0.55rem;
+  padding: 0.85rem; border-radius: var(--radius); background: var(--bg-2); border: 1px solid var(--line-2); box-shadow: var(--shadow-2);
+}
+.cover-picker.over { border-color: var(--accent); }
+.cover-picker input { min-width: 0; }
+
+/* ---------- mana base panel (Analyze tab) ---------- */
+.manabase { grid-column: 1 / -1; display: flex; flex-direction: column; gap: 0.7rem; }
+.manabase h3 { margin: 0; }
+.manabase h3 .spacer { flex: 1; }
+.manabase .num { text-align: right; font-variant-numeric: tabular-nums; }
+.manabase td.ok { color: var(--ok); } .manabase td.warn { color: var(--warn); }
+.manabase b.ok { color: var(--ok); } .manabase b.warn { color: var(--warn); }
+.mb-sub { margin: 0.4rem 0 0; font-size: 0.8rem; letter-spacing: 0.1em; text-transform: uppercase; color: var(--muted); }
+.mb-name .tag { margin-left: 0.4rem; }
+.mb-notes { margin: 0.2rem 0 0; padding-left: 1.1rem; }
+.mb-colors { max-width: 520px; }
+.mb-settings { align-items: center; }
+.mb-discount { width: 3.2em; text-align: right; padding: 0.15rem 0.35rem; font: inherit; font-size: 0.85rem; }
+.mb-reducers { max-width: 720px; }
+.mb-reducers .mb-name .small { margin-top: 0.15rem; }
+/* Double-faced spell // land cards are listed under both groups; the tag says so. */
+.mdfc-tag { flex: none; margin-left: 0.35rem; padding: 0 0.3rem; border: 1px solid var(--line-2); border-radius: 4px; font-size: 0.62rem; font-weight: 650; letter-spacing: 0.05em; color: var(--muted); vertical-align: middle; }

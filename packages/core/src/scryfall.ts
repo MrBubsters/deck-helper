@@ -31,6 +31,10 @@ export interface CardSummary {
   color_identity: string[];
   keywords: string[];
   commander_legal: boolean;
+  /** Scryfall legality per format key ("legal", "not_legal", "restricted", "banned"). */
+  legalities: Record<string, string>;
+  /** Mana symbols the card can produce (W/U/B/R/G/C), from Scryfall; [] when none (fetchlands, most spells). */
+  produced_mana: string[];
   game_changer: boolean;
   edhrec_rank: number | null;
   usd: number | null;
@@ -57,6 +61,7 @@ export interface ScryfallCard {
   color_identity?: string[];
   keywords?: string[];
   legalities?: Record<string, string>;
+  produced_mana?: string[];
   game_changer?: boolean;
   edhrec_rank?: number;
   prices?: Record<string, string | null>;
@@ -70,7 +75,7 @@ export interface ScryfallCard {
 }
 
 // Bump when the summary shape changes so stale cached summaries are not reused.
-const CARD_KEY = "card2:";
+const CARD_KEY = "card4:"; // bumped when CardSummary gains fields (card3: legalities, card4: produced_mana)
 
 function oracleText(card: ScryfallCard): string {
   if (card.oracle_text != null) return card.oracle_text;
@@ -113,6 +118,8 @@ export function summarize(card: ScryfallCard): CardSummary {
     color_identity: card.color_identity ?? [],
     keywords: card.keywords ?? [],
     commander_legal: card.legalities?.commander === "legal",
+    legalities: card.legalities ?? {},
+    produced_mana: card.produced_mana ?? [],
     game_changer: Boolean(card.game_changer),
     edhrec_rank: card.edhrec_rank ?? null,
     // like Python's `price(usd) or price(usd_foil)`: a $0.00 price falls back to foil
@@ -141,6 +148,38 @@ export async function named(name: string, fuzzy = false): Promise<CardSummary> {
   if (hit) return hit;
   const card = await getJson<ScryfallCard>(`${API}/cards/named`, { params: { [fuzzy ? "fuzzy" : "exact"]: name }, ttl: config.ttlScryfall });
   return remember(card);
+}
+
+const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
+
+/**
+ * Resolve a Scryfall URL (a card image such as cards.scryfall.io/.../<id>.webp, or a scryfall.com/card/<set>/<num> page)
+ * or an EDHREC card page (edhrec.com/cards/<slug>) to a card. Only those hosts are accepted, and the API URL is built from the parsed parts, never from the input.
+ * Returns null when the URL is not a Scryfall card link.
+ */
+export async function fromUrl(raw: string): Promise<CardSummary | null> {
+  let u: URL;
+  try {
+    u = new URL(raw);
+  } catch {
+    return null;
+  }
+  let path: string | null = null;
+  if (u.hostname === "cards.scryfall.io") {
+    const id = u.pathname.match(UUID)?.[0];
+    if (id) path = `/cards/${id.toLowerCase()}`;
+  } else if (u.hostname === "scryfall.com" || u.hostname === "www.scryfall.com") {
+    const m = u.pathname.match(/^\/card\/([a-z0-9]{2,6})\/([a-z0-9★†-]{1,12})(?:\/|$)/i);
+    if (m) path = `/cards/${m[1].toLowerCase()}/${encodeURIComponent(m[2])}`;
+  }
+  if (!path && (u.hostname === "edhrec.com" || u.hostname === "www.edhrec.com")) {
+    // EDHREC card/commander pages: /cards/sanctum-lurker. Slugs drop punctuation, so look the name up fuzzily.
+    const slug = u.pathname.match(/^\/(?:cards|commanders)\/([a-z0-9-]{2,120})\/?$/i)?.[1];
+    if (!slug) return null;
+    return named(slug.replace(/-/g, " "), true).catch(() => null);
+  }
+  if (!path) return null;
+  return remember(await getJson<ScryfallCard>(`${API}${path}`, { ttl: config.ttlScryfall }));
 }
 
 /**
