@@ -739,3 +739,10 @@ textarea { font-family: var(--font-body); }
 .block-text .row-x:hover { color: var(--danger, var(--warn)); }
 .block-overlap { flex: none; font-size: 0.7rem; font-weight: 650; color: var(--accent); border: 1px solid var(--line-2); border-radius: 999px; padding: 0 0.35rem; }
 .block-extra { margin-top: 0.6rem; max-width: 320px; }
+
+/* ---------- deck tabs: "More" extends the bar ---------- */
+.tab-extra { animation: tab-slide 0.16s ease-out; }
+@keyframes tab-slide { from { opacity: 0; transform: translateX(-0.5rem); } to { opacity: 1; transform: none; } }
+.tab-more .icon:last-child { transition: transform 0.16s; }
+.tab-more.open .icon:last-child { transform: rotate(180deg); }
+@media (prefers-reduced-motion: reduce) { .tab-extra { animation: none; } .tab-more .icon:last-child { transition: none; } }

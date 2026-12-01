@@ -10,6 +10,7 @@ import RecommendTab from "./RecommendTab";
 import HistoryTab from "./HistoryTab";
 import PublishTab from "./PublishTab";
 import AgentPanel from "./AgentPanel";
+import { useStoredChoice } from "./viewScale";
 import BlocksTab from "./BlocksTab";
 import CombosTab from "./CombosTab";
 import ScanTab from "./ScanTab";
@@ -17,6 +18,36 @@ import { agentApi } from "../api";
 import { CountRing, Icon, ManaPips, identityGradient } from "../brand";
 
 type Tab = "cards" | "scan" | "blocks" | "combos" | "analyze" | "recommend" | "history" | "publish";
+/** Tabs always shown in the bar, in order; the rest slide out after them when "More" is clicked. */
+const MAIN_TABS: Tab[] = ["cards", "blocks", "recommend", "analyze", "combos"];
+const MORE_TABS: Tab[] = ["scan", "history", "publish"];
+const tabLabel = (t: Tab) => t[0].toUpperCase() + t.slice(1);
+
+/**
+ * The less-used tabs plus the "More" toggle that extends the tab bar with them (remembered per browser). While one of
+ * them is open it stays in the bar even when collapsed.
+ */
+function MoreTabs({ tab, onPick }: { tab: Tab; onPick: (t: Tab) => void }) {
+  const [state, setState] = useStoredChoice("dh.moreTabs", "closed", ["open", "closed"]);
+  const open = state === "open";
+  const shown = open ? MORE_TABS : MORE_TABS.filter((t) => t === tab);
+  return (
+    <>
+      {shown.map((t) => (
+        <button key={t} className={`tab tab-extra ${tab === t ? "active" : ""}`} onClick={() => onPick(t)}>
+          <Icon name={t} size={15} />
+          {tabLabel(t)}
+        </button>
+      ))}
+      <button className={`tab tab-more ${open ? "open" : ""}`} onClick={() => setState(open ? "closed" : "open")} aria-expanded={open}
+        title={open ? "Hide Scan, History and Publish" : "Show Scan, History and Publish"}>
+        {!open && <Icon name="more" size={15} />}
+        {open ? "Less" : "More"}
+        <Icon name="chevron" size={13} />
+      </button>
+    </>
+  );
+}
 
 export interface DeckOps {
   add: (names: string[], board: Board, reason?: string) => Promise<void>;
@@ -213,12 +244,13 @@ export default function DeckView({ slug, onChanged, onDeleted }: { slug: string;
       </header>
 
       <div className="tabs deck-tabs">
-        {(["cards", "scan", "blocks", "combos", "analyze", "recommend", "history", "publish"] as Tab[]).map((t) => (
+        {MAIN_TABS.map((t) => (
           <button key={t} className={`tab ${tab === t ? "active" : ""}`} onClick={() => setTab(t)}>
             <Icon name={t} size={15} />
-            {t[0].toUpperCase() + t.slice(1)}
+            {tabLabel(t)}
           </button>
         ))}
+        <MoreTabs tab={tab} onPick={setTab} />
         <span className="spacer" />
         <button className={`btn small agent-toggle ${showAgent ? "on" : ""}`} onClick={() => setShowAgent((v) => !v)}>
           <Icon name="agent" size={15} /> Agent
