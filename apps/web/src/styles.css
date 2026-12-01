@@ -700,3 +700,12 @@ textarea { font-family: var(--font-body); }
 .mb-reducers .mb-name .small { margin-top: 0.15rem; }
 /* Double-faced spell // land cards are listed under both groups; the tag says so. */
 .mdfc-tag { flex: none; margin-left: 0.35rem; padding: 0 0.3rem; border: 1px solid var(--line-2); border-radius: 4px; font-size: 0.62rem; font-weight: 650; letter-spacing: 0.05em; color: var(--muted); vertical-align: middle; }
+
+/* ---------- Blocks tab views (Art / Text / List) ---------- */
+.block-text { column-width: calc(16rem * var(--scale, 1)); column-gap: 2rem; font-size: medium; }
+.block-text .text-row { cursor: default; } /* sized like the Cards tab Text view; rows aren't clickable here */
+.block-text .row-x { flex: none; opacity: 0; background: none; border: 0; color: var(--muted); cursor: pointer; font-size: 1rem; line-height: 1; padding: 0 0.15rem; }
+.block-text .text-row:hover .row-x { opacity: 1; }
+.block-text .row-x:hover { color: var(--danger, var(--warn)); }
+.block-overlap { flex: none; font-size: 0.7rem; font-weight: 650; color: var(--accent); border: 1px solid var(--line-2); border-radius: 999px; padding: 0 0.35rem; }
+.block-extra { margin-top: 0.6rem; max-width: 320px; }
