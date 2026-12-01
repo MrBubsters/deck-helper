@@ -739,3 +739,16 @@ textarea { font-family: var(--font-body); }
 .block-text .row-x:hover { color: var(--danger, var(--warn)); }
 .block-overlap { flex: none; font-size: 0.7rem; font-weight: 650; color: var(--accent); border: 1px solid var(--line-2); border-radius: 999px; padding: 0 0.35rem; }
 .block-extra { margin-top: 0.6rem; max-width: 320px; }
+
+/* ---------- deck tabs: "More" menu ---------- */
+.tab-menu {
+  position: fixed; z-index: 30; min-width: 180px; display: flex; flex-direction: column; padding: 0.3rem;
+  background: var(--bg-2); border: 1px solid var(--line-2); border-radius: var(--radius-sm); box-shadow: var(--shadow-2);
+}
+.tab-menu button {
+  display: flex; align-items: center; gap: 0.55rem; background: transparent; border: 0; color: var(--text-2);
+  padding: 0.55rem 0.7rem; border-radius: 6px; cursor: pointer; font: inherit; text-align: left;
+}
+.tab-menu button:hover { background: var(--bg-3); color: var(--text); }
+.tab-menu button.active { color: var(--text); }
+.tab-menu button.active .icon { color: var(--accent); }

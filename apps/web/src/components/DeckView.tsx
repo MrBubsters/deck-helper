@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import type { Board, Deck, FormatInfo } from "../types";
 import { coverImage, money } from "../util";
@@ -17,6 +17,62 @@ import { agentApi } from "../api";
 import { CountRing, Icon, ManaPips, identityGradient } from "../brand";
 
 type Tab = "cards" | "scan" | "blocks" | "combos" | "analyze" | "recommend" | "history" | "publish";
+/** Tabs shown in the bar, in order; the rest live in the "More" menu. */
+const MAIN_TABS: Tab[] = ["cards", "blocks", "recommend", "analyze", "combos"];
+const MORE_TABS: Tab[] = ["scan", "history", "publish"];
+const tabLabel = (t: Tab) => t[0].toUpperCase() + t.slice(1);
+
+/**
+ * The "More" tab: a menu of the less-used tabs. Shows the picked tab's name while one of them is open. The menu is
+ * positioned fixed so the tab bar's horizontal scrolling on phones doesn't clip it.
+ */
+function MoreTabs({ tab, onPick }: { tab: Tab; onPick: (t: Tab) => void }) {
+  const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
+  const btn = useRef<HTMLButtonElement>(null);
+  const menu = useRef<HTMLDivElement>(null);
+  const active = MORE_TABS.includes(tab);
+  useEffect(() => {
+    if (!pos) return;
+    const close = (e: Event) => {
+      const t = e.target as Node;
+      if (e.type === "keydown" ? (e as KeyboardEvent).key === "Escape" : !menu.current?.contains(t) && !btn.current?.contains(t)) setPos(null);
+    };
+    const shut = () => setPos(null);
+    document.addEventListener("mousedown", close);
+    document.addEventListener("keydown", close);
+    window.addEventListener("resize", shut);
+    window.addEventListener("scroll", shut, true);
+    return () => {
+      document.removeEventListener("mousedown", close);
+      document.removeEventListener("keydown", close);
+      window.removeEventListener("resize", shut);
+      window.removeEventListener("scroll", shut, true);
+    };
+  }, [pos]);
+  const toggle = () => {
+    if (pos) return setPos(null);
+    const r = btn.current!.getBoundingClientRect();
+    setPos({ left: Math.min(r.left, window.innerWidth - 190), top: r.bottom + 4 });
+  };
+  return (
+    <>
+      <button ref={btn} className={`tab ${active ? "active" : ""}`} onClick={toggle} aria-haspopup="menu" aria-expanded={!!pos}>
+        <Icon name={active ? tab : "more"} size={15} />
+        {active ? tabLabel(tab) : "More"}
+        <Icon name="chevron" size={13} />
+      </button>
+      {pos && (
+        <div ref={menu} className="tab-menu" role="menu" style={{ left: pos.left, top: pos.top }}>
+          {MORE_TABS.map((t) => (
+            <button key={t} role="menuitem" className={tab === t ? "active" : ""} onClick={() => { onPick(t); setPos(null); }}>
+              <Icon name={t} size={15} /> {tabLabel(t)}
+            </button>
+          ))}
+        </div>
+      )}
+    </>
+  );
+}
 
 export interface DeckOps {
   add: (names: string[], board: Board, reason?: string) => Promise<void>;
@@ -213,12 +269,13 @@ export default function DeckView({ slug, onChanged, onDeleted }: { slug: string;
       </header>
 
       <div className="tabs deck-tabs">
-        {(["cards", "scan", "blocks", "combos", "analyze", "recommend", "history", "publish"] as Tab[]).map((t) => (
+        {MAIN_TABS.map((t) => (
           <button key={t} className={`tab ${tab === t ? "active" : ""}`} onClick={() => setTab(t)}>
             <Icon name={t} size={15} />
-            {t[0].toUpperCase() + t.slice(1)}
+            {tabLabel(t)}
           </button>
         ))}
+        <MoreTabs tab={tab} onPick={setTab} />
         <span className="spacer" />
         <button className={`btn small agent-toggle ${showAgent ? "on" : ""}`} onClick={() => setShowAgent((v) => !v)}>
           <Icon name="agent" size={15} /> Agent
