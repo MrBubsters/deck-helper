@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { api } from "../api";
 import type { Board, Deck, FormatInfo } from "../types";
 import { coverImage, money } from "../util";
@@ -10,6 +10,7 @@ import RecommendTab from "./RecommendTab";
 import HistoryTab from "./HistoryTab";
 import PublishTab from "./PublishTab";
 import AgentPanel from "./AgentPanel";
+import { useStoredChoice } from "./viewScale";
 import BlocksTab from "./BlocksTab";
 import CombosTab from "./CombosTab";
 import ScanTab from "./ScanTab";
@@ -17,59 +18,33 @@ import { agentApi } from "../api";
 import { CountRing, Icon, ManaPips, identityGradient } from "../brand";
 
 type Tab = "cards" | "scan" | "blocks" | "combos" | "analyze" | "recommend" | "history" | "publish";
-/** Tabs shown in the bar, in order; the rest live in the "More" menu. */
+/** Tabs always shown in the bar, in order; the rest slide out after them when "More" is clicked. */
 const MAIN_TABS: Tab[] = ["cards", "blocks", "recommend", "analyze", "combos"];
 const MORE_TABS: Tab[] = ["scan", "history", "publish"];
 const tabLabel = (t: Tab) => t[0].toUpperCase() + t.slice(1);
 
 /**
- * The "More" tab: a menu of the less-used tabs. Shows the picked tab's name while one of them is open. The menu is
- * positioned fixed so the tab bar's horizontal scrolling on phones doesn't clip it.
+ * The less-used tabs plus the "More" toggle that extends the tab bar with them (remembered per browser). While one of
+ * them is open it stays in the bar even when collapsed.
  */
 function MoreTabs({ tab, onPick }: { tab: Tab; onPick: (t: Tab) => void }) {
-  const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
-  const btn = useRef<HTMLButtonElement>(null);
-  const menu = useRef<HTMLDivElement>(null);
-  const active = MORE_TABS.includes(tab);
-  useEffect(() => {
-    if (!pos) return;
-    const close = (e: Event) => {
-      const t = e.target as Node;
-      if (e.type === "keydown" ? (e as KeyboardEvent).key === "Escape" : !menu.current?.contains(t) && !btn.current?.contains(t)) setPos(null);
-    };
-    const shut = () => setPos(null);
-    document.addEventListener("mousedown", close);
-    document.addEventListener("keydown", close);
-    window.addEventListener("resize", shut);
-    window.addEventListener("scroll", shut, true);
-    return () => {
-      document.removeEventListener("mousedown", close);
-      document.removeEventListener("keydown", close);
-      window.removeEventListener("resize", shut);
-      window.removeEventListener("scroll", shut, true);
-    };
-  }, [pos]);
-  const toggle = () => {
-    if (pos) return setPos(null);
-    const r = btn.current!.getBoundingClientRect();
-    setPos({ left: Math.min(r.left, window.innerWidth - 190), top: r.bottom + 4 });
-  };
+  const [state, setState] = useStoredChoice("dh.moreTabs", "closed", ["open", "closed"]);
+  const open = state === "open";
+  const shown = open ? MORE_TABS : MORE_TABS.filter((t) => t === tab);
   return (
     <>
-      <button ref={btn} className={`tab ${active ? "active" : ""}`} onClick={toggle} aria-haspopup="menu" aria-expanded={!!pos}>
-        <Icon name={active ? tab : "more"} size={15} />
-        {active ? tabLabel(tab) : "More"}
+      {shown.map((t) => (
+        <button key={t} className={`tab tab-extra ${tab === t ? "active" : ""}`} onClick={() => onPick(t)}>
+          <Icon name={t} size={15} />
+          {tabLabel(t)}
+        </button>
+      ))}
+      <button className={`tab tab-more ${open ? "open" : ""}`} onClick={() => setState(open ? "closed" : "open")} aria-expanded={open}
+        title={open ? "Hide Scan, History and Publish" : "Show Scan, History and Publish"}>
+        {!open && <Icon name="more" size={15} />}
+        {open ? "Less" : "More"}
         <Icon name="chevron" size={13} />
       </button>
-      {pos && (
-        <div ref={menu} className="tab-menu" role="menu" style={{ left: pos.left, top: pos.top }}>
-          {MORE_TABS.map((t) => (
-            <button key={t} role="menuitem" className={tab === t ? "active" : ""} onClick={() => { onPick(t); setPos(null); }}>
-              <Icon name={t} size={15} /> {tabLabel(t)}
-            </button>
-          ))}
-        </div>
-      )}
     </>
   );
 }
