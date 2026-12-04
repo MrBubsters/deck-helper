@@ -129,3 +129,8 @@ TypeScript npm workspace; Node runs the `.ts` files directly.
   text import/export, blocks, history, diff), `analysis.ts` (roles, curve, legality), `recommend.ts` (pool + scoring)
 - `packages/cli/` (`dh`), `packages/mcp/` (`dh-mcp`), `apps/web/` (React UI in `src/`, Hono server + agent in `server/`)
 - Tests sit next to each package (`node --test`). Run everything with `npm test`; types with `npm run typecheck`.
+
+## Changing this repository
+When you change code in this repository, follow [CONTRIBUTING.md](CONTRIBUTING.md): PR titles are
+`<type>(<scope>): <summary>` (`polish` for any request that says "polish"), plus its rules for branch names,
+commits, the PR body, naming and the checks to run before opening a PR.
