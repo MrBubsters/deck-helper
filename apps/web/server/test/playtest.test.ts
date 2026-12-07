@@ -1,0 +1,172 @@
+import assert from "node:assert/strict";
+import { describe, test } from "node:test";
+import * as pt from "../../src/playtest.ts";
+
+/** Deterministic rng (mulberry32) so shuffles are repeatable. */
+function rng(seed: number) {
+  return () => {
+    seed = (seed + 0x6d2b79f5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+const EDH: pt.PlaytestDeck = { commanders: ["Krenko, Mob Boss"], mainboard: { Mountain: 36, "Sol Ring": 1, Skullclamp: 1, "Goblin Matron": 61 }, commander: true };
+const total = (g: pt.Game) => pt.ZONES.reduce((n, z) => n + g.zones[z].length, 0);
+const names = (cards: pt.PCard[]) => cards.map((c) => c.name);
+
+describe("playtest", () => {
+  test("new game: 7 in hand, commander in the command zone, 40 life, every card once", () => {
+    const g = pt.newGame(EDH, rng(1));
+    assert.equal(g.zones.hand.length, 7);
+    assert.equal(g.zones.library.length, 92);
+    assert.deepEqual(names(g.zones.command), ["Krenko, Mob Boss"]);
+    assert.equal(g.life, 40);
+    assert.equal(g.turn, 1);
+    const ids = pt.ZONES.flatMap((z) => g.zones[z].map((c) => c.id));
+    assert.equal(new Set(ids).size, 100);
+    assert.deepEqual(pt.newGame(EDH, rng(1)).zones.hand, g.zones.hand); // same seed, same shuffle
+    assert.notDeepEqual(names(pt.newGame(EDH, rng(2)).zones.library), names(g.zones.library));
+  });
+
+  test("60-card formats: 20 life, no command zone", () => {
+    const g = pt.newGame({ commanders: [], mainboard: { Mountain: 24, Bolt: 36 }, commander: false }, rng(3));
+    assert.equal(g.life, 20);
+    assert.equal(g.zones.command.length, 0);
+    assert.equal(g.zones.library.length, 53);
+  });
+
+  test("draw takes from the top and stops at an empty library", () => {
+    const g = pt.newGame(EDH, rng(1));
+    const topCard = g.zones.library[0];
+    const d = pt.draw(g);
+    assert.equal(d.zones.hand.at(-1), topCard);
+    assert.equal(d.zones.library.length, 91);
+    assert.equal(pt.draw(g, 500).zones.library.length, 0);
+    assert.equal(pt.draw(g, 500).zones.hand.length, 99);
+    const empty = pt.draw(g, 500);
+    assert.equal(pt.draw(empty), empty); // nothing to draw: unchanged
+    assert.equal(g.zones.library.length, 92); // the original game is untouched
+  });
+
+  test("London mulligan: seven again, then cards owed to the bottom (first is free in Commander)", () => {
+    let g = pt.mulligan(pt.newGame(EDH, rng(1)), { free: true }, rng(9));
+    assert.equal(g.zones.hand.length, 7);
+    assert.equal(total(g), 100);
+    assert.equal(g.toBottom, 0);
+    g = pt.mulligan(g, { free: true }, rng(10));
+    assert.equal(g.mulligans, 2);
+    assert.equal(g.toBottom, 1);
+    const pick = g.zones.hand[3];
+    g = pt.move(g, pick.id, "library", "bottom");
+    assert.equal(g.toBottom, 0);
+    assert.deepEqual(g.zones.library.at(-1), pick);
+    assert.equal(g.zones.hand.length, 6);
+    assert.equal(pt.mulligan(pt.newGame(EDH, rng(1)), {}, rng(9)).toBottom, 1); // not free
+  });
+
+  test("move: play, tap, counters, leave the battlefield, top and bottom of the library", () => {
+    let g = pt.newGame(EDH, rng(1));
+    const a = g.zones.hand[0], b = g.zones.hand[1];
+    g = pt.move(g, a.id, "battlefield");
+    assert.equal(pt.zoneOf(g, a.id), "battlefield");
+    g = pt.addCounters(pt.toggleTap(g, a.id), a.id, 2);
+    assert.deepEqual(g.zones.battlefield[0], { ...a, tapped: true, counters: 2 });
+    assert.equal(pt.addCounters(g, a.id, -5).zones.battlefield[0].counters, 0);
+    assert.equal(pt.toggleTap(g, b.id), g); // only permanents tap
+    g = pt.move(g, a.id, "graveyard");
+    assert.deepEqual(g.zones.graveyard, [a]); // untapped, counters gone
+    g = pt.move(g, a.id, "library", "top");
+    assert.equal(g.zones.library[0].id, a.id);
+    g = pt.move(g, a.id, "library", "bottom"); // reorder within the library
+    assert.equal(g.zones.library.at(-1)!.id, a.id);
+    assert.notEqual(g.zones.library[0].id, a.id);
+    assert.equal(total(g), 100);
+    assert.equal(pt.move(g, 99999, "exile"), g);
+  });
+
+  test("next turn untaps, advances and draws", () => {
+    let g = pt.newGame(EDH, rng(1));
+    const a = g.zones.hand[0];
+    g = pt.toggleTap(pt.move(g, a.id, "battlefield"), a.id);
+    g = pt.nextTurn(g);
+    assert.equal(g.turn, 2);
+    assert.equal(g.zones.battlefield[0].tapped, false);
+    assert.equal(g.zones.hand.length, 7); // 7 - 1 played + 1 drawn
+  });
+
+  test("tokens live on the battlefield only; copies; commander tax", () => {
+    let g = pt.addToken(pt.newGame(EDH, rng(1)), " Treasure ");
+    const t = g.zones.battlefield[0];
+    assert.deepEqual({ name: t.name, token: t.token }, { name: "Treasure", token: true });
+    assert.equal(pt.addToken(g, "  "), g);
+    g = pt.copyPermanent(g, t.id);
+    assert.deepEqual(names(g.zones.battlefield), ["Treasure", "Treasure"]);
+    assert.notEqual(g.zones.battlefield[0].id, g.zones.battlefield[1].id);
+    g = pt.move(g, t.id, "graveyard");
+    assert.equal(g.zones.graveyard.length, 0); // gone, not in the graveyard
+    assert.equal(g.zones.battlefield.length, 1);
+    const cmdr = g.zones.command[0];
+    g = pt.move(g, cmdr.id, "battlefield");
+    g = pt.move(g, cmdr.id, "command");
+    g = pt.move(g, cmdr.id, "battlefield");
+    assert.equal(g.commanderCasts, 2);
+    assert.equal(g.zones.battlefield.find((c) => c.id === cmdr.id)!.commander, true);
+  });
+
+  test("shuffle keeps the same cards; mill; life", () => {
+    const g = pt.newGame(EDH, rng(1));
+    const s = pt.shuffleLibrary(g, rng(5));
+    assert.notDeepEqual(s.zones.library.map((c) => c.id), g.zones.library.map((c) => c.id));
+    assert.deepEqual(s.zones.library.map((c) => c.id).sort((x, y) => x - y), g.zones.library.map((c) => c.id).sort((x, y) => x - y));
+    const m = pt.mill(g, 3);
+    assert.deepEqual(m.zones.graveyard, g.zones.library.slice(0, 3));
+    assert.equal(pt.changeLife(pt.changeLife(g, -3), 1).life, 38);
+  });
+
+  test("free-form battlefield: positions, restacking, send to back", () => {
+    let g = pt.newGame(EDH, rng(1));
+    const [a, b, c] = g.zones.hand;
+    g = pt.move(g, a.id, "battlefield", "top", { x: 0.25, y: 0.5 });
+    g = pt.move(g, b.id, "battlefield", "top", { x: 2, y: -1 }); // clamped to the table
+    g = pt.move(g, c.id, "battlefield");
+    assert.deepEqual(g.zones.battlefield.map((k) => [k.id, k.x, k.y]), [[a.id, 0.25, 0.5], [b.id, 1, 0], [c.id, 0, 0]]);
+    // Dragging a permanent repositions it and brings it to the front; tapped state and counters stay.
+    g = pt.addCounters(pt.toggleTap(g, a.id), a.id, 1);
+    g = pt.move(g, a.id, "battlefield", "top", { x: 0.9, y: 0.9 });
+    assert.deepEqual(g.zones.battlefield.map((k) => k.id), [b.id, c.id, a.id]);
+    assert.deepEqual(g.zones.battlefield[2], { ...a, tapped: true, counters: 1, x: 0.9, y: 0.9 });
+    assert.equal(pt.move(g, a.id, "battlefield"), g); // no position: nothing to do
+    g = pt.sendToBack(g, a.id);
+    assert.deepEqual(g.zones.battlefield.map((k) => k.id), [a.id, b.id, c.id]);
+    assert.equal(pt.sendToBack(g, a.id), g);
+    g = pt.move(g, a.id, "hand");
+    assert.deepEqual(g.zones.hand.at(-1), a); // position, tap and counters are gone
+  });
+
+  test("free spots: left to right from the top, never on an occupied slot", () => {
+    let g = pt.newGame(EDH, rng(1));
+    const [a, b, c] = g.zones.hand;
+    assert.deepEqual(pt.freeSpot(g, 5, 3), { x: 0, y: 0 });
+    g = pt.move(g, a.id, "battlefield", "top", pt.freeSpot(g, 5, 3));
+    assert.deepEqual(pt.freeSpot(g, 5, 3), { x: 0.25, y: 0 });
+    g = pt.move(g, b.id, "battlefield", "top", { x: 0.27, y: 0.03 }); // dropped by hand near the second slot
+    assert.deepEqual(pt.freeSpot(g, 5, 3), { x: 0.5, y: 0 });
+    g = pt.move(g, c.id, "battlefield", "top", { x: 0.5, y: 0 });
+    assert.deepEqual(pt.freeSpot(g, 3, 2), { x: 1, y: 0 });
+    g = pt.move(g, g.zones.hand[0].id, "battlefield", "top", { x: 1, y: 0 });
+    assert.deepEqual(pt.freeSpot(g, 3, 2), { x: 0, y: 1 }); // a full first row wraps to the next
+    assert.deepEqual(pt.freeSpot(g, 1, 1), { x: 0.08, y: 0.12 }); // full table: fanned out from the corner
+    assert.deepEqual(pt.freeSpot(pt.newGame(EDH, rng(1)), 0, 0), { x: 0, y: 0 }); // table not measured yet
+  });
+
+  test("tokens carry their art and description; a copy lands beside the original", () => {
+    let g = pt.addToken(pt.newGame(EDH, rng(1)), { name: "Goblin", image: "img:goblin", note: "Creature — Goblin · 1/1" }, { x: 0.4, y: 0.4 });
+    const t = g.zones.battlefield[0];
+    assert.deepEqual({ name: t.name, image: t.image, note: t.note, token: t.token, x: t.x, y: t.y }, { name: "Goblin", image: "img:goblin", note: "Creature — Goblin · 1/1", token: true, x: 0.4, y: 0.4 });
+    g = pt.copyPermanent(g, t.id);
+    const copy = g.zones.battlefield[1];
+    assert.deepEqual([copy.name, copy.image, copy.token], ["Goblin", "img:goblin", true]);
+    assert.ok(copy.x > t.x && copy.y > t.y);
+  });
+});

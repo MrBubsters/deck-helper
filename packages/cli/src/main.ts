@@ -252,6 +252,17 @@ const TOP: Record<string, Command | Group> = {
         options: { "role-cards": { type: "boolean", help: "list the cards in each role" } },
         run: async (a) => emit(await svc.analyze(a.deck, a.roleCards)),
       },
+      tokens: {
+        help: "Tokens and emblems the deck's cards can make, with the cards that make them",
+        positionals: [{ name: "deck" }],
+        options: { maybe: { type: "boolean", help: "include the maybeboard" }, brief: { type: "boolean" } },
+        async run(a) {
+          const r = await svc.deckTokens(a.deck, { maybe: a.maybe });
+          if (!a.brief) return emit(r);
+          console.log(`${r.deck}: ${r.count} token${r.count === 1 ? "" : "s"}`);
+          for (const t of r.tokens) console.log(`  ${t.name}${t.power != null ? ` ${t.power}/${t.toughness}` : ""}  [${t.type_line ?? ""}]  <- ${t.from.join(", ")}`);
+        },
+      },
       manabase: {
         help: "Mana base color analysis: on-curve cast rate and delay per spell, sources per color, +1 land variants",
         positionals: [{ name: "deck" }],

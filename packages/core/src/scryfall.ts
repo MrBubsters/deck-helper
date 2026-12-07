@@ -44,6 +44,8 @@ export interface CardSummary {
   scryfall_uri: string | null;
   oracle_id: string | null;
   layout: string | null;
+  /** Tokens (and emblems) this card makes, from Scryfall's related cards; look them up with `byIds`. */
+  tokens: { id: string; name: string }[];
 }
 
 /** The subset of a Scryfall card object we read. */
@@ -72,10 +74,12 @@ export interface ScryfallCard {
   layout?: string;
   image_uris?: Record<string, string>;
   card_faces?: Array<{ name?: string; mana_cost?: string; oracle_text?: string; image_uris?: Record<string, string> }>;
+  all_parts?: Array<{ id?: string; component?: string; name?: string; type_line?: string }>;
 }
 
 // Bump when the summary shape changes so stale cached summaries are not reused.
-const CARD_KEY = "card4:"; // bumped when CardSummary gains fields (card3: legalities, card4: produced_mana)
+const CARD_KEY = "card5:"; // bumped when CardSummary gains fields (card3: legalities, card4: produced_mana, card5: tokens)
+const ID_KEY = "cardid5:"; // the same summaries by Scryfall id (tokens share names, so they are looked up by id)
 
 function oracleText(card: ScryfallCard): string {
   if (card.oracle_text != null) return card.oracle_text;
@@ -130,6 +134,7 @@ export function summarize(card: ScryfallCard): CardSummary {
     scryfall_uri: card.scryfall_uri ?? null,
     oracle_id: card.oracle_id ?? null,
     layout: card.layout ?? null,
+    tokens: (card.all_parts ?? []).filter((p) => p.component === "token" && p.id && p.id !== card.id).map((p) => ({ id: p.id!, name: p.name ?? "" })),
   };
 }
 
@@ -223,6 +228,30 @@ export async function collection(names: Iterable<string>): Promise<{ found: Reco
     }
   }
   return { found, missing: stillMissing };
+}
+
+/** Look up cards by Scryfall id (75 per request), e.g. the tokens in a summary's `tokens`. Unknown ids are left out. */
+export async function byIds(ids: Iterable<string>): Promise<Record<string, CardSummary>> {
+  const wanted = [...new Set([...ids].filter((id) => UUID.test(id)).map((id) => id.toLowerCase()))];
+  const out: Record<string, CardSummary> = {};
+  const todo: string[] = [];
+  for (const id of wanted) {
+    const hit = cache().get<CardSummary>(`${ID_KEY}${id}`, config.ttlScryfall);
+    if (hit) out[id] = hit;
+    else todo.push(id);
+  }
+  for (let i = 0; i < todo.length; i += 75) {
+    const resp = await requestJson<{ data?: ScryfallCard[] }>("POST", `${API}/cards/collection`, {
+      body: { identifiers: todo.slice(i, i + 75).map((id) => ({ id })) },
+    });
+    for (const card of resp.data ?? []) {
+      if (!card.id) continue;
+      const s = summarize(card);
+      cache().put(`${ID_KEY}${card.id.toLowerCase()}`, s);
+      out[card.id.toLowerCase()] = s;
+    }
+  }
+  return out;
 }
 
 /** Full Scryfall search syntax (https://scryfall.com/docs/syntax), ordered by EDHREC rank by default. */
