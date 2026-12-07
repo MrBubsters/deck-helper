@@ -297,6 +297,32 @@ describe("analysis + scoring", () => {
     assert.ok(!existsSync(join(process.env.DECKHELPER_DECKS_DIR!, "covers", again.upload)));
   });
 
+  test("duplicate: full copy, unlinked from the host, own cover upload", async () => {
+    svc.importText("Commander\n1 Krenko, Mob Boss\nDeck\n1 Skullclamp #Draw\n98 Mountain\nMaybeboard\n1 Sol Ring\n", "Dup", { source_url: "https://moxfield.com/decks/abc123", force: true });
+    svc.setNotes("dup", "goblins");
+    const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]);
+    const orig = svc.uploadCover("dup", png, "image/png").cover as { upload: string };
+    const r = svc.duplicateDeck("dup");
+    assert.equal(r.name, "Dup (copy)");
+    assert.equal(r.slug, "dup-copy");
+    const a = await svc.getDeck("dup"), b = await svc.getDeck(r.slug);
+    assert.deepEqual(b.boards, a.boards);
+    assert.deepEqual(b.commanders, a.commanders);
+    assert.deepEqual(b.blocks, a.blocks);
+    assert.equal(b.notes, "goblins");
+    assert.equal(b.moxfield_id, null);
+    assert.deepEqual(b.sources, {});
+    assert.deepEqual(b.history.map((h) => h.action), ["duplicate"]);
+    const copy = b.cover as { upload: string };
+    assert.notEqual(copy.upload, orig.upload);
+    assert.deepEqual(svc.coverFile(r.slug)?.bytes, png);
+    svc.deleteDeck("dup"); // the copy keeps its own cover file
+    assert.deepEqual(svc.coverFile(r.slug)?.bytes, png);
+    assert.equal(svc.duplicateDeck(r.slug, { name: "Dup (copy)" }).slug, "dup-copy-2"); // same slug, different deck file
+    assert.equal(svc.duplicateDeck(r.slug).name, "Dup (copy) (copy)");
+    assert.throws(() => svc.duplicateDeck(r.slug, { slug: "dup-copy" }), BadRequest); // an explicit slug is never changed
+  });
+
   test("slugs: emoji-only names and different names that slugify the same", async () => {
     assert.equal(slugify("Krenko Goblins"), "krenko-goblins");
     assert.equal(slugify("🕊️"), "1f54a"); // the variation selector is dropped
@@ -369,9 +395,9 @@ describe("analysis + scoring", () => {
 });
 
 describe("tool registry", () => {
-  test("35 tools, unique names, valid object schemas", () => {
-    assert.equal(TOOLS.length, 35);
-    assert.equal(new Set(TOOLS.map((t) => t.name)).size, 35);
+  test("36 tools, unique names, valid object schemas", () => {
+    assert.equal(TOOLS.length, 36);
+    assert.equal(new Set(TOOLS.map((t) => t.name)).size, 36);
     for (const t of TOOLS) {
       assert.equal(t.inputSchema.type, "object", t.name);
       assert.ok(t.description.length > 20, t.name);

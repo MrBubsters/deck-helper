@@ -74,6 +74,7 @@ export const api = {
     if (!res.ok) throw new ApiError(res.status, ((await res.json().catch(() => ({}))) as { message?: string }).message || `HTTP ${res.status}`);
     return res.json();
   },
+  duplicateDeck: (slug: string, name?: string) => post<{ slug: string; name: string }>(`/api/decks/${slug}/duplicate`, { name }),
   deleteDeck: (slug: string) => req<{ deleted: string }>(`/api/decks/${slug}`, { method: "DELETE" }),
   patchDeck: (slug: string, b: { name?: string; notes?: string; commanders?: string[]; format?: string }) => patch<unknown>(`/api/decks/${slug}`, b),
   deckText: (slug: string, maybe = true, tags = false) => req<string>(`/api/decks/${slug}/text?maybe=${maybe}&tags=${tags}`),

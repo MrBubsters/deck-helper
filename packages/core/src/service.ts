@@ -4,9 +4,9 @@
  * surface; front ends are thin wrappers.
  */
 
-import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { randomBytes } from "node:crypto";
-import { join } from "node:path";
+import { extname, join } from "node:path";
 import { config } from "./config.ts";
 import * as analysis from "./analysis.ts";
 import * as manabaseLib from "./manabase.ts";
@@ -217,6 +217,32 @@ export async function importUrl(url: string, opts: { name?: string; slug?: strin
   claimSlug(d, opts);
   d.save();
   return { slug: d.slug, name: d.name, commanders: d.commanders, cards: d.count(), sources: d.sources };
+}
+
+/**
+ * Copy a deck under a new name (default "<name> (copy)"): boards, commanders, format, notes, blocks, cover and mana
+ * base settings. The copy is a new local deck: it is not linked to the original's Moxfield/Archidekt source (so a
+ * publish never targets the original's host deck), and its history starts with one "duplicate" entry.
+ */
+export function duplicateDeck(ref: string, opts: { name?: string | null; slug?: string | null } = {}) {
+  const src = load(ref);
+  const name = opts.name?.trim() || `${src.name} (copy)`;
+  const { remote: _r, moxfield_id: _m, sources: _s, history: _h, ...json } = src.toJSON();
+  const d = new Deck({ ...json, name, slug: opts.slug ?? undefined });
+  if (opts.slug && exists(d)) throw new BadRequest(`Deck '${d.slug}' exists`);
+  const base = d.slug; // a copy may share a name with another deck: always take the next free slug
+  for (let i = 2; exists(d); i++) d.slug = `${base}-${i}`;
+  if (d.cover && "upload" in d.cover) {
+    const from = join(coversDir(), d.cover.upload);
+    if (/^[\w.-]+$/.test(d.cover.upload) && existsSync(from)) {
+      const file = `${d.slug}-${randomBytes(4).toString("hex")}${extname(d.cover.upload)}`;
+      copyFileSync(from, join(coversDir(), file)); // own file: deleting either deck leaves the other's cover alone
+      d.cover = { upload: file };
+    } else d.cover = null;
+  }
+  d.log("duplicate", [], "all", `duplicated from '${src.name}' (${src.slug})`);
+  d.save();
+  return { slug: d.slug, name: d.name, from: src.slug, cards: d.count() };
 }
 
 export function deleteDeck(ref: string) {

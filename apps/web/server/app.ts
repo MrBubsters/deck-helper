@@ -81,6 +81,10 @@ export function createApp(agent = new Agent()) {
   });
   app.get("/api/decks/:slug", async (c) =>
     c.json(await svc.getDeck(c.req.param("slug"), { with_cards: bool(c.req.query("cards"), true), history: int(c.req.query("history"), 20) })));
+  app.post("/api/decks/:slug/duplicate", async (c) => {
+    const b = await body(c).catch(() => ({}) as Record<string, any>);
+    return c.json(svc.duplicateDeck(c.req.param("slug"), { name: b.name }));
+  });
   app.delete("/api/decks/:slug", (c) => c.json(svc.deleteDeck(c.req.param("slug"))));
   app.patch("/api/decks/:slug", async (c) => {
     const slug = c.req.param("slug");

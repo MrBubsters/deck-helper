@@ -164,7 +164,7 @@ function Shell() {
       </aside>
       <main className="main">
         {slug ? (
-          <DeckView key={slug} slug={slug} onChanged={reload} onDeleted={() => { setSlug(null); reload(); }} />
+          <DeckView key={slug} slug={slug} onChanged={reload} onDeleted={() => { setSlug(null); reload(); }} onOpen={(s) => { setSlug(s); reload(); }} />
         ) : (
           <Welcome decks={decks} onNew={() => setShowNew(true)} />
         )}
