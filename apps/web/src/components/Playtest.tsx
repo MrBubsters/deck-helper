@@ -36,14 +36,33 @@ function SizeSlider({ value, onChange, min, max, label }: { value: number; onCha
 }
 
 /** The face of a card: its image, or its name and type when there is none (custom tokens). */
+/** The image for the face of a card that's showing: a transformed card shows its back face. */
+const faceImage = (card: PCard, data?: Card) =>
+  card.token ? card.image : card.transformed && data?.images?.back ? data.images.back : data?.images?.normal || data?.images?.small;
+/** Name and type line of the face that's showing (for cards without an image, and the preview). */
+const faceText = (card: PCard, data?: Card) => {
+  if (card.token) return { name: card.name, type: card.note || "Token" };
+  const i = card.transformed ? 1 : 0;
+  return { name: card.name.split(" // ")[i] ?? card.name, type: (data?.type_line ?? "").split(" // ")[i] ?? data?.type_line ?? "" };
+};
+const isDoubleFaced = (data?: Card) => !!data?.images?.back;
+
 function Face({ card, data }: { card: PCard; data?: Card }) {
-  const img = card.token ? card.image : data?.images?.normal || data?.images?.small;
+  if (card.faceDown) {
+    return (
+      <div className="pt-card-face pt-facedown" title="Face down">
+        {card.counters > 0 && <span className="pt-counters" title="Counters">{card.counters}</span>}
+      </div>
+    );
+  }
+  const img = faceImage(card, data);
+  const text = faceText(card, data);
   return (
     <div className="pt-card-face">
       {img ? <img src={img} alt={card.name} draggable={false} /> : (
         <div className="pt-card-text">
-          <b>{card.name}</b>
-          <span>{card.token ? card.note || "Token" : data?.type_line}</span>
+          <b>{text.name}</b>
+          <span>{text.type}</span>
         </div>
       )}
       {card.counters > 0 && <span className="pt-counters" title="Counters">{card.counters}</span>}
@@ -107,6 +126,12 @@ export default function Playtest({ deck, onClose }: { deck: Deck; onClose: () =>
   const travel = { w: Math.max(1, size.w - cw), h: Math.max(1, size.h - ch) };
   const spot = (x: Game) => pt.freeSpot(x, Math.floor(size.w / (cw + 8)), Math.floor(size.h / (ch + 8)));
   const play = (c: PCard) => act((x) => pt.move(x, c.id, "battlefield", "top", spot(x)));
+  /** V on a card: a double-faced permanent transforms, anything else turns face down / up. Shift+V: always face down / up. */
+  const flip = (id: number, faceDown = false) => act((x) => {
+    const c = x.zones.battlefield.find((k) => k.id === id) ?? x.zones.exile.find((k) => k.id === id);
+    if (!c) return x;
+    return !faceDown && !c.faceDown && pt.zoneOf(x, id) === "battlefield" && isDoubleFaced(data(c)) ? pt.transform(x, id) : pt.turnFaceDown(x, id);
+  });
 
   const newGame = () => { setViewer(null); setState((s) => ({ g: pt.newGame(source), past: [...s.past.slice(-MAX_UNDO + 1), s.g] })); };
   const openViewer = (v: Viewer) => { setFilter(""); setViewer(v); };
@@ -198,6 +223,8 @@ export default function Playtest({ deck, onClose }: { deck: Deck; onClose: () =>
       items.push({ label: c.tapped ? "Untap" : "Tap", run: () => act((x) => pt.toggleTap(x, c.id)) });
       items.push({ label: "Add a counter", run: () => act((x) => pt.addCounters(x, c.id, 1)) });
       if (c.counters > 0) items.push({ label: "Remove a counter", run: () => act((x) => pt.addCounters(x, c.id, -1)) });
+      if (isDoubleFaced(data(c))) items.push({ label: c.transformed ? "Transform to the front face (V)" : "Transform to the back face (V)", run: () => act((x) => pt.transform(x, c.id)) });
+      items.push({ label: c.faceDown ? "Turn face up (Shift+V)" : "Turn face down (Shift+V)", run: () => act((x) => pt.turnFaceDown(x, c.id)) });
       items.push({ label: "Create a token copy", run: () => act((x) => pt.copyPermanent(x, c.id)) });
       items.push({ label: "Send to back (under other cards)", run: () => act((x) => pt.sendToBack(x, c.id)) });
     }
@@ -208,6 +235,8 @@ export default function Playtest({ deck, onClose }: { deck: Deck; onClose: () =>
     if (zone !== "graveyard") items.push(to(c.token ? "Remove token" : zone === "hand" ? "Discard" : "Put into the graveyard", "graveyard", "top", sep()));
     if (!c.token) {
       if (zone !== "exile") items.push(to("Exile", "exile"));
+      if (zone !== "exile") items.push({ label: "Exile face down", run: () => act((x) => pt.turnFaceDown(pt.move(x, c.id, "exile"), c.id)) });
+      if (zone === "exile") items.push({ label: c.faceDown ? "Turn face up" : "Turn face down", run: () => act((x) => pt.turnFaceDown(x, c.id)) });
       items.push(to("Put on top of the library", "library", "top"));
       items.push(to("Put on the bottom of the library", "library", "bottom"));
       if (c.commander && zone !== "command") items.push(to("Return to the command zone", "command"));
@@ -256,6 +285,7 @@ export default function Playtest({ deck, onClose }: { deck: Deck; onClose: () =>
     else if (k === "g") openViewer({ zone: "graveyard" });
     else if (k === "e") openViewer({ zone: "exile" });
     else if (k === "l") lookAtTop();
+    else if (k === "v" && hover) flip(hover.card.id, e.shiftKey);
     else if (k === " " && !(e.target as HTMLElement | null)?.closest?.("button")) act((x) => pt.nextTurn(x));
     else if (k === "+" || k === "=") act((x) => pt.changeLife(x, 1));
     else if (k === "-") act((x) => pt.changeLife(x, -1));
@@ -296,9 +326,12 @@ export default function Playtest({ deck, onClose }: { deck: Deck; onClose: () =>
     : [...g.zones[viewer.zone]].reverse(); // piles: newest first
   const viewerCards = viewerAll.filter(matches);
   const handClick = (c: PCard) => (g.toBottom > 0 ? act((x) => pt.move(x, c.id, "library", "bottom")) : play(c));
-  const previewCard = hover && !drag && !viewer && !tokenOpen ? hover.card : null; // lists already show cards large
+  // The preview follows the hovered card's current state (it may be flipped while the pointer rests on it).
+  const hovered = hover ? pt.ZONES.flatMap((z) => g.zones[z]).find((c) => c.id === hover.card.id) ?? null : null;
+  const previewCard = hovered && !drag && !viewer && !tokenOpen ? hovered : null; // lists already show cards large
   const previewData = previewCard ? data(previewCard) : undefined;
-  const previewImg = previewCard ? (previewCard.token ? previewCard.image : previewData?.images?.normal) : null;
+  const previewImg = previewCard ? faceImage(previewCard, previewData) : null; // face down: you may look at your own card
+  const previewText = previewCard ? faceText(previewCard, previewData) : null;
 
   const pile = (zone: "graveyard" | "exile") => {
     const t = top(zone);
@@ -372,7 +405,7 @@ export default function Playtest({ deck, onClose }: { deck: Deck; onClose: () =>
               an Aura or Equipment on its creature. Click a permanent to tap it; right-click any card for more.
               <span className="pt-keys">
                 Keys: <kbd>N</kbd>/<kbd>Space</kbd> next turn · <kbd>D</kbd> draw · <kbd>1</kbd>–<kbd>9</kbd> play from hand · <kbd>U</kbd> untap · <kbd>F</kbd> search library ·{" "}
-                <kbd>G</kbd> graveyard · <kbd>E</kbd> exile · <kbd>L</kbd> look at top · <kbd>T</kbd> tokens · <kbd>S</kbd> shuffle · <kbd>M</kbd> mulligan · <kbd>+</kbd>/<kbd>−</kbd> life ·{" "}
+                <kbd>G</kbd> graveyard · <kbd>E</kbd> exile · <kbd>L</kbd> look at top · <kbd>V</kbd> flip the card under the pointer (<kbd>Shift</kbd>+<kbd>V</kbd> face down) · <kbd>T</kbd> tokens · <kbd>S</kbd> shuffle · <kbd>M</kbd> mulligan · <kbd>+</kbd>/<kbd>−</kbd> life ·{" "}
                 <kbd>Z</kbd> undo · <kbd>R</kbd> restart · <kbd>Esc</kbd> close
               </span>
             </p>
@@ -402,7 +435,12 @@ export default function Playtest({ deck, onClose }: { deck: Deck; onClose: () =>
       {previewCard && (
         <div className={`pt-preview ${hover?.left ? "left" : ""}`}>
           {previewImg ? <img src={previewImg} alt={previewCard.name} /> : (
-            <div className="pt-card-text big"><b>{previewCard.name}</b><span>{previewCard.token ? previewCard.note || "Token" : previewData?.type_line}</span><p>{previewData?.oracle_text}</p></div>
+            <div className="pt-card-text big"><b>{previewText?.name}</b><span>{previewText?.type}</span><p>{previewData?.oracle_text}</p></div>
+          )}
+          {(previewCard.faceDown || previewCard.transformed || (isDoubleFaced(previewData) && pt.zoneOf(g, previewCard.id) === "battlefield")) && (
+            <div className="pt-preview-note">
+              {previewCard.faceDown ? "Face down: only you can see this. Shift+V turns it face up." : previewCard.transformed ? "Back face. V transforms it back." : "Double-faced. V transforms it."}
+            </div>
           )}
         </div>
       )}

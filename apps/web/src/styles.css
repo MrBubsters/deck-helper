@@ -849,6 +849,9 @@ textarea { font-family: var(--font-body); }
 /* Hover preview: floats over the table on the side away from the pointer, so it never takes room from the field. */
 .pt-preview { position: fixed; z-index: 4; top: 4.2rem; right: 1rem; width: clamp(240px, 21vw, 340px); pointer-events: none; animation: fade 0.1s ease; }
 .pt-preview.left { right: auto; left: 1rem; }
+.pt-preview-note { margin-top: 0.4rem; padding: 0.3rem 0.55rem; border-radius: 8px; background: rgba(10, 11, 13, 0.85); color: var(--text-2); font-size: 0.8rem; text-align: center; }
+/* A face-down card shows a card back (same look as the library). */
+.pt-facedown { background: radial-gradient(60% 45% at 50% 50%, #7a5a2c 0%, #4a3418 60%, #2a1d0f 100%); border: 3px solid #1a120a; box-sizing: border-box; }
 .pt-preview img { display: block; width: 100%; border-radius: 4.75% / 3.5%; box-shadow: var(--shadow-2), 0 0 0 1px rgba(0, 0, 0, 0.8); }
 
 /* The hand shows whole cards in a strip along the bottom. Its height is fixed to one card, never stretched. */

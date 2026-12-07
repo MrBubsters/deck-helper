@@ -14,6 +14,7 @@ function rng(seed: number) {
 const EDH: pt.PlaytestDeck = { commanders: ["Krenko, Mob Boss"], mainboard: { Mountain: 36, "Sol Ring": 1, Skullclamp: 1, "Goblin Matron": 61 }, commander: true };
 const total = (g: pt.Game) => pt.ZONES.reduce((n, z) => n + g.zones[z].length, 0);
 const names = (cards: pt.PCard[]) => cards.map((c) => c.name);
+const pick = (c: pt.PCard) => ({ transformed: c.transformed, faceDown: c.faceDown, tapped: c.tapped });
 
 describe("playtest", () => {
   test("new game: 7 in hand, commander in the command zone, 40 life, every card once", () => {
@@ -158,6 +159,30 @@ describe("playtest", () => {
     assert.deepEqual(pt.freeSpot(g, 3, 2), { x: 0, y: 1 }); // a full first row wraps to the next
     assert.deepEqual(pt.freeSpot(g, 1, 1), { x: 0.08, y: 0.12 }); // full table: fanned out from the corner
     assert.deepEqual(pt.freeSpot(pt.newGame(EDH, rng(1)), 0, 0), { x: 0, y: 0 }); // table not measured yet
+  });
+
+  test("transform and face down: only where they make sense, reset when the card leaves", () => {
+    let g = pt.newGame(EDH, rng(9));
+    const [a, b] = g.zones.hand;
+    assert.equal(pt.transform(g, a.id), g); // in hand: nothing to transform
+    assert.equal(pt.turnFaceDown(g, a.id), g);
+    g = pt.move(g, a.id, "battlefield", "top", { x: 0.5, y: 0.5 });
+    g = pt.transform(g, a.id);
+    g = pt.turnFaceDown(g, a.id);
+    g = pt.toggleTap(g, a.id);
+    assert.deepEqual(pick(g.zones.battlefield[0]), { transformed: true, faceDown: true, tapped: true });
+    g = pt.turnFaceDown(g, a.id); // face up again, still transformed
+    assert.deepEqual(pick(g.zones.battlefield[0]), { transformed: true, faceDown: false, tapped: true });
+    g = pt.move(g, a.id, "battlefield", "top", { x: 0.1, y: 0.1 }); // moving around the table keeps its state
+    assert.equal(g.zones.battlefield[0].transformed, true);
+    g = pt.move(g, a.id, "hand");
+    assert.deepEqual(pick(g.zones.hand.at(-1)!), { transformed: undefined, faceDown: undefined, tapped: false });
+    // Exile face down (foretell), then turn it up.
+    g = pt.turnFaceDown(pt.move(g, b.id, "exile"), b.id);
+    assert.equal(g.zones.exile[0].faceDown, true);
+    assert.equal(pt.transform(g, b.id), g); // only permanents transform
+    g = pt.move(g, b.id, "battlefield", "top", { x: 0, y: 0 }); // cast from exile: face up
+    assert.equal(g.zones.battlefield.at(-1)!.faceDown, undefined);
   });
 
   test("tokens carry their art and description; a copy lands beside the original", () => {
