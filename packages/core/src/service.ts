@@ -323,7 +323,8 @@ export function coverFile(ref: string): { bytes: Uint8Array<ArrayBuffer>; type: 
 
 export function renameDeck(ref: string, name: string) {
   const d = load(ref);
-  d.name = name;
+  if (typeof name !== "string" || !name.trim()) throw new BadRequest("Deck name can't be empty");
+  d.name = name.trim();
   d.log("rename", [], "all", name);
   d.save();
   return { slug: d.slug, name: d.name };

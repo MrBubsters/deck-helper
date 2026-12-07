@@ -68,6 +68,13 @@ describe("deck operations", () => {
     assert.deepEqual(svc.history("svc-test").map((h) => h.action), ["create", "add", "add", "move", "remove"]);
   });
 
+  test("rename keeps the slug, trims, refuses empty names", async () => {
+    assert.deepEqual(svc.renameDeck("svc-test", "  Goblin Swarm "), { slug: "svc-test", name: "Goblin Swarm" });
+    assert.equal((await svc.getDeck("svc-test")).history.at(-1)!.action, "rename");
+    assert.throws(() => svc.renameDeck("svc-test", "   "), BadRequest);
+    assert.equal((await svc.getDeck("svc-test")).name, "Goblin Swarm");
+  });
+
   test("set quantity", async () => {
     await svc.setQuantity("svc-test", "Mountain", 3, { reason: "lands" });
     assert.deepEqual((await svc.getDeck("svc-test")).boards, { mainboard: { Mountain: 3 }, maybeboard: {}, sideboard: {} });

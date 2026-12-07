@@ -68,6 +68,7 @@ export default function DeckView({ slug, onChanged, onDeleted, onOpen }: { slug:
   const [cardFocus, setCardFocus] = useState<{ name: string; board: "commanders"; n: number } | null>(null);
   const [editingNotes, setEditingNotes] = useState(false);
   const [notesDraft, setNotesDraft] = useState("");
+  const [nameDraft, setNameDraft] = useState<string | null>(null); // non-null while the title is being edited
   const [showAgent, setShowAgent] = useState(() => localStorage.getItem("dh.agent") === "1");
   useEffect(() => { try { localStorage.setItem("dh.agent", showAgent ? "1" : "0"); } catch { /* ignore */ } }, [showAgent]);
   const [agentRequest, setAgentRequest] = useState<{ text: string; nonce: number } | null>(null);
@@ -133,6 +134,18 @@ export default function DeckView({ slug, onChanged, onDeleted, onOpen }: { slug:
     const nextRules = formats.find((f) => f.id === next);
     if (nextRules && !nextRules.commander && deck.commanders.length && !confirm(`${nextRules.label} has no commander. Move ${deck.commanders.join(" and ")} into the main deck?`)) return;
     await run(api.patchDeck(slug, { format: next }) as Promise<object>);
+  };
+
+  const saveName = async () => {
+    const name = nameDraft?.trim();
+    setNameDraft(null);
+    if (!name || name === deck.name) return;
+    try {
+      await api.patchDeck(slug, { name });
+      await refresh();
+    } catch (e) {
+      toast.error((e as Error).message);
+    }
   };
 
   const saveNotes = async () => {
@@ -204,7 +217,27 @@ export default function DeckView({ slug, onChanged, onDeleted, onOpen }: { slug:
               </select>{" "}
               deck
             </div>
-            <h1>{deck.name}</h1>
+            {nameDraft !== null ? (
+              <input
+                className="deck-name-input"
+                autoFocus
+                aria-label="Deck name"
+                value={nameDraft}
+                onChange={(e) => setNameDraft(e.target.value)}
+                onFocus={(e) => e.target.select()}
+                onBlur={saveName}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") e.currentTarget.blur();
+                  else if (e.key === "Escape") setNameDraft(null);
+                }}
+              />
+            ) : (
+              <h1>
+                <button className="deck-name" onClick={() => setNameDraft(deck.name)} title="Click to rename">
+                  {deck.name}
+                </button>
+              </h1>
+            )}
             <div className="deck-meta">
               {fmt.commander && <span className="commanders">{deck.commanders.join(" / ") || "No commander set"}</span>}
               <ManaPips colors={ci} size={20} />
