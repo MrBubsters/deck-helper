@@ -136,7 +136,7 @@ export type AgentEvent =
   | { type: "tool_start"; name: string }
   | { type: "tool_use"; id: string; name: string; input: unknown }
   | { type: "tool_result"; id: string; name: string; ok: boolean; preview: string }
-  | { type: "deck_changed" }
+  | { type: "deck_changed"; slug?: string }
   | { type: "error"; message: string }
   | { type: "done"; usage: { input: number; output: number; cache_read: number }; model: string };
 
@@ -144,11 +144,11 @@ export const agentApi = {
   status: () => req<{ agent: AgentStatus }>("/api/config").then((r) => r.agent),
   session: (deck: string) => post<{ id: string }>("/api/agent/sessions", { deck }),
   /** Streams SSE events from the agent; resolves when the stream ends. */
-  chat: async (sid: string, text: string, model: string | undefined, signal: AbortSignal, onEvent: (e: AgentEvent) => void) => {
+  chat: async (sid: string, text: string, model: string | undefined, signal: AbortSignal, onEvent: (e: AgentEvent) => void, deck?: string) => {
     const res = await fetch(`/api/agent/sessions/${sid}/messages`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ text, model }),
+      body: JSON.stringify({ text, model, deck }),
       signal,
     });
     if (!res.ok || !res.body) throw new ApiError(res.status, (await res.text()) || `HTTP ${res.status}`);

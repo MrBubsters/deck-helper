@@ -171,6 +171,11 @@ const TOP: Record<string, Command | Group> = {
           emit(r);
         },
       },
+      rename: {
+        help: "Rename a deck; its slug (file name) follows the new name",
+        positionals: [{ name: "deck" }, { name: "name" }],
+        run: (a) => emit(svc.renameDeck(a.deck, a.name)),
+      },
       duplicate: {
         help: "Copy a deck under a new name (not linked to the original's Moxfield/Archidekt source)",
         positionals: [{ name: "deck" }],

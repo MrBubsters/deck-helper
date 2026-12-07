@@ -49,6 +49,7 @@ dh deck list | show <d> [--text] | analyze <d> [--role-cards] | history <d> | ex
 dh deck new "Name" --commander "X" [--from-average] --notes "plan..."
 dh deck new "Name" --format pauper --notes "plan..."   # dh deck formats lists ids
 dh deck duplicate <d> [--name "Copy"]    # copy a deck (unlinked from Moxfield/Archidekt) to try a variant
+dh deck rename <d> "New name"            # rename; the slug (file name) follows the name
 dh deck format <d> <format>              # change format (leaving a commander format moves commanders to the main deck)
 dh deck import <file|-> --name "Name" [--commander X] [--moxfield-id URL]
 dh deck import-url <archidekt-url> [--name "Name"]   # Archidekt public JSON; Moxfield URLs need an approved UA

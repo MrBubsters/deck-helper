@@ -68,11 +68,25 @@ describe("deck operations", () => {
     assert.deepEqual(svc.history("svc-test").map((h) => h.action), ["create", "add", "add", "move", "remove"]);
   });
 
-  test("rename keeps the slug, trims, refuses empty names", async () => {
-    assert.deepEqual(svc.renameDeck("svc-test", "  Goblin Swarm "), { slug: "svc-test", name: "Goblin Swarm" });
-    assert.equal((await svc.getDeck("svc-test")).history.at(-1)!.action, "rename");
-    assert.throws(() => svc.renameDeck("svc-test", "   "), BadRequest);
-    assert.equal((await svc.getDeck("svc-test")).name, "Goblin Swarm");
+  test("rename: the slug follows the name, trims, refuses empty names", async () => {
+    const dir = process.env.DECKHELPER_DECKS_DIR!;
+    assert.deepEqual(svc.renameDeck("svc-test", "  Goblin Swarm "), { slug: "goblin-swarm", name: "Goblin Swarm", from: "svc-test" });
+    assert.ok(!existsSync(join(dir, "svc-test.json")) && existsSync(join(dir, "goblin-swarm.json")));
+    const d = await svc.getDeck("goblin-swarm");
+    assert.equal(d.name, "Goblin Swarm");
+    assert.deepEqual(d.commanders, ["Krenko, Mob Boss"]); // same deck, moved
+    assert.equal(d.history.at(-1)!.action, "rename");
+    assert.match(d.history.at(-1)!.reason, /svc-test -> goblin-swarm/);
+    assert.throws(() => svc.renameDeck("goblin-swarm", "   "), BadRequest);
+    // A rename that keeps the slug (case/punctuation only) doesn't move the file.
+    assert.equal(svc.renameDeck("goblin-swarm", "Goblin swarm!").slug, "goblin-swarm");
+    // A duplicate renamed to a taken name gets the next free slug; renaming it again to the same name keeps that slug.
+    const copy = svc.duplicateDeck("goblin-swarm");
+    assert.equal(copy.slug, "goblin-swarm-copy");
+    assert.equal(svc.renameDeck(copy.slug, "Goblin Swarm").slug, "goblin-swarm-2");
+    assert.equal(svc.renameDeck("goblin-swarm-2", "Goblin Swarm").slug, "goblin-swarm-2");
+    assert.equal(svc.renameDeck("goblin-swarm-2", "Arna").slug, "arna");
+    assert.equal((await svc.getDeck("goblin-swarm")).name, "Goblin swarm!"); // the original is untouched
   });
 
   test("set quantity", async () => {
@@ -335,6 +349,8 @@ describe("analysis + scoring", () => {
     assert.equal(slugify("🕊️"), "1f54a"); // the variation selector is dropped
     assert.equal(slugify("🦦"), "1f9a6");
     assert.equal(slugify("!!!"), "deck");
+    assert.equal(slugify("Arna Kennerüd"), "arna-kennerud"); // accents dropped, not turned into dashes
+    assert.equal(slugify("Lord of the Nazgûl"), "lord-of-the-nazgul");
     assert.equal(svc.importText("Deck\n1 Mountain\n", "🕊️").slug, "1f54a");
     assert.equal(svc.importText("Deck\n1 Mountain\n", "🦦").slug, "1f9a6");
     assert.equal(svc.importText("Deck\n1 Mountain\n", "Otters!").slug, "otters");
@@ -402,9 +418,9 @@ describe("analysis + scoring", () => {
 });
 
 describe("tool registry", () => {
-  test("36 tools, unique names, valid object schemas", () => {
-    assert.equal(TOOLS.length, 36);
-    assert.equal(new Set(TOOLS.map((t) => t.name)).size, 36);
+  test("37 tools, unique names, valid object schemas", () => {
+    assert.equal(TOOLS.length, 37);
+    assert.equal(new Set(TOOLS.map((t) => t.name)).size, 37);
     for (const t of TOOLS) {
       assert.equal(t.inputSchema.type, "object", t.name);
       assert.ok(t.description.length > 20, t.name);

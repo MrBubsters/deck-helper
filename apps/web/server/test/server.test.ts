@@ -102,8 +102,8 @@ describe("API routes", () => {
     r = await app.request("/api/decks");
     assert.deepEqual((await j(r)).decks.map((d: any) => [d.slug, d.cards, d.commander_art]), [["web-test", 5, "art:Krenko, Mob Boss"]]);
     r = await app.request("/api/decks/web-test", json("PATCH", { notes: "go wider", name: "Web Test 2" }));
-    assert.deepEqual(await j(r), { slug: "web-test", name: "Web Test 2", notes: "go wider" });
-    r = await app.request("/api/decks/web-test/text?maybe=false");
+    assert.deepEqual(await j(r), { slug: "web-test-2", name: "Web Test 2", from: "web-test", notes: "go wider" }); // the slug follows the name
+    r = await app.request("/api/decks/web-test-2/text?maybe=false");
     assert.equal(await r.text(), "Commander\n1 Krenko, Mob Boss\n\nDeck\n3 Mountain\n1 Skullclamp\n");
   });
 
@@ -251,6 +251,30 @@ describe("agent", () => {
     assert.match(result.preview, /arguments\.names must be an array/);
     assert.ok(!events.some((e) => e.type === "deck_changed"));
     assert.equal(calls[1].messages[2].content[0].is_error, true);
+  });
+
+  test("renaming the viewed deck: the session follows it and the page is told the new slug", async () => {
+    Deck.fromText("Deck\n1 Mountain\n", "Old Name").save();
+    const { client, calls } = fakeClaude([
+      [{ type: "tool_use", id: "tu1", name: "rename_deck", input: { deck: "old-name", name: "New Name" } }],
+      [{ type: "text", text: "Renamed." }],
+      [{ type: "text", text: "Hi." }],
+    ]);
+    const app = createApp(new Agent(() => client));
+    const s = await j(await app.request("/api/agent/sessions", json("POST", { deck: "old-name" })));
+    const events = await sse(await app.request(`/api/agent/sessions/${s.id}/messages`, json("POST", { text: "rename it", deck: "old-name" })));
+    assert.deepEqual(events.find((e) => e.type === "deck_changed"), { type: "deck_changed", slug: "new-name" });
+    assert.equal(Deck.load("new-name").name, "New Name");
+    await sse(await app.request(`/api/agent/sessions/${s.id}/messages`, json("POST", { text: "hi" })));
+    assert.match(calls[2].system[1].text, /deck slug 'new-name': "New Name"/);
+    // A rename from the page: the next message carries the new slug.
+    await app.request("/api/decks/new-name", json("PATCH", { name: "Third", notes: "plan" }));
+    assert.equal(Deck.load("third").notes, "plan"); // the rest of the patch followed the move
+    const { client: c2, calls: calls2 } = fakeClaude([[{ type: "text", text: "Hi." }]]);
+    const app2 = createApp(new Agent(() => c2));
+    const s2 = await j(await app2.request("/api/agent/sessions", json("POST", { deck: "new-name" })));
+    await sse(await app2.request(`/api/agent/sessions/${s2.id}/messages`, json("POST", { text: "hi", deck: "third" })));
+    assert.match(calls2[0].system[1].text, /deck slug 'third'/);
   });
 
   test("unknown model and unknown session", async () => {

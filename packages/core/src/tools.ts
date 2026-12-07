@@ -95,6 +95,12 @@ export const TOOLS: Tool[] = [
     run: (a) => svc.duplicateDeck(a.deck, { name: a.name }),
   }),
   tool({
+    name: "rename_deck", title: "Rename a deck", mutates: true, network: false,
+    description: "Rename a deck. Its slug follows the new name (e.g. 'jane-copy' renamed 'Arna' becomes 'arna', or 'arna-2' if taken); the result gives the new slug, use it from then on.",
+    inputSchema: s.object({ deck, name: s.string("New name.") }, ["deck", "name"]),
+    run: (a) => svc.renameDeck(a.deck, a.name),
+  }),
+  tool({
     name: "import_deck_text", title: "Import pasted list", mutates: true, network: false,
     description: "Import a deck from pasted text (Moxfield/MTGO/Arena formats; 'Commander', 'Deck', 'Sideboard', 'Maybeboard' headers; Moxfield #tags and Archidekt [categories] become blocks). Pass the deck's Moxfield URL as source_url to link it for later publishing.",
     inputSchema: s.object({ text: s.string("The decklist."), name: s.string("Deck name."), format: s.enum([...FORMATS.map((f) => f.id), "custom"], "Format (default commander)."), commanders: cardNames("Commander(s), if the list has no Commander section."), source_url: s.string("Where the list came from."), force: s.boolean("Overwrite an existing deck.", { default: false }) }, ["text", "name"]),

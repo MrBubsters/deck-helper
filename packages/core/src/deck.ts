@@ -102,11 +102,11 @@ export function now(): string {
 }
 
 /**
- * File-safe ASCII slug. Names with no letters or digits (e.g. only emoji) use the emoji's code points, so "🕊️" and
+ * File-safe ASCII slug. Accents are dropped first ("Kennerüd" -> "kennerud", "Nazgûl" -> "nazgul"). Names with no letters or digits (e.g. only emoji) use the emoji's code points, so "🕊️" and
  * "🦦" get different slugs ("1f54a", "1f9a6") instead of both becoming "deck".
  */
 export const slugify = (name: string): string => {
-  const s = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+  const s = name.normalize("NFKD").replace(/\p{M}+/gu, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
   if (s) return s;
   const pics = [...name].filter((c) => /\p{Extended_Pictographic}/u.test(c)).map((c) => c.codePointAt(0)!.toString(16));
   return pics.join("-") || "deck";

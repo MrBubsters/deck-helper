@@ -124,7 +124,8 @@ export type AgentEvent =
   | { type: "tool_start"; name: string }
   | { type: "tool_use"; id: string; name: string; input: unknown }
   | { type: "tool_result"; id: string; name: string; ok: boolean; preview: string }
-  | { type: "deck_changed" }
+  /** `slug`: the viewed deck was renamed and now lives at this slug. */
+  | { type: "deck_changed"; slug?: string }
   | { type: "error"; message: string }
   | { type: "done"; usage: { input: number; output: number; cache_read: number }; model: string | null };
 
@@ -355,6 +356,7 @@ export class Agent {
 
         const results: Anthropic.Beta.Messages.BetaToolResultBlockParam[] = [];
         let changed = false;
+        let renamed: string | undefined;
         for (const b of toolUses) {
           yield { type: "tool_use", id: b.id, name: b.name, input: b.input };
           const r = await callTool(b.name, b.input); // validates the input against the tool's schema first
@@ -364,9 +366,15 @@ export class Agent {
           results.push({ type: "tool_result", tool_use_id: b.id, content, is_error: !r.ok });
           yield { type: "tool_result", id: b.id, name: b.name, ok: r.ok, preview: content.slice(0, 600) };
           if (r.ok && TOOLS_BY_NAME.get(b.name)?.mutates) changed = true;
+          // A rename moves the deck to a new slug: the session (and the page) follow the deck being viewed.
+          const moved = r.ok && b.name === "rename_deck" ? (r.data as { slug: string; from: string }) : null;
+          if (moved && s.deck === moved.from && moved.slug !== moved.from) {
+            s.deck = moved.slug;
+            renamed = moved.slug;
+          }
         }
         s.messages.push({ role: "user", content: results }); // all results of a turn in one message
-        if (changed) yield { type: "deck_changed" };
+        if (changed) yield renamed ? { type: "deck_changed", slug: renamed } : { type: "deck_changed" };
       }
       yield { type: "done", usage, model: lastModel };
     } finally {
