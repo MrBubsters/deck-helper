@@ -76,6 +76,7 @@ export default function Playtest({ deck, onClose }: { deck: Deck; onClose: () =>
   const [tokenOpen, setTokenOpen] = useState(false);
   const [customToken, setCustomToken] = useState("");
   const [tokens, setTokens] = useState<DeckToken[] | null>(null);
+  const [tokensError, setTokensError] = useState("");
   const [hover, setHover] = useState<{ card: PCard; left: boolean } | null>(null);
   const [over, setOver] = useState<Zone | null>(null);
   const [drag, setDrag] = useState<Drag | null>(null);
@@ -86,7 +87,13 @@ export default function Playtest({ deck, onClose }: { deck: Deck; onClose: () =>
   const field = useRef<HTMLElement>(null);
 
   useEffect(() => { root.current?.focus(); }, []);
-  useEffect(() => { api.tokens(deck.slug).then((r) => setTokens(r.tokens)).catch(() => setTokens([])); }, [deck.slug]);
+  // A failed lookup must say so: showing it as "no tokens" hides the problem (e.g. a server running older code).
+  const loadTokens = useCallback(() => {
+    setTokens(null);
+    setTokensError("");
+    api.tokens(deck.slug).then((r) => setTokens(r.tokens)).catch((e) => setTokensError((e as Error).message || "The lookup failed."));
+  }, [deck.slug]);
+  useEffect(loadTokens, [loadTokens]);
   useEffect(() => {
     const el = field.current;
     if (!el) return;
@@ -453,7 +460,14 @@ export default function Playtest({ deck, onClose }: { deck: Deck; onClose: () =>
               <button className="btn small" onClick={closeTokens}>Done</button>
             </div>
             <div className="pt-viewer-cards">
-              {tokens === null && <p className="pt-hint">Looking up this deck's tokens…</p>}
+              {tokens === null && !tokensError && <p className="pt-hint">Looking up this deck's tokens…</p>}
+              {tokensError && (
+                <p className="pt-hint">
+                  Couldn't look up this deck's tokens: {tokensError}{" "}
+                  <button type="button" className="btn small" onClick={loadTokens}>Try again</button>
+                  <br />You can still make any token below.
+                </p>
+              )}
               {tokens?.map((t) => {
                 const note = [t.type_line?.replace(/^Token\s+/, ""), t.power != null ? `${t.power}/${t.toughness}` : ""].filter(Boolean).join(" · ");
                 return (
