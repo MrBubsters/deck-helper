@@ -148,6 +148,8 @@ input:focus, textarea:focus, select:focus { border-color: var(--accent); box-sha
 textarea { width: 100%; resize: vertical; line-height: 1.45; }
 label { display: flex; flex-direction: column; gap: 0.35rem; font-size: 0.8rem; font-weight: 500; color: var(--muted); }
 label.row { flex-direction: row; align-items: center; gap: 0.45rem; font-weight: 400; }
+.sort-pick { white-space: nowrap; }
+.sort-pick select { color: var(--text); font-size: 0.95rem; }
 label > input, label > textarea, label > .ac { color: var(--text); font-size: 0.95rem; }
 input[type="checkbox"] { accent-color: var(--accent); width: 15px; height: 15px; }
 
@@ -366,6 +368,22 @@ input[type="checkbox"] { accent-color: var(--accent); width: 15px; height: 15px;
 .tile-actions button:hover, .row-actions button:hover { border-color: var(--accent); color: var(--accent-2); }
 .tile-actions button:disabled { opacity: 0.5; cursor: default; }
 .tile-actions span { font-size: 0.8rem; align-self: center; min-width: 1.2em; text-align: center; font-variant-numeric: tabular-nums; }
+/* − n + quantity control (QtyStepper): grid tiles, list rows, text rows (on hover) and the card detail pane. */
+.qty-stepper { display: inline-flex; align-items: center; gap: 0.2rem; }
+.qty-stepper button { background: var(--bg-3); border: 1px solid var(--line); color: var(--text-2); border-radius: 6px; padding: 0 0.42rem; min-width: 1.6em; line-height: 1.5; cursor: pointer; font: inherit; font-size: 0.8rem; }
+.qty-stepper button:hover { border-color: var(--accent); color: var(--accent-2); }
+.qty-stepper .qty-value { min-width: 1.3em; text-align: center; font-variant-numeric: tabular-nums; }
+.qty-stepper input { width: 4.2em; padding: 0.25rem 0.4rem; text-align: center; font-variant-numeric: tabular-nums; }
+.list td.qty { white-space: nowrap; width: 1%; }
+.list td.qty .qty-stepper button { visibility: hidden; }
+.list tr:hover td.qty .qty-stepper button, .list tr.active td.qty .qty-stepper button { visibility: visible; }
+.text-row { position: relative; }
+.text-row .text-qty { position: absolute; right: 0.3rem; top: 50%; transform: translateY(-50%); padding-left: 0.3rem; background: var(--bg-2); display: none; }
+.text-row:hover .text-qty { display: inline-flex; }
+.text-row .text-qty .qty-value { display: none; }
+.text-row .text-qty button { font-size: 0.85rem; line-height: 1.25; min-width: 1.8em; }
+.detail-qty { align-items: center; gap: 0.6rem; margin: 0.4rem 0; color: var(--text-2); }
+.detail-qty .qty-stepper button { font-size: 1rem; padding: 0.2rem 0.65rem; }
 .list { width: 100%; border-collapse: collapse; font-size: calc(1em * var(--scale, 1)); }
 .list td { padding: 0.45rem 0.55rem; border-bottom: 1px solid var(--line); }
 .list tr { cursor: pointer; }
@@ -629,6 +647,7 @@ details.inline summary { cursor: pointer; }
   .tile-actions button { padding: 0.1rem 0.4rem; font-size: 0.7rem; }
   .cards-tab .tile-actions { display: none; }   /* tap a card instead: the detail sheet has the actions */
   .list .row-actions { opacity: 1; }
+  .list td.qty .qty-stepper button { visibility: visible; }   /* no hover on touch screens */
   .text-cols { padding-left: 0.8rem; padding-right: 0.8rem; }
   .text-row { padding-top: 0.35rem; padding-bottom: 0.35rem; }   /* bigger tap targets */
   .cards-tab.with-detail, .rec.with-detail { grid-template-columns: 1fr; }
