@@ -58,6 +58,8 @@ export interface DeckOps {
   setCommanders: (names: string[]) => Promise<void>;
   setCover: (cover: { card?: string; url?: string } | null) => Promise<void>;
   refresh: () => Promise<void>;
+  /** The deck was renamed and now lives at `slug`. */
+  renamed: (slug: string) => void;
   /**
    * Put a dropped card in a block. Cards from search or another page are added to the mainboard first (unless already
    * there); maybe/sideboard cards move to the mainboard. `fromBlock` (a Shift-drop) also takes it out of that block.
@@ -65,7 +67,14 @@ export interface DeckOps {
   toBlock: (block: string, name: string, from: DragSource | "external", fromBlock?: string) => Promise<void>;
 }
 
-export default function DeckView({ slug, onChanged, onDeleted, onOpen }: { slug: string; onChanged: () => void; onDeleted: () => void; onOpen: (slug: string) => void }) {
+export default function DeckView({ slug, onChanged, onDeleted, onOpen, onRenamed }: {
+  slug: string;
+  onChanged: () => void;
+  onDeleted: () => void;
+  onOpen: (slug: string) => void;
+  /** The deck moved to a new slug (renamed): show it there without remounting, so an open agent chat survives. */
+  onRenamed: (slug: string) => void;
+}) {
   const [deck, setDeck] = useState<Deck | null>(null);
   const [tab, setTab] = useState<Tab>("cards");
   const [coverOpen, setCoverOpen] = useState(false);
@@ -116,6 +125,7 @@ export default function DeckView({ slug, onChanged, onDeleted, onOpen }: { slug:
     setCommanders: (names) => run(api.patchDeck(slug, { commanders: names }) as Promise<object>),
     setCover: (cover) => run(api.setCover(slug, cover) as Promise<object>),
     refresh,
+    renamed: onRenamed,
     toBlock: async (block, name, from, fromBlock) => {
       if (!deck) return;
       const same = (k: string) => k.toLowerCase() === name.toLowerCase();
@@ -169,8 +179,9 @@ export default function DeckView({ slug, onChanged, onDeleted, onOpen }: { slug:
     setNameDraft(null);
     if (!name || name === deck.name) return;
     try {
-      await api.patchDeck(slug, { name });
-      await refresh();
+      const r = (await api.patchDeck(slug, { name })) as { slug?: string };
+      if (r.slug && r.slug !== slug) onRenamed(r.slug); // the deck moved: reload it at its new slug
+      else await refresh();
     } catch (e) {
       toast.error((e as Error).message);
     }
@@ -347,7 +358,7 @@ export default function DeckView({ slug, onChanged, onDeleted, onOpen }: { slug:
           {tab === "history" && <HistoryTab slug={slug} />}
           {tab === "publish" && <PublishTab deck={deck} onChanged={refresh} />}
         </div>
-        {showAgent && <AgentPanel key={slug} deck={deck} ops={ops} request={agentRequest} onClose={() => setShowAgent(false)} />}
+        {showAgent && <AgentPanel deck={deck} ops={ops} request={agentRequest} onClose={() => setShowAgent(false)} />}
       </div>
     </div>
   );

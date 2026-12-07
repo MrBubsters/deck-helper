@@ -109,7 +109,8 @@ export default function AgentPanel({ deck, ops, request, onClose }: Props) {
             patchLast((t) => ({ ...t, tools: t.tools.map((x) => (x.id === ev.id ? { ...x, ok: ev.ok, preview: ev.preview, pending: false } : x)) }));
             break;
           case "deck_changed":
-            ops.refresh();
+            if (ev.slug && ev.slug !== deck.slug) ops.renamed(ev.slug);
+            else ops.refresh();
             break;
           case "error":
             patchLast((t) => ({ ...t, error: ev.message }));
@@ -118,7 +119,7 @@ export default function AgentPanel({ deck, ops, request, onClose }: Props) {
             patchLast((t) => ({ ...t, model: ev.model }));
             break;
         }
-      });
+      }, deck.slug);
     } catch (e) {
       if ((e as Error).name !== "AbortError") patchLast((t) => ({ ...t, error: (e as Error).message }));
     } finally {

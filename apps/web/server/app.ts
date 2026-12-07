@@ -87,10 +87,13 @@ export function createApp(agent = new Agent()) {
   });
   app.delete("/api/decks/:slug", (c) => c.json(svc.deleteDeck(c.req.param("slug"))));
   app.patch("/api/decks/:slug", async (c) => {
-    const slug = c.req.param("slug");
+    let slug = c.req.param("slug");
     const b = await body(c);
     let out: Record<string, unknown> = {};
-    if ("name" in b) out = { ...out, ...svc.renameDeck(slug, b.name) };
+    if ("name" in b) {
+      out = { ...out, ...svc.renameDeck(slug, b.name) };
+      slug = out.slug as string; // a rename can move the deck to a new slug; the rest of the patch follows it
+    }
     if ("notes" in b) out = { ...out, ...svc.setNotes(slug, b.notes, !!b.append) };
     if ("format" in b) out = { ...out, ...svc.setFormat(slug, b.format) };
     if ("commanders" in b) out = { ...out, ...(await svc.setCommanders(slug, b.commanders)) };
@@ -200,8 +203,9 @@ export function createApp(agent = new Agent()) {
   });
   app.post("/api/agent/sessions/:sid/messages", async (c) => {
     const sid = c.req.param("sid");
-    agent.get(sid); // 404 before streaming starts
+    const session = agent.get(sid); // 404 before streaming starts
     const b = await body(c);
+    if (typeof b.deck === "string" && b.deck) session.deck = b.deck; // the page's deck, which a rename may have moved
     const text = String(b.text ?? "").trim();
     if (!text) throw new BadRequest("empty message");
     c.header("Cache-Control", "no-cache");

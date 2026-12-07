@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "./api";
 import type { DeckSummary } from "./types";
 import DeckView from "./components/DeckView";
@@ -99,6 +99,9 @@ function Welcome({ decks, onNew }: { decks: DeckSummary[]; onNew: () => void }) 
 function Shell() {
   const [decks, setDecks] = useState<DeckSummary[]>([]);
   const [slug, setSlug] = useHashSlug();
+  // React key per open deck. A rename changes the slug but not the key, so the deck view isn't remounted.
+  const viewKeys = useRef(new Map<string, string>());
+  const viewKey = slug ? viewKeys.current.get(slug) ?? slug : null;
   const [showNew, setShowNew] = useState(false);
   const [navOpen, setNavOpen] = useState(false); // phone layout: deck list collapsed by default
   const [collapsed, setCollapsed] = useState(() => {
@@ -164,7 +167,14 @@ function Shell() {
       </aside>
       <main className="main">
         {slug ? (
-          <DeckView key={slug} slug={slug} onChanged={reload} onDeleted={() => { setSlug(null); reload(); }} onOpen={(s) => { setSlug(s); reload(); }} />
+          <DeckView
+            key={viewKey}
+            slug={slug}
+            onChanged={reload}
+            onDeleted={() => { setSlug(null); reload(); }}
+            onOpen={(s) => { setSlug(s); reload(); }}
+            onRenamed={(s) => { viewKeys.current.set(s, viewKey ?? slug); setSlug(s); reload(); }}
+          />
         ) : (
           <Welcome decks={decks} onNew={() => setShowNew(true)} />
         )}

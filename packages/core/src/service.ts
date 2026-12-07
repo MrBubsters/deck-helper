@@ -11,7 +11,7 @@ import { config } from "./config.ts";
 import * as analysis from "./analysis.ts";
 import * as manabaseLib from "./manabase.ts";
 import * as archidekt from "./archidekt.ts";
-import { BOARDS, type Board, type Block, type Cover, Deck, type ManabaseSettings, type DeckFile, DeckNotFound, diffBoards } from "./deck.ts";
+import { BOARDS, type Board, type Block, type Cover, Deck, type ManabaseSettings, type DeckFile, DeckNotFound, diffBoards, slugify } from "./deck.ts";
 import * as edhrec from "./edhrec.ts";
 import { HttpError } from "./http.ts";
 import * as moxfield from "./moxfield.ts";
@@ -321,13 +321,28 @@ export function coverFile(ref: string): { bytes: Uint8Array<ArrayBuffer>; type: 
   return { bytes: new Uint8Array(readFileSync(path)), type: entry[0] };
 }
 
+/**
+ * Rename a deck. The slug (file name, URL) follows the name: "Arna" moves jane-copy.json to arna.json, or to
+ * arna-2.json when another deck has that slug. A slug that already fits the name (arna, arna-2) is kept, so renaming
+ * twice doesn't churn it. Returns the new slug and `from`, the old one; callers holding the old slug must switch.
+ */
 export function renameDeck(ref: string, name: string) {
   const d = load(ref);
   if (typeof name !== "string" || !name.trim()) throw new BadRequest("Deck name can't be empty");
+  const from = d.slug;
+  const oldPath = d.path;
+  const oldName = d.name;
   d.name = name.trim();
-  d.log("rename", [], "all", name);
+  const base = slugify(d.name);
+  const fits = from === base || (from.startsWith(`${base}-`) && /^\d+$/.test(from.slice(base.length + 1)));
+  if (!fits) {
+    d.slug = base;
+    for (let i = 2; exists(d); i++) d.slug = `${base}-${i}`;
+  }
+  d.log("rename", [], "all", d.slug === from ? `renamed from "${oldName}"` : `renamed from "${oldName}" (${from} -> ${d.slug})`);
   d.save();
-  return { slug: d.slug, name: d.name };
+  if (d.slug !== from) unlinkSync(oldPath); // the new file is written first: nothing is lost if this fails
+  return { slug: d.slug, name: d.name, from };
 }
 
 export async function addCards(ref: string, list: string[] | string, opts: { board?: string; reason?: string } = {}) {
