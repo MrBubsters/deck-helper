@@ -59,7 +59,7 @@ export interface DeckOps {
   refresh: () => Promise<void>;
 }
 
-export default function DeckView({ slug, onChanged, onDeleted }: { slug: string; onChanged: () => void; onDeleted: () => void }) {
+export default function DeckView({ slug, onChanged, onDeleted, onOpen }: { slug: string; onChanged: () => void; onDeleted: () => void; onOpen: (slug: string) => void }) {
   const [deck, setDeck] = useState<Deck | null>(null);
   const [tab, setTab] = useState<Tab>("cards");
   const [coverOpen, setCoverOpen] = useState(false);
@@ -140,6 +140,18 @@ export default function DeckView({ slug, onChanged, onDeleted }: { slug: string;
       await api.patchDeck(slug, { notes: notesDraft });
       setEditingNotes(false);
       await refresh();
+    } catch (e) {
+      toast.error((e as Error).message);
+    }
+  };
+
+  const duplicate = async () => {
+    const name = prompt("Name for the copy:", `${deck.name} (copy)`);
+    if (name === null || !name.trim()) return;
+    try {
+      const r = await api.duplicateDeck(slug, name.trim());
+      toast.info(`Duplicated as "${r.name}"`);
+      onOpen(r.slug);
     } catch (e) {
       toast.error((e as Error).message);
     }
@@ -254,6 +266,9 @@ export default function DeckView({ slug, onChanged, onDeleted }: { slug: string;
         <span className="spacer" />
         <button className={`btn small agent-toggle ${showAgent ? "on" : ""}`} onClick={() => setShowAgent((v) => !v)}>
           <Icon name="agent" size={15} /> Agent
+        </button>
+        <button className="btn small ghost icon-only" onClick={duplicate} title="Duplicate deck" aria-label="Duplicate deck">
+          <Icon name="copy" size={15} />
         </button>
         <button className="btn small danger ghost icon-only" onClick={del} title="Delete deck" aria-label="Delete deck">
           <Icon name="trash" size={15} />

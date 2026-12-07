@@ -89,6 +89,12 @@ export const TOOLS: Tool[] = [
     run: (a) => svc.createDeck(a.name, { format: a.format, commanders: a.commanders, notes: a.notes, from_average: a.from_average, force: a.force }),
   }),
   tool({
+    name: "duplicate_deck", title: "Duplicate a deck", mutates: true, network: false,
+    description: "Copy a deck (boards, commanders, format, notes, blocks, cover) under a new name, e.g. to try a variant without touching the original. The copy is not linked to the original's Moxfield/Archidekt source. Default name '<name> (copy)'.",
+    inputSchema: s.object({ deck, name: s.string("Name for the copy.") }, ["deck"]),
+    run: (a) => svc.duplicateDeck(a.deck, { name: a.name }),
+  }),
+  tool({
     name: "import_deck_text", title: "Import pasted list", mutates: true, network: false,
     description: "Import a deck from pasted text (Moxfield/MTGO/Arena formats; 'Commander', 'Deck', 'Sideboard', 'Maybeboard' headers; Moxfield #tags and Archidekt [categories] become blocks). Pass the deck's Moxfield URL as source_url to link it for later publishing.",
     inputSchema: s.object({ text: s.string("The decklist."), name: s.string("Deck name."), format: s.enum([...FORMATS.map((f) => f.id), "custom"], "Format (default commander)."), commanders: cardNames("Commander(s), if the list has no Commander section."), source_url: s.string("Where the list came from."), force: s.boolean("Overwrite an existing deck.", { default: false }) }, ["text", "name"]),

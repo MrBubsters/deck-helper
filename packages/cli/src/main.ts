@@ -171,6 +171,12 @@ const TOP: Record<string, Command | Group> = {
           emit(r);
         },
       },
+      duplicate: {
+        help: "Copy a deck under a new name (not linked to the original's Moxfield/Archidekt source)",
+        positionals: [{ name: "deck" }],
+        options: { name: { type: "string", help: "default: '<name> (copy)'" }, slug: { type: "string" } },
+        run: (a) => emit(svc.duplicateDeck(a.deck, { name: a.name, slug: a.slug })),
+      },
       "import-url": {
         help: "Import from a deck host URL (Archidekt works; Moxfield needs an approved UA)",
         positionals: [{ name: "url" }],
