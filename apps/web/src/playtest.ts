@@ -29,6 +29,10 @@ export interface PCard {
   /** Tokens: card image, and what it is (type line and power/toughness) for when there's no image. */
   image?: string;
   note?: string;
+  /** A double-faced card showing its back face (battlefield only). */
+  transformed?: boolean;
+  /** Face down: morph, manifest, disguise on the battlefield; foretell and the like in exile. */
+  faceDown?: boolean;
 }
 
 export interface Pos { x: number; y: number }
@@ -129,9 +133,11 @@ export function move(g: Game, id: number, to: Zone, where: "top" | "bottom" = "t
   let { toBottom, commanderCasts } = g;
   const leavingField = at.zone === "battlefield" && to !== "battlefield";
   if (!(at.card.token && leavingField)) {
+    // A card changing zones arrives front face up (move it around the battlefield and it keeps its state).
+    const { transformed: _t, faceDown: _f, ...fresh } = at.card;
     const card: PCard = to === "battlefield"
-      ? { ...at.card, x: clamp01(pos?.x ?? at.card.x), y: clamp01(pos?.y ?? at.card.y) }
-      : { ...at.card, tapped: false, counters: 0, x: 0, y: 0 };
+      ? { ...(at.zone === "battlefield" ? at.card : fresh), x: clamp01(pos?.x ?? at.card.x), y: clamp01(pos?.y ?? at.card.y) }
+      : { ...fresh, tapped: false, counters: 0, x: 0, y: 0 };
     zones[to] = to === "library" && where === "top" ? [card, ...zones[to]] : [...zones[to], card];
   }
   if (at.zone === "hand" && to === "library" && where === "bottom" && toBottom > 0) toBottom--;
@@ -144,6 +150,17 @@ const mapCard = (g: Game, id: number, f: (c: PCard) => PCard): Game => {
   if (!at) return g;
   return { ...g, zones: { ...g.zones, [at.zone]: g.zones[at.zone].map((c) => (c.id === id ? f(c) : c)) } };
 };
+
+/** Turn a double-faced permanent to its other face (battlefield only). */
+export function transform(g: Game, id: number): Game {
+  return zoneOf(g, id) === "battlefield" ? mapCard(g, id, (c) => ({ ...c, transformed: !c.transformed })) : g;
+}
+
+/** Turn a card face down or face up: on the battlefield (morph, manifest) or in exile (foretell). */
+export function turnFaceDown(g: Game, id: number): Game {
+  const zone = zoneOf(g, id);
+  return zone === "battlefield" || zone === "exile" ? mapCard(g, id, (c) => ({ ...c, faceDown: !c.faceDown })) : g;
+}
 
 /** Tap or untap a permanent (battlefield only). */
 export function toggleTap(g: Game, id: number): Game {
