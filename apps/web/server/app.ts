@@ -155,6 +155,7 @@ export function createApp(agent = new Agent()) {
     if (typeof b.cards !== "object" || Array.isArray(b.cards)) throw new BadRequest("'cards' must be an object of card name -> quantity");
     return c.json(svc.comparePhysical(c.req.param("slug"), b.cards));
   });
+  app.get("/api/decks/:slug/tokens", async (c) => c.json(await svc.deckTokens(c.req.param("slug"), { maybe: bool(c.req.query("maybe"), false) })));
   app.get("/api/decks/:slug/manabase", async (c) => {
     const fm = c.req.query("free_mulligan");
     return c.json(await svc.manabase(c.req.param("slug"), {

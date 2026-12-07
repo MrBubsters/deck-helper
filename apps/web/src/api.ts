@@ -1,4 +1,4 @@
-import type { FormatInfo, ManabaseResult, ManabaseSettings } from "./types";
+import type { FormatInfo, ManabaseResult, ManabaseSettings, TokensResult } from "./types";
 import type { Analysis, Board, BlocksResult, Candidate, Card, CombosResult, Deck, DeckSummary, HistoryEntry, PublishPlan, RecommendResult } from "./types";
 
 export class ApiError extends Error {
@@ -98,6 +98,7 @@ export const api = {
   /** Read the cards in one photo (a base64 data URL). */
   scan: (image: string) => post<ScanResult>("/api/scan", { image }),
   comparePhysical: (slug: string, cards: Record<string, number>) => post<CompareResult>(`/api/decks/${slug}/compare`, { cards }),
+  tokens: (slug: string) => req<TokensResult>(`/api/decks/${slug}/tokens`),
   manabase: (slug: string) => req<ManabaseResult>(`/api/decks/${slug}/manabase`),
   setManabaseSettings: (slug: string, b: ManabaseSettings & { clear?: boolean }) => put<{ manabase: ManabaseSettings | null }>(`/api/decks/${slug}/manabase-settings`, b),
   analyze: (slug: string) => req<Analysis>(`/api/decks/${slug}/analyze?role_cards=true`),

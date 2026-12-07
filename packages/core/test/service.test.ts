@@ -344,6 +344,41 @@ describe("analysis + scoring", () => {
     assert.throws(() => svc.duplicateDeck(r.slug, { slug: "dup-copy" }), BadRequest); // an explicit slug is never changed
   });
 
+  test("deck tokens: related tokens by id, printings merged, makers listed", async () => {
+    restore?.();
+    const ID = (n: number) => `00000000-0000-4000-8000-00000000000${n}`;
+    const TOKENS: Record<string, any> = {
+      [ID(1)]: { id: ID(1), oracle_id: "o-treasure", name: "Treasure", type_line: "Token Artifact — Treasure", oracle_text: "{T}, Sacrifice this artifact: Add one mana of any color.", image_uris: { normal: "img:treasure-a", art_crop: "art:treasure-a" } },
+      [ID(2)]: { id: ID(2), oracle_id: "o-treasure", name: "Treasure", type_line: "Token Artifact — Treasure", oracle_text: "{T}, Sacrifice this artifact: Add one mana of any color.", image_uris: { normal: "img:treasure-b" } },
+      [ID(3)]: { id: ID(3), oracle_id: "o-goblin", name: "Goblin", type_line: "Token Creature — Goblin", power: "1", toughness: "1", colors: ["R"], oracle_text: "", image_uris: { normal: "img:goblin" } },
+    };
+    const parts: Record<string, string[]> = { "Krenko, Mob Boss": [ID(3)], "Big Score": [ID(1)], "Unexpected Windfall": [ID(2)], "Goblin Instigator": [ID(3)], "Maybe Maker": [ID(1)] };
+    const asked: string[][] = [];
+    restore = fakeServices((_m, url, body) => {
+      if (!url.includes("/cards/collection")) return undefined;
+      if (body.identifiers[0]?.id) {
+        asked.push(body.identifiers.map((i: { id: string }) => i.id));
+        return { data: body.identifiers.map((i: { id: string }) => TOKENS[i.id]).filter(Boolean) };
+      }
+      return { data: body.identifiers.map((i: { name: string }) => ({
+        id: `card-${i.name}`, name: i.name, type_line: "Sorcery", oracle_text: "", legalities: { commander: "legal" }, prices: {},
+        all_parts: [{ id: `card-${i.name}`, component: "combo_piece", name: i.name }, ...(parts[i.name] ?? []).map((id) => ({ id, component: "token", name: TOKENS[id].name }))],
+      })) };
+    }).restore;
+    svc.importText("Commander\n1 Krenko, Mob Boss\nDeck\n1 Big Score\n1 Unexpected Windfall\n1 Goblin Instigator\n1 Plain Spell\nMaybeboard\n1 Maybe Maker\n", "Tok", { force: true });
+    const r = await svc.deckTokens("tok");
+    assert.equal(r.count, 2);
+    assert.deepEqual(r.tokens.map((t) => [t.name, t.from]), [
+      ["Goblin", ["Goblin Instigator", "Krenko, Mob Boss"]],
+      ["Treasure", ["Big Score", "Unexpected Windfall"]], // two printings of Treasure, one entry
+    ]);
+    assert.deepEqual({ pt: `${r.tokens[0].power}/${r.tokens[0].toughness}`, image: r.tokens[0].image, type: r.tokens[0].type_line }, { pt: "1/1", image: "img:goblin", type: "Token Creature — Goblin" });
+    assert.equal(asked.length, 1); // one batched request for the token cards
+    assert.deepEqual((await svc.deckTokens("tok", { maybe: true })).tokens.find((t) => t.name === "Treasure")!.from, ["Big Score", "Maybe Maker", "Unexpected Windfall"]);
+    assert.equal(asked.length, 1); // tokens are cached by id
+    assert.deepEqual((await svc.getDeck("tok", { with_cards: true })).cards!["Big Score"].tokens, [{ id: ID(1), name: "Treasure" }]);
+  });
+
   test("slugs: emoji-only names and different names that slugify the same", async () => {
     assert.equal(slugify("Krenko Goblins"), "krenko-goblins");
     assert.equal(slugify("🕊️"), "1f54a"); // the variation selector is dropped
@@ -418,9 +453,9 @@ describe("analysis + scoring", () => {
 });
 
 describe("tool registry", () => {
-  test("37 tools, unique names, valid object schemas", () => {
-    assert.equal(TOOLS.length, 37);
-    assert.equal(new Set(TOOLS.map((t) => t.name)).size, 37);
+  test("38 tools, unique names, valid object schemas", () => {
+    assert.equal(TOOLS.length, 38);
+    assert.equal(new Set(TOOLS.map((t) => t.name)).size, 38);
     for (const t of TOOLS) {
       assert.equal(t.inputSchema.type, "object", t.name);
       assert.ok(t.description.length > 20, t.name);

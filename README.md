@@ -5,7 +5,7 @@ Spellbook. Three ways in, one engine:
 
 - **`dh`**: the command line an agent drives (JSON out). `CLAUDE.md` is its operating manual.
 - **`dh-mcp`**: an MCP server, so Claude Desktop, Claude Code or any MCP client can build and edit decks.
-- **`dh-web`**: a local web app with card art for editing decks by hand, plus an in-app agent.
+- **`dh-web`**: a local web app with card art for editing decks by hand, plus an in-app agent and a solo playtester (shuffle up, mulligan, goldfish a few turns).
 
 Decks are stored locally with full history and the reason for every change. Moxfield and Archidekt are import
 sources and publish targets, not the database: no deck host has a supported write API (see `docs/ROADMAP.md`).

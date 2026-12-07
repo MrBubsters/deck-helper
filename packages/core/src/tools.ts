@@ -168,6 +168,12 @@ export const TOOLS: Tool[] = [
   }),
 
   tool({
+    name: "deck_tokens", title: "Tokens the deck makes", network: true,
+    description: "The tokens and emblems the deck's cards can make (Scryfall related cards): name, type, power/toughness, rules text and `from`, the deck cards that make each. Use it to tell the user which tokens to bring, or to judge token synergies. maybe=true also covers the maybeboard.",
+    inputSchema: s.object({ deck, maybe: s.boolean("Include the maybeboard.", { default: false }) }, ["deck"]),
+    run: (a) => svc.deckTokens(a.deck, { maybe: a.maybe }),
+  }),
+  tool({
     name: "manabase_analysis", title: "Mana base analysis", network: true,
     description: "Monte Carlo color analysis of the deck's mana: per spell, cast_rate (share of games it is castable on the turn equal to its mana value) and avg_delay (turns late, through turn 15); per color, land sources and cast rate (deck and color averages weighted by mana value); rating (strong: <=0.4 delay and >=87%; needs work: >0.6 delay or <80%); variants: swapping one spell for a colorless land or a basic of each color; cost_reducers: cards that are probably cheaper in practice (set a discount with set_manabase_settings). Counts lands (fetches by what they can find), mana rocks/dorks (dorks survive 50%, rocks 75%) and land-search ramp; treats lands as untapped and judges each spell alone. Uses the deck's saved settings unless overridden. Use it to pick land swaps or flag spells that are hard to cast on curve.",
     inputSchema: s.object({

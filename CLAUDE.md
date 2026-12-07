@@ -62,6 +62,7 @@ dh deck blocks <d>                       # blocks + untagged cards
 dh deck block <d> "Name" [--purpose ".."] [--add "Card" ..] [--remove "Card" ..] [--accept] [--delete]
 dh deck export <d> --tags                # text with blocks as Moxfield #tags
 dh deck combos <d> [--brief] [--limit N] # combos in the deck / one card away + bracket estimate (Commander Spellbook)
+dh deck tokens <d> [--maybe] [--brief]   # tokens/emblems the deck's cards make, and which cards make them (Scryfall)
 
 dh mox decks [user] | pull <url|id> | pull-all [user]    # needs MOXFIELD_USER_AGENT (see below)
 dh mox push <d> [--text-only] | mark-synced <d> | link <d> <url>

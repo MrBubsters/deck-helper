@@ -15,6 +15,7 @@ import { useStoredChoice } from "./viewScale";
 import BlocksTab from "./BlocksTab";
 import CombosTab from "./CombosTab";
 import ScanTab from "./ScanTab";
+import Playtest from "./Playtest";
 import { agentApi } from "../api";
 import { CountRing, Icon, ManaPips, identityGradient } from "../brand";
 
@@ -82,6 +83,7 @@ export default function DeckView({ slug, onChanged, onDeleted, onOpen, onRenamed
   useEffect(() => { api.formats().then(setFormats).catch(() => setFormats([])); }, []);
   const [cardFocus, setCardFocus] = useState<{ name: string; board: "commanders"; n: number } | null>(null);
   const [editingNotes, setEditingNotes] = useState(false);
+  const [playtest, setPlaytest] = useState(false);
   const [notesDraft, setNotesDraft] = useState("");
   const [nameDraft, setNameDraft] = useState<string | null>(null); // non-null while the title is being edited
   const [showAgent, setShowAgent] = useState(() => localStorage.getItem("dh.agent") === "1");
@@ -336,6 +338,9 @@ export default function DeckView({ slug, onChanged, onDeleted, onOpen, onRenamed
         ))}
         <MoreTabs tab={tab} onPick={setTab} />
         <span className="spacer" />
+        <button className="btn small" onClick={() => setPlaytest(true)} title="Shuffle up and goldfish this deck">
+          <Icon name="play" size={15} /> Playtest
+        </button>
         <button className={`btn small agent-toggle ${showAgent ? "on" : ""}`} onClick={() => setShowAgent((v) => !v)}>
           <Icon name="agent" size={15} /> Agent
         </button>
@@ -360,6 +365,7 @@ export default function DeckView({ slug, onChanged, onDeleted, onOpen, onRenamed
         </div>
         {showAgent && <AgentPanel deck={deck} ops={ops} request={agentRequest} onClose={() => setShowAgent(false)} />}
       </div>
+      {playtest && <Playtest deck={deck} onClose={() => setPlaytest(false)} />}
     </div>
   );
 }

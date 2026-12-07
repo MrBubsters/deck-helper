@@ -36,3 +36,5 @@ export const BOARDS: Board[] = ["mainboard", "maybeboard", "sideboard"];
 export const ROLES = ["ramp", "draw", "removal", "counterspell", "wipe", "tutor", "protection", "recursion", "tokens", "sac_outlet"] as const;
 export type Role = (typeof ROLES)[number];
 export const ROLE_TARGETS: Record<string, [number, number]> = { land: [35, 38], ramp: [10, 12], draw: [10, 12], removal: [8, 12], wipe: [2, 4] };
+export type TokensResult = Awaited<ReturnType<typeof service.deckTokens>>;
+export type DeckToken = TokensResult["tokens"][number];

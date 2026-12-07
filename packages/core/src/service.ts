@@ -507,6 +507,54 @@ export function history(ref: string, n = 20) {
 }
 
 /** Mana base color analysis (Monte Carlo): cast rate and delay per spell, sources per color, "+1 land" variants. */
+/** A token (or emblem) the deck can make. */
+export interface DeckToken {
+  name: string;
+  type_line: string | null;
+  power: string | null;
+  toughness: string | null;
+  colors: string[];
+  oracle_text: string;
+  /** Card image and art crop of one printing of the token. */
+  image: string | null;
+  art: string | null;
+  scryfall_id: string | null;
+  /** Cards in the deck that make it. */
+  from: string[];
+}
+
+/**
+ * The tokens (and emblems) the deck's cards can make, from Scryfall's related cards: what to bring to the table.
+ * The same token from several cards is listed once (printings are merged) with every card that makes it; most-made
+ * first. Covers commanders and the mainboard, plus the maybeboard with `maybe`. Tokens Scryfall doesn't link (copies of
+ * other cards, tokens made by a card's "create a token that's a copy" text) aren't listed.
+ */
+export async function deckTokens(ref: string, opts: { maybe?: boolean } = {}) {
+  const d = load(ref);
+  const names = [...d.commanders, ...Object.keys(d.boards.mainboard), ...(opts.maybe ? Object.keys(d.boards.maybeboard) : [])];
+  const { found } = await scryfall.collection(names);
+  const makers = new Map<string, Set<string>>(); // token id -> deck cards
+  for (const n of names) for (const t of found[n]?.tokens ?? []) makers.set(t.id.toLowerCase(), (makers.get(t.id.toLowerCase()) ?? new Set()).add(found[n].name));
+  const cards = await scryfall.byIds(makers.keys());
+  // Different printings of one token have different ids: merge them by oracle id (or by what the token is).
+  const merged = new Map<string, DeckToken & { makers: Set<string> }>();
+  for (const [id, from] of makers) {
+    const c = cards[id];
+    if (!c) continue;
+    const key = c.oracle_id ?? `${c.name}|${c.type_line}|${c.power}/${c.toughness}|${c.colors.join("")}|${c.oracle_text}`;
+    const have = merged.get(key);
+    if (have) from.forEach((n) => have.makers.add(n));
+    else merged.set(key, {
+      name: c.name, type_line: c.type_line, power: c.power, toughness: c.toughness, colors: c.colors, oracle_text: c.oracle_text,
+      image: c.images.normal ?? c.images.small, art: c.images.art_crop, scryfall_id: c.scryfall_id, from: [], makers: new Set(from),
+    });
+  }
+  const tokens: DeckToken[] = [...merged.values()]
+    .map(({ makers: m, ...t }) => ({ ...t, from: [...m].sort() }))
+    .sort((a, b) => b.from.length - a.from.length || a.name.localeCompare(b.name) || (a.type_line ?? "").localeCompare(b.type_line ?? ""));
+  return { deck: d.slug, count: tokens.length, tokens };
+}
+
 export async function manabase(ref: string, opts: { sims?: number; seed?: number; variants?: boolean } & ManabaseSettings = {}) {
   const d = load(ref);
   const { found } = await scryfall.collection([...d.commanders, ...Object.keys(d.boards.mainboard)]);
