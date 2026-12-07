@@ -2,38 +2,18 @@ import { useEffect, useMemo, useState } from "react";
 import { api } from "../api";
 import { ManaCost } from "../brand";
 import type { Board, Card, Deck } from "../types";
-import { TYPE_ORDER, browserFontPx, primaryType } from "../util";
+import { browserFontPx } from "../util";
+import { GROUP_BY, GROUP_LABEL, SORT_BY, SORT_LABEL, groupCards, type Group, type GroupBy, type SortBy } from "../cardGroups";
 import type { DeckOps } from "./DeckView";
 import CardTile from "./CardTile";
 import CardDetail from "./CardDetail";
 import CardNameInput from "./CardNameInput";
+import QtyStepper from "./QtyStepper";
 import SearchPanel from "./SearchPanel";
 import TextColumns from "./TextColumns";
 import { useToast } from "./Toast";
 import { acceptsDrag, blockDropZone, dragSource, externalText, externalUrls, readDrag } from "../dnd";
 import { ScaleControl, useStoredChoice, useViewScale, type View } from "./viewScale";
-
-/** `also`: the other group a double-faced spell/land card is listed under too. */
-/** `block`: the block's real name when grouping by block (a drop on the group adds the card to that block). */
-type Group = { type: string; block?: string; entries: { name: string; qty: number; card?: Card; also?: string }[] };
-
-function groupBoard(deck: Deck, board: Board): Group[] {
-  const groups = new Map<string, Group>();
-  for (const [name, qty] of Object.entries(deck.boards[board] || {})) {
-    const card = deck.cards?.[name];
-    const t = primaryType(card);
-    const add = (type: string, also?: string) => {
-      if (!groups.has(type)) groups.set(type, { type, entries: [] });
-      groups.get(type)!.entries.push({ name, qty, card, ...(also ? { also } : {}) });
-    };
-    // Modal double-faced spell // land cards (Agadeem's Awakening) are listed under their spell type and under Land.
-    const landBack = card?.layout === "modal_dfc" && t !== "Land" && (card.type_line || "").split("//")[1]?.includes("Land");
-    add(t, landBack ? "Land" : undefined);
-    if (landBack) add("Land", t);
-  }
-  for (const g of groups.values()) g.entries.sort((a, b) => (a.card?.cmc ?? 99) - (b.card?.cmc ?? 99) || a.name.localeCompare(b.name));
-  return TYPE_ORDER.filter((t) => groups.has(t)).map((t) => groups.get(t)!);
-}
 
 /** Legendary creatures, Backgrounds, and anything whose text says it can be your commander. */
 function isCommanderCandidate(card?: Card): boolean {
@@ -41,21 +21,6 @@ function isCommanderCandidate(card?: Card): boolean {
   const front = (card.type_line || "").split("//")[0];
   if (/can be your commander/i.test(card.oracle_text || "")) return true;
   return front.includes("Legendary") && (front.includes("Creature") || front.includes("Background"));
-}
-
-function groupByBlock(deck: Deck): Group[] {
-  const main = deck.boards.mainboard || {};
-  const out: Group[] = [];
-  const tagged = new Set<string>();
-  for (const b of deck.blocks || []) {
-    const entries = b.cards.filter((n) => n in main).map((n) => ({ name: n, qty: main[n], card: deck.cards?.[n] }));
-    entries.forEach((e) => tagged.add(e.name));
-    out.push({ type: b.suggested ? `${b.name} (suggested)` : b.name, block: b.name, entries }); // empty blocks stay as drop targets
-  }
-  const rest = Object.keys(main).filter((n) => !tagged.has(n)).map((n) => ({ name: n, qty: main[n], card: deck.cards?.[n] }));
-  if (rest.length) out.push({ type: "Untagged", entries: rest });
-  for (const g of out) g.entries.sort((a, b) => (a.card?.cmc ?? 99) - (b.card?.cmc ?? 99) || a.name.localeCompare(b.name));
-  return out;
 }
 
 function BlockChips({ deck, name, ops }: { deck: Deck; name: string; ops: DeckOps }) {
@@ -99,7 +64,8 @@ export default function CardsTab({ deck, ops, focus }: { deck: Deck; ops: DeckOp
   const [addBoard, setAddBoard] = useState<Board>("mainboard");
   const [view, setView] = useStoredChoice<View>("dh.cardsView", "grid", ["grid", "text", "list"]);
   const { scale, effScale, setScale } = useViewScale("dh.cardsScale.v2", view);
-  const [groupBy, setGroupBy] = useStoredChoice<"type" | "block">("dh.cardsGroupBy", "type", ["type", "block"]);
+  const [groupBy, setGroupBy] = useStoredChoice<GroupBy>("dh.cardsGroupBy", "type", GROUP_BY);
+  const [sortBy, setSortBy] = useStoredChoice<SortBy>("dh.cardsSortBy", "cmc", SORT_BY);
   const toast = useToast();
   useEffect(() => { if (focus) setSelected({ name: focus.name, board: focus.board }); }, [focus]);
   const [searchOpen, setSearchOpen] = useState(false);
@@ -175,9 +141,9 @@ export default function CardsTab({ deck, ops, focus }: { deck: Deck; ops: DeckOp
   const blockClass = (g: Group) => (g.block ? ` block-drop ${dragging ? "armed" : ""} ${overBlock === g.block ? "over" : ""}` : "");
   const zoneClass = (board: Board) => `board-zone ${dragging ? "armed" : ""} ${overBoard === board ? "over" : ""}`;
 
-  const main = useMemo(() => (groupBy === "block" ? groupByBlock(deck) : groupBoard(deck, "mainboard")), [deck, groupBy]);
-  const maybe = useMemo(() => groupBoard(deck, "maybeboard"), [deck]);
-  const side = useMemo(() => groupBoard(deck, "sideboard"), [deck]);
+  const main = useMemo(() => groupCards(deck, "mainboard", groupBy, sortBy), [deck, groupBy, sortBy]);
+  const maybe = useMemo(() => groupCards(deck, "maybeboard", groupBy, sortBy), [deck, groupBy, sortBy]);
+  const side = useMemo(() => groupCards(deck, "sideboard", groupBy, sortBy), [deck, groupBy, sortBy]);
 
   const submitAdd = async (name: string) => {
     if (!name.trim()) return;
@@ -191,18 +157,15 @@ export default function CardsTab({ deck, ops, focus }: { deck: Deck; ops: DeckOp
     [deck],
   );
 
-  const tileActions = (name: string, qty: number, board: Board) => (
-    <>
-      <button title="Remove one" onClick={() => ops.setQty(name, qty - 1, board)}>−</button>
-      <span>{qty}</span>
-      <button title="Add one" onClick={() => ops.setQty(name, qty + 1, board)}>+</button>
-      {board === "mainboard" ? (
-        <button title="Move to maybeboard" onClick={() => ops.move([name], "mainboard", "maybeboard")}>→ maybe</button>
-      ) : (
-        <button title="Move to mainboard" onClick={() => ops.move([name], board, "mainboard")}>→ main</button>
-      )}
-    </>
+  const stepper = (name: string, qty: number, board: Board, extra: Partial<React.ComponentProps<typeof QtyStepper>> = {}) => (
+    <QtyStepper key={`${board}:${name}`} qty={qty} onChange={(n) => ops.setQty(name, n, board)} {...extra} />
   );
+  const moveAction = (name: string, board: Board) => board === "mainboard" ? (
+    <button title="Move to maybeboard" onClick={(e) => { e.stopPropagation(); ops.move([name], "mainboard", "maybeboard"); }}>→ maybe</button>
+  ) : (
+    <button title="Move to mainboard" onClick={(e) => { e.stopPropagation(); ops.move([name], board, "mainboard"); }}>→ main</button>
+  );
+  const tileActions = (name: string, qty: number, board: Board) => <>{stepper(name, qty, board)}{moveAction(name, board)}</>;
 
   /** Text view: name + cost rows flowing through CSS columns (like Moxfield's text view). */
   const textRow = (e: Group["entries"][number], board: Board | "commanders", block?: string) => (
@@ -217,6 +180,7 @@ export default function CardsTab({ deck, ops, focus }: { deck: Deck; ops: DeckOp
       <span className="name">{e.name}</span>
       {e.also && <span className="mdfc-tag" title={`Double-faced: also listed under ${e.also}`}>MDFC</span>}
       <ManaCost cost={e.card?.mana_cost} size={12 * effScale * (browserFontPx() / 16)} />
+      {board !== "commanders" && stepper(e.name, e.qty, board, { className: "text-qty" })}
     </div>
   );
 
@@ -268,12 +232,12 @@ export default function CardsTab({ deck, ops, focus }: { deck: Deck; ops: DeckOp
             <tbody>
               {g.entries.map((e) => (
                 <tr key={e.name} {...dragSource(e.name, board, g.block)} className={selected?.name === e.name ? "active" : ""} onClick={() => setSelected({ name: e.name, board })}>
-                  <td className="qty">{e.qty}</td>
+                  <td className="qty">{stepper(e.name, e.qty, board)}</td>
                   <td className="name">{e.name}{e.also && <span className="mdfc-tag" title={`Double-faced: also listed under ${e.also}`}>MDFC</span>}</td>
                   <td className="cost"><ManaCost cost={e.card?.mana_cost} size={13 * effScale} /></td>
                   <td className="muted">{e.card?.type_line}</td>
                   <td className="muted right">{e.card?.usd != null ? `$${e.card.usd.toFixed(2)}` : ""}</td>
-                  <td className="row-actions">{tileActions(e.name, e.qty, board)}</td>
+                  <td className="row-actions">{moveAction(e.name, board)}</td>
                 </tr>
               ))}
             </tbody>
@@ -296,10 +260,18 @@ export default function CardsTab({ deck, ops, focus }: { deck: Deck; ops: DeckOp
             </select>
             <button className="btn primary" onClick={() => submitAdd(addName)}>Add</button>
           </div>
-          <div className="seg" title="Group cards by">
-            <button className={groupBy === "type" ? "active" : ""} onClick={() => setGroupBy("type")}>Type</button>
-            <button className={groupBy === "block" ? "active" : ""} onClick={() => setGroupBy("block")}>Block</button>
-          </div>
+          <label className="row sort-pick" title="Group cards by">
+            Group
+            <select value={groupBy} onChange={(e) => setGroupBy(e.target.value as GroupBy)} aria-label="Group cards by">
+              {GROUP_BY.map((g) => <option key={g} value={g}>{GROUP_LABEL[g]}</option>)}
+            </select>
+          </label>
+          <label className="row sort-pick" title="Order of the cards inside each group">
+            Sort
+            <select value={sortBy} onChange={(e) => setSortBy(e.target.value as SortBy)} aria-label="Sort cards by">
+              {SORT_BY.map((k) => <option key={k} value={k}>{SORT_LABEL[k]}</option>)}
+            </select>
+          </label>
           <div className="seg">
             <button className={view === "grid" ? "active" : ""} onClick={() => setView("grid")}>Art</button>
             <button className={view === "text" ? "active" : ""} onClick={() => setView("text")} title="Compact multi-column list: name and mana cost">Text</button>
@@ -354,7 +326,18 @@ export default function CardsTab({ deck, ops, focus }: { deck: Deck; ops: DeckOp
           name={selected.name}
           card={selCard}
           onClose={() => setSelected(null)}
-          extra={selected.board === "mainboard" || selected.board === "commanders" ? <BlockChips deck={deck} name={selected.name} ops={ops} /> : undefined}
+          extra={
+            <>
+              {selected.board !== "commanders" && (
+                <div className="row detail-qty" title={`Copies in the ${selected.board}`}>
+                  Copies
+                  {stepper(selected.name, deck.boards[selected.board]?.[selected.name] ?? 0, selected.board, { editable: true, hotkeys: true })}
+                  <span className="muted small">+ / − keys</span>
+                </div>
+              )}
+              {(selected.board === "mainboard" || selected.board === "commanders") && <BlockChips deck={deck} name={selected.name} ops={ops} />}
+            </>
+          }
           actions={
             selected.board === "commanders" ? (
               <>

@@ -1,17 +1,5 @@
-import type { Card } from "./types";
-
-export const TYPE_ORDER = ["Commander", "Creature", "Planeswalker", "Battle", "Instant", "Sorcery", "Artifact", "Enchantment", "Land", "Other"];
-
-/**
- * The group a card is shown under (front face). Lands always go under Land, even artifact lands (Darksteel Citadel)
- * and land creatures (Dryad Arbor), matching the deck's land count; other types follow TYPE_ORDER.
- */
-export function primaryType(card?: Card | null): string {
-  const tl = (card?.type_line || "").split("//")[0];
-  if (tl.includes("Land")) return "Land";
-  for (const t of TYPE_ORDER) if (t !== "Commander" && t !== "Other" && tl.includes(t)) return t;
-  return "Other";
-}
+// Card type grouping lives with the other grouping rules (it has no browser dependencies, so tests can load it).
+export { TYPE_ORDER, primaryType } from "./cardGroups.ts";
 
 export function money(v: number | null | undefined): string {
   return v == null ? "—" : `$${v.toFixed(2)}`;
