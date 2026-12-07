@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { api } from "../api";
 import type { Board, Deck, FormatInfo } from "../types";
 import { coverImage, money } from "../util";
+import type { DragSource } from "../dnd";
 import CoverPicker from "./CoverPicker";
 import { useToast } from "./Toast";
 import CardsTab from "./CardsTab";
@@ -26,6 +27,11 @@ export interface DeckOps {
   setCommanders: (names: string[]) => Promise<void>;
   setCover: (cover: { card?: string; url?: string } | null) => Promise<void>;
   refresh: () => Promise<void>;
+  /**
+   * Put a dropped card in a block. Cards from search or another page are added to the mainboard first (unless already
+   * there); maybe/sideboard cards move to the mainboard. `fromBlock` (a Shift-drop) also takes it out of that block.
+   */
+  toBlock: (block: string, name: string, from: DragSource | "external", fromBlock?: string) => Promise<void>;
 }
 
 export default function DeckView({ slug, onChanged, onDeleted }: { slug: string; onChanged: () => void; onDeleted: () => void }) {
@@ -78,6 +84,28 @@ export default function DeckView({ slug, onChanged, onDeleted }: { slug: string;
     setCommanders: (names) => run(api.patchDeck(slug, { commanders: names }) as Promise<object>),
     setCover: (cover) => run(api.setCover(slug, cover) as Promise<object>),
     refresh,
+    toBlock: async (block, name, from, fromBlock) => {
+      if (!deck) return;
+      const same = (k: string) => k.toLowerCase() === name.toLowerCase();
+      try {
+        // Already in the deck (main or commander): just tag it, never add a second copy.
+        let card = [...deck.commanders, ...Object.keys(deck.boards.mainboard)].find(same);
+        if (!card && (from === "maybeboard" || from === "sideboard")) {
+          await api.moveCards(slug, [name], from, "mainboard", `moved into block "${block}" by drag and drop`);
+          card = name;
+        } else if (!card) {
+          const r = await api.addCards(slug, [name], "mainboard", `added to block "${block}" by drag and drop`);
+          if (!r.added?.length) return void toast.error(`Not found on Scryfall: ${name}`);
+          card = r.added[0];
+        }
+        await api.editBlock(slug, { name: block, add: [card] });
+        if (fromBlock && fromBlock !== block) await api.editBlock(slug, { name: fromBlock, remove: [card] });
+        await refresh();
+      } catch (e) {
+        toast.error((e as Error).message);
+        await refresh();
+      }
+    },
   };
 
   if (!deck) return <div className="pad muted">Loading…</div>;

@@ -6,6 +6,7 @@ import { browserFontPx, money } from "../util";
 import type { DeckOps } from "./DeckView";
 import CardTile from "./CardTile";
 import { useToast } from "./Toast";
+import { blockDropZone, dragSource } from "../dnd";
 import { ScaleControl, useStoredChoice, useViewScale, type View } from "./viewScale";
 
 export const SUGGEST_BLOCKS_PROMPT =
@@ -28,6 +29,21 @@ export default function BlocksTab({ deck, ops, agentAvailable, onAskAgent }: Pro
   const toast = useToast();
 
   const load = () => api.getBlocks(deck.slug).then(setData).catch((e) => toast.error(e.message));
+
+  // A link/image dropped next to a block must never navigate the page away.
+  useEffect(() => {
+    const over = (e: DragEvent) => {
+      if (Array.from(e.dataTransfer?.types ?? []).some((t) => t === "text/uri-list" || t === "text/html" || t === "text/plain")) e.preventDefault();
+    };
+    const drop = (e: DragEvent) => {
+      if (e.defaultPrevented) return;
+      e.preventDefault();
+      toast.error("Drop the card onto a block to add it there.");
+    };
+    window.addEventListener("dragover", over);
+    window.addEventListener("drop", drop);
+    return () => { window.removeEventListener("dragover", over); window.removeEventListener("drop", drop); };
+  }, [toast]);
   useEffect(() => {
     load();
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -53,7 +69,7 @@ export default function BlocksTab({ deck, ops, agentAvailable, onAskAgent }: Pro
       <div className="blocks-bar">
         <div>
           <b>{data.blocks.length}</b> blocks · <b>{data.untagged.length}</b> untagged cards
-          <div className="muted small">Blocks are overlapping groups of cards that each achieve one goal. Most cards belong to several.</div>
+          <div className="muted small">Blocks are overlapping groups of cards that each achieve one goal. Most cards belong to several. Drag a card onto a block to add it (hold Shift to move it out of its old block).</div>
         </div>
         <div className="row gap wrap">
           {suggested.length > 0 && (
@@ -87,7 +103,7 @@ export default function BlocksTab({ deck, ops, agentAvailable, onAskAgent }: Pro
       )}
 
       {data.blocks.map((b) => (
-        <BlockSection key={b.name} slug={deck.slug} block={b} deck={deck} deckCards={deckCards} overlap={overlap} act={act} view={view} scale={effScale} />
+        <BlockSection key={b.name} slug={deck.slug} block={b} deck={deck} deckCards={deckCards} overlap={overlap} act={act} view={view} scale={effScale} ops={ops} />
       ))}
 
       <form
@@ -118,8 +134,10 @@ export default function BlocksTab({ deck, ops, agentAvailable, onAskAgent }: Pro
  * A block's cards in the chosen view: Art (card images), Text (name + cost in flowing columns) or List (table).
  * `onRemove` adds a remove action; `extra` (the add-card box) goes after the cards.
  */
-function BlockCards({ names, deck, view, scale, overlap, onRemove, extra }: {
+function BlockCards({ names, deck, view, scale, overlap, onRemove, extra, block }: {
   names: string[];
+  /** The block these cards are in (carried by drags so a Shift-drop can take a card out of it). */
+  block?: string;
   deck: Deck;
   view: View;
   scale: number;
@@ -128,14 +146,17 @@ function BlockCards({ names, deck, view, scale, overlap, onRemove, extra }: {
   extra?: React.ReactNode;
 }) {
   const blocksOf = (n: string) => (overlap(n) > 1 ? `${overlap(n)} blocks` : undefined);
+  const drag = (n: string) => dragSource(n, deck.commanders.includes(n) ? "commanders" : "mainboard", block);
   if (view === "grid")
     return (
       <div className="grid block-grid">
         {names.map((n) => (
-          <CardTile
-            key={n} name={n} card={deck.cards?.[n]} badge={blocksOf(n)}
-            actions={onRemove && <button title="Remove from this block" onClick={() => onRemove(n)}>remove</button>}
-          />
+          <div key={n} {...drag(n)}>
+            <CardTile
+              name={n} card={deck.cards?.[n]} badge={blocksOf(n)}
+              actions={onRemove && <button title="Remove from this block" onClick={() => onRemove(n)}>remove</button>}
+            />
+          </div>
         ))}
         {extra}
       </div>
@@ -145,7 +166,7 @@ function BlockCards({ names, deck, view, scale, overlap, onRemove, extra }: {
       <>
         <div className="block-text">
           {names.map((n) => (
-            <div key={n} className="text-row" title={n}>
+            <div key={n} className="text-row" title={n} {...drag(n)}>
               <span className="name">{n}</span>
               {blocksOf(n) && <span className="block-overlap" title="Blocks this card is in">{overlap(n)}</span>}
               <ManaCost cost={deck.cards?.[n]?.mana_cost} size={12 * scale * (browserFontPx() / 16)} />
@@ -163,7 +184,7 @@ function BlockCards({ names, deck, view, scale, overlap, onRemove, extra }: {
           {names.map((n) => {
             const c = deck.cards?.[n];
             return (
-              <tr key={n}>
+              <tr key={n} {...drag(n)}>
                 <td className="name">{n}</td>
                 <td className="cost"><ManaCost cost={c?.mana_cost} size={13 * scale} /></td>
                 <td className="muted">{c?.type_line}</td>
@@ -180,7 +201,8 @@ function BlockCards({ names, deck, view, scale, overlap, onRemove, extra }: {
   );
 }
 
-function BlockSection({ slug, block, deck, deckCards, overlap, act, view, scale }: {
+function BlockSection({ slug, block, deck, deckCards, overlap, act, view, scale, ops }: {
+  ops: DeckOps;
   slug: string;
   block: Block;
   deck: Deck;
@@ -194,13 +216,22 @@ function BlockSection({ slug, block, deck, deckCards, overlap, act, view, scale 
   const [name, setName] = useState(block.name);
   const [purpose, setPurpose] = useState(block.purpose);
   const [adding, setAdding] = useState("");
+  const [over, setOver] = useState(false);
+  const toast = useToast();
+  // Drop a card here (from another block, the untagged list or another page) to add it; Shift-drop moves it out of its old block.
+  const drop = blockDropZone(
+    over,
+    setOver,
+    (c, move) => ops.toBlock(block.name, c.name, c.from, move ? c.block : undefined),
+    () => toast.error("That doesn't look like a Scryfall or EDHREC card image or link."),
+  );
   const listId = `cards-${slug}-${block.name}`.replace(/\W+/g, "-");
 
   const save = () =>
     act(api.editBlock(slug, { name: block.name, rename: name !== block.name ? name : undefined, purpose })).then(() => setEditing(false));
 
   return (
-    <section className={`block ${block.suggested ? "suggested" : ""}`}>
+    <section className={`block block-drop ${block.suggested ? "suggested" : ""} ${over ? "over" : ""}`} {...drop}>
       <div className="block-head">
         {editing ? (
           <div className="block-edit">
@@ -238,6 +269,7 @@ function BlockSection({ slug, block, deck, deckCards, overlap, act, view, scale 
         view={view}
         scale={scale}
         overlap={overlap}
+        block={block.name}
         onRemove={(n) => act(api.editBlock(slug, { name: block.name, remove: [n] }))}
         extra={
         <form

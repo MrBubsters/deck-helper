@@ -682,6 +682,10 @@ textarea { font-family: var(--font-body); }
 .board-zone { border: 2px dashed transparent; border-radius: 10px; transition: border-color 0.12s, background 0.12s; }
 .board-zone.armed { border-color: var(--line-2); min-height: 4rem; }
 .board-zone.over { border-color: var(--accent); background: rgba(255, 255, 255, 0.03); }
+/* A block as a drop target (Blocks tab, or Cards grouped by block): outlined while a card hovers over it. */
+.block-drop { border-radius: 10px; outline: 2px dashed transparent; outline-offset: 2px; transition: outline-color 0.12s, background 0.12s; }
+.block-drop.armed { outline-color: var(--line-2); }
+.block-drop.over { outline-color: var(--accent); background: rgba(255, 255, 255, 0.04); }
 [draggable="true"] { cursor: grab; }
 .search-panel {
   position: sticky; top: var(--tabs-h); align-self: start; max-height: calc(100vh - var(--tabs-h)); overflow: auto;

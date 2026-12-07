@@ -10,11 +10,12 @@ import CardNameInput from "./CardNameInput";
 import SearchPanel from "./SearchPanel";
 import TextColumns from "./TextColumns";
 import { useToast } from "./Toast";
-import { acceptsDrag, dragSource, externalText, externalUrls, readDrag } from "../dnd";
+import { acceptsDrag, blockDropZone, dragSource, externalText, externalUrls, readDrag } from "../dnd";
 import { ScaleControl, useStoredChoice, useViewScale, type View } from "./viewScale";
 
 /** `also`: the other group a double-faced spell/land card is listed under too. */
-type Group = { type: string; entries: { name: string; qty: number; card?: Card; also?: string }[] };
+/** `block`: the block's real name when grouping by block (a drop on the group adds the card to that block). */
+type Group = { type: string; block?: string; entries: { name: string; qty: number; card?: Card; also?: string }[] };
 
 function groupBoard(deck: Deck, board: Board): Group[] {
   const groups = new Map<string, Group>();
@@ -49,7 +50,7 @@ function groupByBlock(deck: Deck): Group[] {
   for (const b of deck.blocks || []) {
     const entries = b.cards.filter((n) => n in main).map((n) => ({ name: n, qty: main[n], card: deck.cards?.[n] }));
     entries.forEach((e) => tagged.add(e.name));
-    if (entries.length) out.push({ type: b.suggested ? `${b.name} (suggested)` : b.name, entries });
+    out.push({ type: b.suggested ? `${b.name} (suggested)` : b.name, block: b.name, entries }); // empty blocks stay as drop targets
   }
   const rest = Object.keys(main).filter((n) => !tagged.has(n)).map((n) => ({ name: n, qty: main[n], card: deck.cards?.[n] }));
   if (rest.length) out.push({ type: "Untagged", entries: rest });
@@ -104,11 +105,12 @@ export default function CardsTab({ deck, ops, focus }: { deck: Deck; ops: DeckOp
   const [searchOpen, setSearchOpen] = useState(false);
   const [dragging, setDragging] = useState(false);
   const [overBoard, setOverBoard] = useState<Board | null>(null);
+  const [overBlock, setOverBlock] = useState<string | null>(null);
 
   // Track any card drag so empty boards can show up as drop targets.
   useEffect(() => {
     const start = (e: DragEvent) => setDragging(Array.from(e.dataTransfer?.types ?? []).includes("application/x-deck-helper-card"));
-    const end = () => { setDragging(false); setOverBoard(null); };
+    const end = () => { setDragging(false); setOverBoard(null); setOverBlock(null); };
     window.addEventListener("dragstart", start);
     window.addEventListener("dragend", end);
     window.addEventListener("drop", end);
@@ -160,6 +162,17 @@ export default function CardsTab({ deck, ops, focus }: { deck: Deck; ops: DeckOp
       else if (p.from !== "commanders" && p.from !== board) ops.move([p.name], p.from, board, "moved by drag and drop");
     },
   });
+  /** A block group (Cards grouped by block) is its own drop target: the card joins that block (Shift: leaves its old one). */
+  const blockZone = (g: Group) =>
+    g.block
+      ? blockDropZone(
+          overBlock === g.block,
+          (v) => { setOverBlock(v ? g.block! : null); if (v) setOverBoard(null); },
+          (c, move) => { setDragging(false); ops.toBlock(g.block!, c.name, c.from, move ? c.block : undefined); },
+          () => toast.error("That doesn't look like a Scryfall or EDHREC card image or link."),
+        )
+      : {};
+  const blockClass = (g: Group) => (g.block ? ` block-drop ${dragging ? "armed" : ""} ${overBlock === g.block ? "over" : ""}` : "");
   const zoneClass = (board: Board) => `board-zone ${dragging ? "armed" : ""} ${overBoard === board ? "over" : ""}`;
 
   const main = useMemo(() => (groupBy === "block" ? groupByBlock(deck) : groupBoard(deck, "mainboard")), [deck, groupBy]);
@@ -192,13 +205,13 @@ export default function CardsTab({ deck, ops, focus }: { deck: Deck; ops: DeckOp
   );
 
   /** Text view: name + cost rows flowing through CSS columns (like Moxfield's text view). */
-  const textRow = (e: Group["entries"][number], board: Board | "commanders") => (
+  const textRow = (e: Group["entries"][number], board: Board | "commanders", block?: string) => (
     <div
       key={e.name}
       className={`text-row ${selected?.name === e.name ? "active" : ""}`}
       title={e.name}
       onClick={() => setSelected({ name: e.name, board })}
-      {...(board !== "commanders" ? dragSource(e.name, board) : {})}
+      {...(board !== "commanders" ? dragSource(e.name, board, block) : {})}
     >
       <span className="qty">{e.qty}</span>
       <span className="name">{e.name}</span>
@@ -217,11 +230,12 @@ export default function CardsTab({ deck, ops, focus }: { deck: Deck; ops: DeckOp
         scale={effScale}
         rows={({ g }) => g.entries.length}
         render={({ g, board }) => (
-          <section key={`${board}:${g.type}`} className="text-group">
+          <section key={`${board}:${g.type}`} className={`text-group${blockClass(g)}`} {...blockZone(g)}>
             <h4>
               {g.type} <span className="muted">{g.entries.reduce((s, e) => s + e.qty, 0)}</span>
             </h4>
-            {g.entries.map((e) => textRow(e, board))}
+            {g.entries.map((e) => textRow(e, board, g.block))}
+            {g.block && g.entries.length === 0 && <p className="muted small">Drop cards here</p>}
           </section>
         )}
       />
@@ -230,14 +244,14 @@ export default function CardsTab({ deck, ops, focus }: { deck: Deck; ops: DeckOp
 
   const renderGroups = (groups: Group[], board: Board) =>
     view === "text" ? renderTextGroups(groups, board) : groups.map((g) => (
-      <section key={g.type} className="group">
+      <section key={g.type} className={`group${blockClass(g)}`} {...blockZone(g)}>
         <h4>
           {g.type} <span className="muted">{g.entries.reduce((s, e) => s + e.qty, 0)}</span>
         </h4>
         {view === "grid" ? (
           <div className="grid">
             {g.entries.map((e) => (
-              <div key={e.name} {...dragSource(e.name, board)}>
+              <div key={e.name} {...dragSource(e.name, board, g.block)}>
               <CardTile
                 name={e.name}
                 card={e.card}
@@ -253,7 +267,7 @@ export default function CardsTab({ deck, ops, focus }: { deck: Deck; ops: DeckOp
           <table className="list">
             <tbody>
               {g.entries.map((e) => (
-                <tr key={e.name} {...dragSource(e.name, board)} className={selected?.name === e.name ? "active" : ""} onClick={() => setSelected({ name: e.name, board })}>
+                <tr key={e.name} {...dragSource(e.name, board, g.block)} className={selected?.name === e.name ? "active" : ""} onClick={() => setSelected({ name: e.name, board })}>
                   <td className="qty">{e.qty}</td>
                   <td className="name">{e.name}{e.also && <span className="mdfc-tag" title={`Double-faced: also listed under ${e.also}`}>MDFC</span>}</td>
                   <td className="cost"><ManaCost cost={e.card?.mana_cost} size={13 * effScale} /></td>
@@ -265,6 +279,7 @@ export default function CardsTab({ deck, ops, focus }: { deck: Deck; ops: DeckOp
             </tbody>
           </table>
         )}
+        {g.block && g.entries.length === 0 && <p className="muted small">Drop cards here</p>}
       </section>
     ));
 
