@@ -133,8 +133,8 @@ export default function CombosTab({ deck, ops }: { deck: Deck; ops: DeckOps }) {
 
   const addMissing = (name: string) => ops.add([name], "maybeboard", "completes a combo (Commander Spellbook)").then(() => toast.info(`${name} added to the maybeboard`));
 
-  if (error) return <div className="pad"><div className="banner warn">Couldn't reach Commander Spellbook: {error}</div></div>;
-  if (!data) return <div className="pad muted">Checking combos with Commander Spellbook…</div>;
+  if (error) return <div className="tab-status pad"><div className="banner warn">Couldn't reach Commander Spellbook: {error}</div></div>;
+  if (!data) return <div className="tab-status pad muted">Checking combos with Commander Spellbook…</div>;
 
   const est = data.bracket_estimate;
   const ready = mode === "game" ? data.included.filter((c) => c.cards.every((x) => have.has(x.name))).length : 0;

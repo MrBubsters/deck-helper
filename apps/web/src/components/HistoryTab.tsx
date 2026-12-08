@@ -10,7 +10,7 @@ export default function HistoryTab({ slug }: { slug: string }) {
   useEffect(() => {
     api.history(slug).then(setItems).catch((e) => toast.error(e.message));
   }, [slug, toast]);
-  if (!items) return <div className="pad muted">Loading…</div>;
+  if (!items) return <div className="tab-status pad muted">Loading…</div>;
   return (
     <div className="history">
       {[...items].reverse().map((h, i) => (
