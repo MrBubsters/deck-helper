@@ -839,6 +839,11 @@ textarea { font-family: var(--font-body); }
 .pt-card.tapped .pt-card-face { transform: rotate(90deg); filter: brightness(0.82); }
 .pt-card.dragging { opacity: 0.3; }
 .pt-ghost { position: fixed; left: 0; top: 0; z-index: 5; pointer-events: none; will-change: transform; }
+.pt-ghost .pt-card { position: absolute; }
+.pt-field { user-select: none; }
+.pt-card.selected .pt-card-face { box-shadow: 0 0 0 2px #7cc4ff, 0 0 14px rgba(124, 196, 255, 0.55); }
+.pt-marquee { display: none; position: fixed; z-index: 5; pointer-events: none; border: 1px solid #7cc4ff; border-radius: 3px; background: rgba(124, 196, 255, 0.14); }
+.pt-toast { position: fixed; z-index: 6; left: 50%; bottom: calc(clamp(90px, 11.5vh, 150px) * 1.4 + 2.2rem); transform: translateX(-50%); padding: 0.4rem 0.8rem; border: 1px solid var(--line-2); border-radius: 999px; background: var(--bg-3); box-shadow: var(--shadow-2); font-size: 0.84rem; pointer-events: none; animation: fade 0.12s ease; }
 .pt-keys { display: block; margin-top: 0.8rem; font-size: 0.78rem; line-height: 1.9; opacity: 0.85; }
 .pt-keys kbd { padding: 0.05rem 0.35rem; border: 1px solid var(--line); border-radius: 4px; background: rgba(255, 255, 255, 0.05); font: inherit; }
 .pt-viewer-cards .pt-card.first .pt-card-face { box-shadow: 0 0 0 2px var(--accent); }
@@ -848,7 +853,15 @@ textarea { font-family: var(--font-body); }
 .pt-card-text p { margin: 0.3rem 0 0; font-family: var(--font-body); white-space: pre-wrap; color: var(--text-2); }
 .pt-card.token .pt-card-text { border-color: var(--accent); }
 .pt-card-text.big { aspect-ratio: 5 / 7; font-size: 1rem; }
-.pt-counters { position: absolute; right: -6px; top: -6px; min-width: 1.5rem; height: 1.5rem; padding: 0 0.3rem; display: grid; place-items: center; border-radius: 999px; background: var(--accent); color: #17130b; font-size: 0.8rem; font-weight: 700; box-shadow: 0 2px 6px rgba(0, 0, 0, 0.5); }
+/* Badges sit inside the card, so a card at the edge of the table keeps them in reach. */
+.pt-counters { position: absolute; right: 4px; top: 14%; min-width: 1.5rem; height: 1.5rem; padding: 0 0.3rem; display: grid; place-items: center; border-radius: 999px; background: var(--accent); color: #17130b; font-size: 0.8rem; font-weight: 700; box-shadow: 0 2px 6px rgba(0, 0, 0, 0.5); }
+.pt-counters.click { cursor: pointer; user-select: none; transition: transform 0.1s; }
+.pt-counters.click:hover { transform: scale(1.15); }
+/* Power/toughness, bottom right like the printed box; gold when the player has changed it. */
+.pt-pt { position: absolute; right: 3px; bottom: 3px; min-width: 2.2em; padding: 0.1em 0.4em; border: 1px solid var(--line-2); border-radius: 6px; background: rgba(12, 13, 16, 0.92); color: var(--text); font: 700 clamp(0.7rem, calc(var(--pt-w) / 8.5), 1.05rem) / 1.3 var(--font-body); text-align: center; cursor: pointer; user-select: none; box-shadow: 0 2px 6px rgba(0, 0, 0, 0.5); }
+.pt-pt:hover, .pt-pt.set { border-color: var(--accent); }
+.pt-pt.set { color: var(--accent); }
+input.pt-pt.edit { width: 4.2em; outline: none; border-color: var(--accent); user-select: text; }
 
 /* Hover preview: floats over the table on the side away from the pointer, so it never takes room from the field. */
 .pt-preview { position: fixed; z-index: 4; top: 4.2rem; right: 1rem; width: clamp(240px, 21vw, 340px); pointer-events: none; animation: fade 0.1s ease; }

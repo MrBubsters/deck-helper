@@ -210,6 +210,52 @@ describe("playtest", () => {
     assert.equal(gone.zones.battlefield.length, 0);
   });
 
+  test("several cards at once: move, tap, into the hand side by side", () => {
+    const g = pt.newGame(EDH, rng(4));
+    const ids = g.zones.hand.map((c) => c.id);
+    const three = ids.slice(0, 3);
+    const field = pt.moveAll(g, three, "battlefield", "top", { [ids[0]]: { x: 0.1, y: 0.2 }, [ids[1]]: { x: 0.5, y: 0.6 } });
+    assert.deepEqual(field.zones.battlefield.map((c) => [c.id, c.x, c.y]), [[ids[0], 0.1, 0.2], [ids[1], 0.5, 0.6], [ids[2], 0, 0]]);
+    assert.equal(field.zones.hand.length, 4);
+    const tapped = pt.setTapped(field, [ids[0], ids[2], ids[5]], true); // ids[5] is in hand: left alone
+    assert.deepEqual(tapped.zones.battlefield.map((c) => c.tapped), [true, false, true]);
+    assert.equal(tapped.zones.hand.every((c) => !c.tapped), true);
+    assert.equal(pt.setTapped(tapped, [ids[0], ids[2]], true), tapped);
+    assert.deepEqual(pt.setTapped(tapped, three, false).zones.battlefield.map((c) => c.tapped), [false, false, false]);
+    // Two permanents and a hand card dropped into the hand at slot 1: side by side, in the order given.
+    const hand = pt.toHand(tapped, [ids[2], ids[6], ids[0]], 1);
+    assert.deepEqual(hand.zones.hand.map((c) => c.id), [ids[3], ids[2], ids[6], ids[0], ids[4], ids[5]]);
+    assert.equal(hand.zones.hand.every((c) => !c.tapped), true);
+    assert.equal(pt.toHand(g, [ids[1], ids[2]], 1), g); // a pair dropped where it was
+    const gy = pt.moveAll(field, three, "graveyard");
+    assert.deepEqual(gy.zones.graveyard.map((c) => c.id), three);
+    assert.equal(total(gy), total(g));
+  });
+
+  test("power/toughness: set on a permanent, cleared by an empty value or by leaving the table", () => {
+    const g0 = pt.newGame(EDH, rng(5));
+    const id = g0.zones.hand[0].id;
+    assert.equal(pt.setPT(g0, id, "5/5"), g0); // not on the battlefield
+    const g = pt.move(g0, id, "battlefield");
+    const big = pt.setPT(g, id, " 5 / 5 ");
+    assert.equal(big.zones.battlefield[0].pt, "5/5");
+    assert.equal(pt.setPT(big, id, "5/5"), big); // no change: no undo step
+    assert.equal(pt.move(big, id, "battlefield", "top", { x: 0.5, y: 0.5 }).zones.battlefield[0].pt, "5/5"); // moving it keeps it
+    assert.equal("pt" in pt.setPT(big, id, "  ").zones.battlefield[0], false);
+    assert.equal("pt" in pt.move(big, id, "hand").zones.hand.at(-1)!, false);
+    assert.equal(pt.setPT(g, id, "").zones.battlefield[0], g.zones.battlefield[0]);
+    // +1/+1 and -1/-1 start from the printed value; back at the printed value nothing is set.
+    const up = pt.bumpPT(g, id, 1, "2/3");
+    assert.equal(up.zones.battlefield[0].pt, "3/4");
+    assert.equal(pt.bumpPT(up, id, 1, "2/3").zones.battlefield[0].pt, "4/5");
+    assert.equal("pt" in pt.bumpPT(up, id, -1, "2/3").zones.battlefield[0], false);
+    assert.equal(pt.bumpPT(g, id, -3, "2/3").zones.battlefield[0].pt, "-1/0");
+    assert.equal(pt.bumpPT(big, id, 1, "2/3").zones.battlefield[0].pt, "6/6");
+    assert.equal(pt.bumpPT(g, id, 1, "*/3"), g); // not a number: left alone
+    assert.equal(pt.bumpPT(g, id, 1), g); // no power/toughness at all
+    assert.equal(pt.bumpPT(g0, id, 1, "2/3"), g0); // not on the battlefield
+  });
+
   test("tokens carry their art and description; a copy lands beside the original", () => {
     let g = pt.addToken(pt.newGame(EDH, rng(1)), { name: "Goblin", image: "img:goblin", note: "Creature — Goblin · 1/1" }, { x: 0.4, y: 0.4 });
     const t = g.zones.battlefield[0];

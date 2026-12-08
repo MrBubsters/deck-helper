@@ -33,6 +33,8 @@ export interface PCard {
   transformed?: boolean;
   /** Face down: morph, manifest, disguise on the battlefield; foretell and the like in exile. */
   faceDown?: boolean;
+  /** Power/toughness as the player set it ("5/5"), shown instead of the printed one (battlefield only). */
+  pt?: string;
 }
 
 export interface Pos { x: number; y: number }
@@ -134,7 +136,7 @@ export function move(g: Game, id: number, to: Zone, where: "top" | "bottom" = "t
   const leavingField = at.zone === "battlefield" && to !== "battlefield";
   if (!(at.card.token && leavingField)) {
     // A card changing zones arrives front face up (move it around the battlefield and it keeps its state).
-    const { transformed: _t, faceDown: _f, ...fresh } = at.card;
+    const { transformed: _t, faceDown: _f, pt: _p, ...fresh } = at.card;
     const card: PCard = to === "battlefield"
       ? { ...(at.zone === "battlefield" ? at.card : fresh), x: clamp01(pos?.x ?? at.card.x), y: clamp01(pos?.y ?? at.card.y) }
       : { ...fresh, tapped: false, counters: 0, x: 0, y: 0 };
@@ -146,18 +148,31 @@ export function move(g: Game, id: number, to: Zone, where: "top" | "bottom" = "t
 }
 
 /**
- * Put a card into the hand at a position: `index` counts the hand's other cards from the left (0 = leftmost, past the
- * end = rightmost). Reorders a card already in hand; a card from another zone moves there first (see `move`).
+ * Put cards into the hand at a position: `index` counts the hand's other cards from the left (0 = leftmost, past the
+ * end = rightmost). Reorders cards already in hand; cards from other zones move there first (see `move`). Several
+ * cards land side by side, in the order given.
  */
-export function toHand(g: Game, id: number, index: number): Game {
-  const moved = move(g, id, "hand");
-  const card = moved.zones.hand.find((c) => c.id === id);
-  if (!card) return moved; // a token that left the battlefield is gone
-  const rest = moved.zones.hand.filter((c) => c.id !== id);
+export function toHand(g: Game, ids: number | readonly number[], index: number): Game {
+  const list = typeof ids === "number" ? [ids] : ids;
+  const moved = list.reduce((x, id) => move(x, id, "hand"), g);
+  const group = list.map((id) => moved.zones.hand.find((c) => c.id === id)).filter((c): c is PCard => !!c);
+  if (!group.length) return moved; // tokens that left the battlefield are gone
+  const rest = moved.zones.hand.filter((c) => !list.includes(c.id));
   const i = Math.max(0, Math.min(rest.length, Math.floor(index)));
-  const hand = [...rest.slice(0, i), card, ...rest.slice(i)];
-  if (hand.every((c, n) => c === g.zones.hand[n]) && hand.length === g.zones.hand.length) return g; // dropped where it was
+  const hand = [...rest.slice(0, i), ...group, ...rest.slice(i)];
+  if (hand.length === g.zones.hand.length && hand.every((c, n) => c === g.zones.hand[n])) return g; // dropped where it was
   return { ...moved, zones: { ...moved.zones, hand } };
+}
+
+/** Move several cards at once (see `move`), in the order given. `pos`: where each lands on the battlefield, by id. */
+export function moveAll(g: Game, ids: readonly number[], to: Zone, where: "top" | "bottom" = "top", pos?: Record<number, Pos>): Game {
+  return ids.reduce((x, id) => move(x, id, to, where, pos?.[id]), g);
+}
+
+/** Tap or untap several permanents (cards elsewhere are left alone). */
+export function setTapped(g: Game, ids: readonly number[], tapped: boolean): Game {
+  if (!g.zones.battlefield.some((c) => ids.includes(c.id) && c.tapped !== tapped)) return g;
+  return { ...g, zones: { ...g.zones, battlefield: g.zones.battlefield.map((c) => (ids.includes(c.id) && c.tapped !== tapped ? { ...c, tapped } : c)) } };
 }
 
 const mapCard = (g: Game, id: number, f: (c: PCard) => PCard): Game => {
@@ -189,6 +204,26 @@ export function untapAll(g: Game): Game {
 /** Add (or remove, with a negative delta) counters on a permanent; never below zero. */
 export function addCounters(g: Game, id: number, delta: number): Game {
   return zoneOf(g, id) === "battlefield" ? mapCard(g, id, (c) => ({ ...c, counters: Math.max(0, c.counters + delta) })) : g;
+}
+
+/** Set a permanent's power/toughness ("5/5", or any short text); empty goes back to what's printed on it. */
+export function setPT(g: Game, id: number, text: string): Game {
+  const at = find(g, id);
+  const value = text.trim().replace(/\s*\/\s*/, "/").slice(0, 9);
+  if (!at || at.zone !== "battlefield" || (at.card.pt ?? "") === value) return g;
+  return mapCard(g, id, ({ pt: _p, ...c }) => (value ? { ...c, pt: value } : c));
+}
+
+/**
+ * Add `delta` to both power and toughness (+1/+1, -1/-1). `printed`: the permanent's own power/toughness, the starting
+ * point until the player has set one. Nothing happens unless both are plain numbers ("*" can't be added to).
+ */
+export function bumpPT(g: Game, id: number, delta: number, printed = ""): Game {
+  const at = find(g, id);
+  const m = /^(-?\d+)\/(-?\d+)$/.exec(at?.card.pt ?? printed);
+  if (!at || !m) return g;
+  const value = `${Number(m[1]) + delta}/${Number(m[2]) + delta}`;
+  return setPT(g, id, value === printed ? "" : value); // back at the printed value: nothing is set any more
 }
 
 /** Untap, advance the turn and draw. */
