@@ -61,7 +61,7 @@ export default function PublishTab({ deck, onChanged }: { deck: Deck; onChanged:
     }
   };
 
-  if (!plan) return <div className="pad muted">Loading…</div>;
+  if (!plan) return <div className="tab-status pad muted">Loading…</div>;
   const hasRemote = !("error" in plan.diff);
 
   return (

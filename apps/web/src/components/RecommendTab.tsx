@@ -55,7 +55,7 @@ export default function RecommendTab({ deck, ops }: { deck: Deck; ops: DeckOps }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [deck.slug]);
 
-  if (isCmd && !deck.commanders.length) return <div className="pad muted">Set a commander first; recommendations come from its EDHREC page.</div>;
+  if (isCmd && !deck.commanders.length) return <div className="tab-status pad muted">Set a commander first; recommendations come from its EDHREC page.</div>;
 
   return (
     <div className={`rec ${sel ? "with-detail" : ""}`}>

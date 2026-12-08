@@ -58,7 +58,7 @@ export default function BlocksTab({ deck, ops, agentAvailable, onAskAgent }: Pro
     }
   };
 
-  if (!data) return <div className="pad muted">Loading…</div>;
+  if (!data) return <div className="tab-status pad muted">Loading…</div>;
 
   const suggested = data.blocks.filter((b) => b.suggested);
   const deckCards = [...deck.commanders, ...Object.keys(deck.boards.mainboard)].sort();

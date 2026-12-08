@@ -19,7 +19,7 @@ export default function AnalyzeTab({ deck }: { deck: Deck; ops: DeckOps }) {
     api.analyze(deck.slug).then(setA).catch((e) => toast.error(e.message));
   }, [deck, toast]);
 
-  if (!a) return <div className="pad muted">Analyzing…</div>;
+  if (!a) return <div className="tab-status pad muted">Analyzing…</div>;
 
   const curveKeys = ["0", "1", "2", "3", "4", "5", "6", "7"];
   const maxCurve = Math.max(1, ...curveKeys.map((k) => a.curve[k] || 0));
@@ -29,7 +29,25 @@ export default function AnalyzeTab({ deck }: { deck: Deck; ops: DeckOps }) {
 
   return (
     <div className="analyze">
-      <div className="panel">
+      <section className="panel an-summary">
+        <div className="an-facts">
+          <span>{a.format_label}</span>
+          <span><b className={sizeOk ? "" : "warn"}>{a.card_count}</b>{a.deck_size.min ? ` of ${a.deck_size.min}` : ""} cards</span>
+          <span>Color identity <b>{a.color_identity || "C"}</b></span>
+          <span><b>{money(a.est_price_usd)}</b></span>
+          <span><b>{a.game_changers.length}</b> Game Changer{a.game_changers.length === 1 ? "" : "s"}</span>
+        </div>
+        {a.game_changers.length > 0 && <div className="small muted">{a.game_changers.join(", ")}</div>}
+        {a.issues.length === 0 ? (
+          <p className="ok an-status">No issues. Deck is {a.format_label}-legal{a.deck_size.min ? ` and ${a.deck_size.exact ? "exactly" : "at least"} ${a.deck_size.min} cards` : ""}.</p>
+        ) : (
+          <ul className="issues an-status">
+            {a.issues.map((i, k) => <li key={k}>{i}</li>)}
+          </ul>
+        )}
+      </section>
+
+      <section className="panel">
         <h3>Mana curve <span className="muted">avg {a.avg_cmc_nonland} (nonland)</span></h3>
         <div className="curve">
           {curveKeys.map((k) => (
@@ -41,9 +59,14 @@ export default function AnalyzeTab({ deck }: { deck: Deck; ops: DeckOps }) {
             </div>
           ))}
         </div>
-      </div>
+        <div className="an-types">
+          {Object.entries(a.types).map(([t, n]) => (
+            <span key={t}>{t} <b>{n}</b></span>
+          ))}
+        </div>
+      </section>
 
-      <div className="panel">
+      <section className="panel">
         <h3>Roles</h3>
         <table className="roles">
           <thead>
@@ -70,34 +93,7 @@ export default function AnalyzeTab({ deck }: { deck: Deck; ops: DeckOps }) {
           </tbody>
         </table>
         <p className="muted small">Role tags are regex heuristics on oracle text, good for counting, not for judging a card.</p>
-      </div>
-
-      <div className="panel">
-        <h3>Types</h3>
-        <div className="chips">
-          {Object.entries(a.types).map(([t, n]) => (
-            <span key={t} className="chip">{t} <b>{n}</b></span>
-          ))}
-        </div>
-        <h3>Summary</h3>
-        <div className="kv">
-          <span>Format <b>{a.format_label}</b></span>
-          <span>Cards <b className={sizeOk ? "ok" : "warn"}>{a.card_count}</b></span>
-          <span>Color identity <b>{a.color_identity || "C"}</b></span>
-          <span>Est. price <b>{money(a.est_price_usd)}</b></span>
-          <span>Game Changers <b>{a.game_changers.length}</b></span>
-        </div>
-        {a.game_changers.length > 0 && <div className="small muted">{a.game_changers.join(", ")}</div>}
-      </div>
-
-      <div className="panel">
-        <h3>Issues</h3>
-        {a.issues.length === 0 ? <div className="ok">No issues. Deck is {a.format_label}-legal{a.deck_size.min ? ` and ${a.deck_size.exact ? "exactly" : "at least"} ${a.deck_size.min} cards` : ""}.</div> : (
-          <ul className="issues">
-            {a.issues.map((i, k) => <li key={k}>{i}</li>)}
-          </ul>
-        )}
-      </div>
+      </section>
 
       <TokensPanel deck={deck} />
       <ManabasePanel deck={deck} />
