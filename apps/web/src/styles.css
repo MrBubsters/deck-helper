@@ -863,6 +863,12 @@ textarea { font-family: var(--font-body); }
 .pt-hand .pt-pile-label { writing-mode: vertical-rl; transform: rotate(180deg); margin: 0; padding-top: 0.2rem; }
 .pt-hand-cards { flex: 1; min-width: 0; display: flex; gap: 0.4rem; overflow-x: auto; overflow-y: hidden; height: 100%; padding: 2px 2px 0; scrollbar-width: thin; }
 .pt-hand .pt-card:hover .pt-card-face { transform: translateY(-2px); }
+.pt-hand .pt-card { position: relative; }
+/* Over the hand the dragged card turns see-through, so the bar marking its landing spot shows under it. */
+.pt-ghost.over-hand { opacity: 0.55; }
+.pt-hand .pt-card.insert-before::before, .pt-hand .pt-card.insert-after::after { content: ""; position: absolute; top: 0; bottom: 0.4rem; width: 3px; border-radius: 2px; background: var(--accent); box-shadow: 0 0 8px var(--accent); pointer-events: none; }
+.pt-hand .pt-card.insert-before::before { left: calc(-0.2rem - 1.5px); }
+.pt-hand .pt-card.insert-after::after { right: calc(-0.2rem - 1.5px); }
 
 .pt-viewer-backdrop { position: absolute; inset: 0; z-index: 2; display: grid; place-items: center; background: rgba(8, 8, 10, 0.72); backdrop-filter: blur(3px); }
 .pt-viewer { width: min(1500px, 95vw); height: 90vh; display: flex; flex-direction: column; background: var(--bg-2); border: 1px solid var(--line-2); border-radius: var(--radius); box-shadow: var(--shadow-2); }

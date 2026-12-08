@@ -145,6 +145,21 @@ export function move(g: Game, id: number, to: Zone, where: "top" | "bottom" = "t
   return { ...g, zones, toBottom, commanderCasts };
 }
 
+/**
+ * Put a card into the hand at a position: `index` counts the hand's other cards from the left (0 = leftmost, past the
+ * end = rightmost). Reorders a card already in hand; a card from another zone moves there first (see `move`).
+ */
+export function toHand(g: Game, id: number, index: number): Game {
+  const moved = move(g, id, "hand");
+  const card = moved.zones.hand.find((c) => c.id === id);
+  if (!card) return moved; // a token that left the battlefield is gone
+  const rest = moved.zones.hand.filter((c) => c.id !== id);
+  const i = Math.max(0, Math.min(rest.length, Math.floor(index)));
+  const hand = [...rest.slice(0, i), card, ...rest.slice(i)];
+  if (hand.every((c, n) => c === g.zones.hand[n]) && hand.length === g.zones.hand.length) return g; // dropped where it was
+  return { ...moved, zones: { ...moved.zones, hand } };
+}
+
 const mapCard = (g: Game, id: number, f: (c: PCard) => PCard): Game => {
   const at = find(g, id);
   if (!at) return g;

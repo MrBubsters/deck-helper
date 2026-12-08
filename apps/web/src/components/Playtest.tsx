@@ -98,6 +98,7 @@ export default function Playtest({ deck, onClose }: { deck: Deck; onClose: () =>
   const [tokensError, setTokensError] = useState("");
   const [hover, setHover] = useState<{ card: PCard; left: boolean } | null>(null);
   const [over, setOver] = useState<Zone | null>(null);
+  const [slot, setSlot] = useState<number | null>(null); // where a card dragged over the hand would land
   const [drag, setDrag] = useState<Drag | null>(null);
   const [scale, setScale] = useStoredNumber("dh.playtestScale", 124, 70, 240);
   const [viewScale, setViewScale] = useStoredNumber("dh.playtestViewerScale", 180, 100, 340);
@@ -158,9 +159,10 @@ export default function Playtest({ deck, onClose }: { deck: Deck; onClose: () =>
   // ---- dragging: the card follows the pointer; it lands in the zone under it (anywhere on the battlefield) ----
   // While a card is dragged, its ghost is moved by writing its transform directly: a React render per pointer event
   // (the whole table) is what makes dragging feel laggy.
-  const live = useRef({ scale, pending: null as (Drag & { x: number; y: number; sx: number; sy: number; active: boolean }) | null, justDragged: false, over: null as Zone | null });
+  const live = useRef({ scale, pending: null as (Drag & { x: number; y: number; sx: number; sy: number; active: boolean }) | null, justDragged: false, over: null as Zone | null, slot: null as number | null });
   live.current.scale = scale;
   const ghost = useRef<HTMLDivElement>(null);
+  const handCards = useRef<HTMLDivElement>(null);
   const placeGhost = () => {
     const p = live.current.pending;
     if (!p || !ghost.current) return;
@@ -169,6 +171,16 @@ export default function Playtest({ deck, onClose }: { deck: Deck; onClose: () =>
   };
   useLayoutEffect(placeGhost, [drag]);
   const zoneAt = (x: number, y: number) => (document.elementFromPoint(x, y)?.closest("[data-zone]") as HTMLElement | null)?.dataset.zone as Zone | undefined;
+  /** The position in hand a card dropped at x would take: the number of other hand cards whose middle is left of it. */
+  const handSlot = (x: number, dragged: number) => {
+    let n = 0;
+    for (const el of handCards.current?.querySelectorAll<HTMLElement>("[data-hand-id]") ?? []) {
+      if (Number(el.dataset.handId) === dragged) continue;
+      const r = el.getBoundingClientRect();
+      if (r.left + r.width / 2 < x) n++;
+    }
+    return n;
+  };
   useEffect(() => {
     const moveTo = (e: PointerEvent) => {
       const p = live.current.pending;
@@ -184,6 +196,8 @@ export default function Playtest({ deck, onClose }: { deck: Deck; onClose: () =>
       placeGhost();
       const zone = zoneAt(e.clientX, e.clientY) ?? null;
       if (zone !== live.current.over) { live.current.over = zone; setOver(zone); }
+      const at = zone === "hand" ? handSlot(e.clientX, p.card.id) : null;
+      if (at !== live.current.slot) { live.current.slot = at; setSlot(at); }
     };
     const drop = (e: PointerEvent) => {
       const p = live.current.pending;
@@ -191,7 +205,9 @@ export default function Playtest({ deck, onClose }: { deck: Deck; onClose: () =>
       if (!p?.active) return;
       setDrag(null);
       setOver(null);
+      setSlot(null);
       live.current.over = null;
+      live.current.slot = null;
       live.current.justDragged = true; // the click that follows this release isn't a click on the card
       setTimeout(() => { live.current.justDragged = false; }, 0);
       const zone = e.type === "pointercancel" ? undefined : zoneAt(e.clientX, e.clientY);
@@ -201,6 +217,9 @@ export default function Playtest({ deck, onClose }: { deck: Deck; onClose: () =>
         const h = w * RATIO;
         const pos = { x: (e.clientX - r.left - p.fx * w) / Math.max(1, r.width - w), y: (e.clientY - r.top - p.fy * h) / Math.max(1, r.height - h) };
         act((x) => pt.move(x, p.card.id, "battlefield", "top", pos));
+      } else if (zone === "hand") {
+        const at = handSlot(e.clientX, p.card.id);
+        act((x) => pt.toHand(x, p.card.id, at));
       } else if (zone) act((x) => pt.move(x, p.card.id, zone, e.shiftKey ? "bottom" : "top"));
     };
     window.addEventListener("pointermove", moveTo);
@@ -332,6 +351,13 @@ export default function Playtest({ deck, onClose }: { deck: Deck; onClose: () =>
     ? viewer.top != null ? g.zones.library.slice(0, viewer.top) : [...g.zones.library].sort((a, b) => a.name.localeCompare(b.name))
     : [...g.zones[viewer.zone]].reverse(); // piles: newest first
   const viewerCards = viewerAll.filter(matches);
+  // While a card is dragged over the hand, a bar marks where it would land (the slots count the other cards).
+  const handRest = drag ? g.zones.hand.filter((c) => c.id !== drag.card.id) : [];
+  const insertMark = (c: PCard) => {
+    if (slot == null || !handRest.length) return "";
+    if (handRest[slot]?.id === c.id) return "insert-before";
+    return slot >= handRest.length && handRest[handRest.length - 1].id === c.id ? "insert-after" : "";
+  };
   const handClick = (c: PCard) => (g.toBottom > 0 ? act((x) => pt.move(x, c.id, "library", "bottom")) : play(c));
   // The preview follows the hovered card's current state (it may be flipped while the pointer rests on it).
   const hovered = hover ? pt.ZONES.flatMap((z) => g.zones[z]).find((c) => c.id === hover.card.id) ?? null : null;
@@ -408,7 +434,7 @@ export default function Playtest({ deck, onClose }: { deck: Deck; onClose: () =>
         <section className={`pt-field${zoneClass("battlefield")}`} ref={field} {...zoneProps("battlefield")}>
           {g.zones.battlefield.length === 0 && (
             <p className="pt-hint pt-field-hint">
-              Click a card in your hand to play it, or drag it anywhere on the table. Cards stay where you put them and can overlap, so lay
+              Click a card in your hand to play it, or drag it anywhere on the table; drag it along your hand to reorder. Cards stay where you put them and can overlap, so lay
               an Aura or Equipment on its creature. Click a permanent to tap it; right-click any card for more.
               <span className="pt-keys">
                 Keys: <kbd>N</kbd>/<kbd>Space</kbd> next turn · <kbd>D</kbd> draw · <kbd>1</kbd>–<kbd>9</kbd> play from hand · <kbd>U</kbd> untap · <kbd>F</kbd> search library ·{" "}
@@ -431,9 +457,9 @@ export default function Playtest({ deck, onClose }: { deck: Deck; onClose: () =>
 
       <footer className={`pt-hand${zoneClass("hand")}`} {...zoneProps("hand")}>
         <div className="pt-pile-label" title="Cards in hand">Hand <b>{g.zones.hand.length}</b></div>
-        <div className="pt-hand-cards">
+        <div className="pt-hand-cards" ref={handCards}>
           {g.zones.hand.map((c) => (
-            <div key={c.id} className={cls(c)} {...cardProps(c)} onClick={clicked(() => handClick(c))}><Face card={c} data={data(c)} /></div>
+            <div key={c.id} data-hand-id={c.id} className={cls(c, insertMark(c))} {...cardProps(c)} onClick={clicked(() => handClick(c))}><Face card={c} data={data(c)} /></div>
           ))}
           {g.zones.hand.length === 0 && <p className="pt-hint">No cards in hand.</p>}
         </div>
@@ -453,7 +479,7 @@ export default function Playtest({ deck, onClose }: { deck: Deck; onClose: () =>
       )}
 
       {drag && (
-        <div ref={ghost} className={`pt-card pt-ghost ${drag.card.tapped ? "tapped" : ""}`}>
+        <div ref={ghost} className={`pt-card pt-ghost ${drag.card.tapped ? "tapped" : ""} ${slot != null ? "over-hand" : ""}`}>
           <Face card={drag.card} data={data(drag.card)} />
         </div>
       )}

@@ -185,6 +185,31 @@ describe("playtest", () => {
     assert.equal(g.zones.battlefield.at(-1)!.faceDown, undefined);
   });
 
+  test("hand order: reorder in hand, drop a card from elsewhere at a position", () => {
+    const g = pt.newGame(EDH, rng(3));
+    const ids = g.zones.hand.map((c) => c.id);
+    const order = (x: pt.Game) => x.zones.hand.map((c) => c.id);
+    // The index counts the other cards: first card to slot 2 lands after the next two.
+    assert.deepEqual(order(pt.toHand(g, ids[0], 2)), [ids[1], ids[2], ids[0], ...ids.slice(3)]);
+    assert.deepEqual(order(pt.toHand(g, ids[6], 0)), [ids[6], ...ids.slice(0, 6)]);
+    assert.deepEqual(order(pt.toHand(g, ids[2], 99)), [...ids.filter((i) => i !== ids[2]), ids[2]]);
+    assert.equal(pt.toHand(g, ids[3], 3), g); // dropped where it was: nothing changes (no undo step)
+    const top = g.zones.library[0].id;
+    const drawn = pt.toHand(g, top, 1);
+    assert.deepEqual(order(drawn), [ids[0], top, ...ids.slice(1)]);
+    assert.equal(drawn.zones.library.length, g.zones.library.length - 1);
+    assert.equal(total(drawn), total(g));
+    // A permanent returned to hand arrives untapped; a token dragged to the hand is gone.
+    const field = pt.toggleTap(pt.move(g, ids[0], "battlefield"), ids[0]);
+    const back = pt.toHand(field, ids[0], 0);
+    assert.equal(back.zones.hand[0].id, ids[0]);
+    assert.equal(back.zones.hand[0].tapped, false);
+    const tok = pt.addToken(g, "Goblin");
+    const gone = pt.toHand(tok, tok.zones.battlefield[0].id, 0);
+    assert.deepEqual(order(gone), ids);
+    assert.equal(gone.zones.battlefield.length, 0);
+  });
+
   test("tokens carry their art and description; a copy lands beside the original", () => {
     let g = pt.addToken(pt.newGame(EDH, rng(1)), { name: "Goblin", image: "img:goblin", note: "Creature — Goblin · 1/1" }, { x: 0.4, y: 0.4 });
     const t = g.zones.battlefield[0];
