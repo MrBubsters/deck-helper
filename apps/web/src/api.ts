@@ -1,4 +1,6 @@
 import type { FormatInfo, ManabaseResult, ManabaseSettings, TokensResult } from "./types";
+// Shapes the server defines for the agent and photo scans: imported (type-only) so the two can't drift apart.
+import type { AgentEvent, AgentModel, AgentStatus, ScanResult } from "../server/agent.ts";
 import type { Analysis, Board, BlocksResult, Candidate, Card, CombosResult, Deck, DeckSummary, HistoryEntry, PublishPlan, RecommendResult } from "./types";
 
 export class ApiError extends Error {
@@ -40,13 +42,6 @@ export interface MutationResult {
   not_found?: string[];
   not_in_board?: string[];
   count: number;
-}
-
-export interface ScanResult {
-  cards: { name: string; qty: number; certain: boolean; read_as: string; card: Card }[];
-  not_found: { read_as: string; qty: number }[];
-  unreadable: number;
-  model: string;
 }
 
 export interface CompareResult {
@@ -116,31 +111,6 @@ export const api = {
   themes: () => req<{ themes: { theme: string; slug: string; num_decks: number }[] }>("/api/edhrec/themes").then((r) => r.themes),
 };
 
-export interface AgentModel {
-  id: string;
-  label: string;
-  note: string;
-}
-
-export interface AgentStatus {
-  available: boolean;
-  model?: string;
-  models?: AgentModel[];
-  effort?: string;
-  reason?: string;
-  hint?: string;
-}
-
-export type AgentEvent =
-  | { type: "text"; text: string }
-  | { type: "thinking"; text: string }
-  | { type: "tool_start"; name: string }
-  | { type: "tool_use"; id: string; name: string; input: unknown }
-  | { type: "tool_result"; id: string; name: string; ok: boolean; preview: string }
-  | { type: "deck_changed"; slug?: string }
-  | { type: "error"; message: string }
-  | { type: "done"; usage: { input: number; output: number; cache_read: number }; model: string };
-
 export const agentApi = {
   status: () => req<{ agent: AgentStatus }>("/api/config").then((r) => r.agent),
   session: (deck: string) => post<{ id: string }>("/api/agent/sessions", { deck }),
@@ -172,4 +142,4 @@ export const agentApi = {
   },
 };
 
-export type { Candidate };
+export type { AgentEvent, AgentModel, AgentStatus, Candidate, ScanResult };

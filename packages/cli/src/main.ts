@@ -6,7 +6,7 @@
 
 import { readFileSync } from "node:fs";
 import {
-  BadRequest, Deck, HttpError, NotFound, analysis, cache, edhrec, moxfield, paths, recommend, scryfall, service as svc,
+  BOARDS, BadRequest, Deck, HttpError, NotFound, analysis, cache, moxfield, paths, service as svc,
   type Candidate,
 } from "@deck-helper/core";
 import { type CommandSpec, UsageError, parse, usage } from "./args.ts";
@@ -16,8 +16,8 @@ const emit = (obj: unknown): void => {
 };
 const fixed2 = (n: number) => n.toFixed(2);
 
-/** Accept "Card A" "Card B" or a single "Card A; Card B" / newline list. */
-const names = (list: string[]) => list.flatMap((n) => n.replaceAll("\n", ";").split(";").map((x) => x.trim()).filter(Boolean));
+/** Accept "Card A" "Card B" or a single "Card A; Card B" / newline list (the service's own splitting). */
+const names = svc.names;
 
 function brief(c: Candidate): string {
   const bits = [fixed2(c.score), c.name, `[${c.mana_cost || "-"}]`, c.type_line ?? ""];
@@ -27,7 +27,7 @@ function brief(c: Candidate): string {
   return bits.join("  ") + "\n      " + c.why.join("; ");
 }
 
-const BOARD = ["mainboard", "maybeboard", "sideboard"] as const;
+const BOARD = BOARDS;
 const BUDGET = ["budget", "expensive"] as const;
 
 type Handler = (a: Record<string, any>) => Promise<void> | void;
@@ -44,17 +44,11 @@ const TOP: Record<string, Command | Group> = {
     positionals: [{ name: "names", variadic: true }],
     options: { fuzzy: { type: "boolean", help: "fuzzy-match each name" } },
     async run(a) {
-      if (a.names.length === 1 && !a.fuzzy) {
-        try {
-          return emit(await scryfall.named(a.names[0]));
-        } catch (e) {
-          if (!(e instanceof HttpError)) throw e;
-          return emit(await scryfall.named(a.names[0], true));
-        }
-      }
-      if (a.fuzzy) return emit(await Promise.all(names(a.names).map((n) => scryfall.named(n, true))));
-      const { found, missing } = await scryfall.collection(names(a.names));
-      emit({ cards: Object.values(found), not_found: missing });
+      const wanted = names(a.names);
+      if (a.fuzzy) return emit(await Promise.all(wanted.map((n) => svc.card(n, true))));
+      const res = await svc.cards(wanted); // exact names, with a fuzzy second try for typos
+      // One name in, one card out (as before); otherwise the list with the names Scryfall didn't know.
+      emit(wanted.length === 1 && res.cards.length === 1 ? res.cards[0] : res);
     },
   },
   search: {
@@ -62,7 +56,7 @@ const TOP: Record<string, Command | Group> = {
     positionals: [{ name: "query" }],
     options: { limit: { type: "number", default: 50 }, order: { type: "string", default: "edhrec" }, brief: { type: "boolean", help: "one line per card" } },
     async run(a) {
-      const res = await scryfall.search(a.query, a.limit, a.order);
+      const res = await svc.search(a.query, a.limit, a.order);
       if (!a.brief) return emit(res);
       for (const c of res) console.log(`${c.name}  [${c.mana_cost}]  ${c.type_line}  rank=${c.edhrec_rank}  $${c.usd}`);
     },
@@ -74,26 +68,26 @@ const TOP: Record<string, Command | Group> = {
         help: "Commander page: themes and card lists",
         positionals: [{ name: "commanders", variadic: true }],
         options: { theme: { type: "string" }, budget: { type: "string", choices: BUDGET }, "per-list": { type: "number", default: 15 } },
-        run: async (a) => emit(edhrec.summarizePage(await edhrec.commander(a.commanders, a.theme, a.budget), a.perList)),
+        run: async (a) => emit(await svc.edhrecCommander(a.commanders, { theme: a.theme, budget: a.budget, per_list: a.perList })),
       },
       theme: {
         help: "Theme page, optionally for one color identity",
         positionals: [{ name: "slug" }],
         options: { colors: { type: "string" }, "per-list": { type: "number", default: 20 } },
-        run: async (a) => emit(edhrec.summarizePage(await edhrec.theme(a.slug, a.colors), a.perList)),
+        run: async (a) => emit(await svc.edhrecTheme(a.slug, { colors: a.colors, per_list: a.perList })),
       },
-      themes: { help: "Every theme slug", options: { limit: { type: "number", default: 500 } }, run: async (a) => emit(await edhrec.listThemes(a.limit)) },
+      themes: { help: "Every theme slug", options: { limit: { type: "number", default: 500 } }, run: async (a) => emit(await svc.edhrecThemes(a.limit)) },
       average: {
         help: "Average decklist",
         positionals: [{ name: "commanders", variadic: true }],
         options: { budget: { type: "string", choices: BUDGET } },
-        run: async (a) => emit(await edhrec.averageDeck(a.commanders, a.budget)),
+        run: async (a) => emit(await svc.edhrecAverage(a.commanders, a.budget)),
       },
       combos: {
         help: "Popular combos for the commander",
         positionals: [{ name: "commanders", variadic: true }],
         options: { limit: { type: "number", default: 20 } },
-        run: async (a) => emit(await edhrec.combos(a.commanders, a.limit)),
+        run: async (a) => emit(await svc.edhrecCombos(a.commanders, a.limit)),
       },
     },
   },
@@ -105,7 +99,7 @@ const TOP: Record<string, Command | Group> = {
       theme: { type: "string", help: "EDHREC theme slug, e.g. aristocrats" },
       limit: { type: "number", default: 25 },
     },
-    run: async (a) => emit(await recommend.findCommanders(a)),
+    run: async (a) => emit(await svc.findCommanders(a)),
   },
   recommend: {
     help: "Ranked card candidates from EDHREC + Scryfall",

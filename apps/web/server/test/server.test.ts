@@ -4,8 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, mock, test } from "node:test";
 import type Anthropic from "@anthropic-ai/sdk";
-import { Deck, TOOLS, analysis } from "@deck-helper/core";
-import { Agent, apiTools, type AgentEvent } from "../agent.ts";
+import { Deck, INSTRUCTIONS, TOOLS, analysis } from "@deck-helper/core";
+import { Agent, SYSTEM, apiTools, type AgentEvent } from "../agent.ts";
 import { createApp } from "../app.ts";
 import { ROLES, ROLE_TARGETS } from "../../src/types.ts";
 
@@ -200,6 +200,10 @@ describe("agent", () => {
     assert.deepEqual(apiTools().map((t) => t.name), TOOLS.map((t) => t.name));
     assert.deepEqual([...ROLES], analysis.ROLES);
     assert.deepEqual(ROLE_TARGETS, analysis.TARGETS);
+  });
+
+  test("the system prompt carries the shared agent rules (the MCP server's instructions)", () => {
+    assert.ok(SYSTEM.includes(INSTRUCTIONS));
   });
 
   test("status: available, and the missing-credentials explanation", async () => {

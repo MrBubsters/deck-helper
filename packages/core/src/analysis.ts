@@ -74,6 +74,7 @@ export interface Analysis {
   roles: Record<string, number>;
   role_gaps: Record<string, string>;
   game_changers: string[];
+  /** Commanders plus main deck. */
   est_price_usd: number;
   issues: string[];
   role_cards?: Record<string, string[]>;
@@ -83,6 +84,15 @@ export interface Analysis {
 function legalityOf(c: CardSummary, format: string): string | null {
   if (c.legalities && Object.keys(c.legalities).length) return c.legalities[format] ?? null;
   return format === "commander" ? (c.commander_legal ? "legal" : "not_legal") : null;
+}
+
+/** What the commanders and main deck cost, at each card's listed price (cards with no price count as $0). */
+export function deckPrice(
+  deck: { commanders: string[]; boards: { mainboard: Record<string, number> } },
+  cards: Record<string, Pick<CardSummary, "usd"> | undefined>,
+): number {
+  const played: [string, number][] = [...deck.commanders.map((c): [string, number] => [c, 1]), ...Object.entries(deck.boards.mainboard)];
+  return round2(played.reduce((sum, [name, qty]) => sum + (cards[name]?.usd ?? 0) * qty, 0));
 }
 
 /**
@@ -112,7 +122,6 @@ export async function analyze(deck: Deck): Promise<Analysis> {
   const roleCards: Record<string, string[]> = {};
   const issues: string[] = [];
   const gameChangers: string[] = [];
-  let usd = 0;
 
   for (const [name, qty] of Object.entries(deck.boards.mainboard)) {
     const c = cards[name];
@@ -124,7 +133,6 @@ export async function analyze(deck: Deck): Promise<Analysis> {
       inc(roleCounts, r, qty);
       (roleCards[r] ??= []).push(name);
     }
-    usd += (c.usd ?? 0) * qty;
     if (c.game_changer) gameChangers.push(name);
     if (fmt.commander && deck.commanders.length && !c.color_identity.every((x) => ci.has(x)))
       issues.push(`Outside color identity ${[...ci].sort().join("")}: ${name} (${c.color_identity.join("")})`);
@@ -175,7 +183,7 @@ export async function analyze(deck: Deck): Promise<Analysis> {
     roles: countDesc(roleCounts),
     role_gaps: gaps,
     game_changers: gameChangers,
-    est_price_usd: round2(usd),
+    est_price_usd: deckPrice(deck, cards),
     issues,
     role_cards: roleCards,
   };
