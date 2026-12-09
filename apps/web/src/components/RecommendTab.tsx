@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { api } from "../api";
-import { ROLES, type Candidate, type Card, type Deck, type RecommendResult, type ThemeLink } from "../types";
+import { ROLES } from "@deck-helper/core/shared";
+import type { Candidate, Card, Deck, RecommendResult, ThemeLink } from "../types";
 import { money } from "../util";
 import { ManaCost } from "../brand";
 import type { DeckOps } from "./DeckView";

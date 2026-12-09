@@ -18,6 +18,7 @@ import * as moxfield from "./moxfield.ts";
 import * as recommend from "./recommend.ts";
 import * as scryfall from "./scryfall.ts";
 import { FORMATS, formatRules, normalizeFormat } from "./formats.ts";
+import { nameKey } from "./shared.ts";
 import * as spellbook from "./spellbook.ts";
 
 export class NotFound extends Error {
@@ -365,9 +366,6 @@ export function removeCards(ref: string, list: string[] | string, opts: { board?
   if (removed.length) d.save();
   return { removed, not_in_board: missing, board: b, count: d.count() };
 }
-
-/** Match key for a card name: case-insensitive, and a double-faced card matches by its front face. */
-const nameKey = (n: string) => n.split(" // ")[0].trim().toLowerCase();
 
 /**
  * Compare a deck list (commanders + mainboard) with the cards physically counted, e.g. from photos of the

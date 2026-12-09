@@ -2,20 +2,17 @@
  * How the Cards tab groups and orders a board: pure functions over the deck, so the UI stays a view and the rules
  * are testable. A group is a heading with its cards; `sortBy` orders the cards inside each group (ties by name).
  */
+import { primaryType } from "@deck-helper/core/shared";
 import type { Board, Card, Deck } from "./types.ts"; // extensions, so Node can load this module in tests
 
+/** The order type groups are shown in. */
 export const TYPE_ORDER = ["Commander", "Creature", "Planeswalker", "Battle", "Instant", "Sorcery", "Artifact", "Enchantment", "Land", "Other"];
 
 /**
- * The group a card is shown under (front face). Lands always go under Land, even artifact lands (Darksteel Citadel)
- * and land creatures (Dryad Arbor), matching the deck's land count; other types follow TYPE_ORDER.
+ * The group a card is shown under (front face): core's rule, so the groups match the deck's land and type counts.
+ * Lands always go under Land, even artifact lands (Darksteel Citadel) and land creatures (Dryad Arbor).
  */
-export function primaryType(card?: Card | null): string {
-  const tl = (card?.type_line || "").split("//")[0];
-  if (tl.includes("Land")) return "Land";
-  for (const t of TYPE_ORDER) if (t !== "Commander" && t !== "Other" && tl.includes(t)) return t;
-  return "Other";
-}
+export { primaryType };
 
 export const GROUP_BY = ["type", "block", "cmc", "color", "subtype", "rarity", "none"] as const;
 export type GroupBy = (typeof GROUP_BY)[number];

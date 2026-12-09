@@ -4,10 +4,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, mock, test } from "node:test";
 import type Anthropic from "@anthropic-ai/sdk";
-import { Deck, TOOLS, analysis } from "@deck-helper/core";
+import { Deck, TOOLS } from "@deck-helper/core";
 import { Agent, apiTools, type AgentEvent } from "../agent.ts";
 import { createApp } from "../app.ts";
-import { ROLES, ROLE_TARGETS } from "../../src/types.ts";
 
 // ---------- fakes ----------
 
@@ -196,10 +195,8 @@ describe("photo scan", () => {
 // ---------- agent ----------
 
 describe("agent", () => {
-  test("tools come from the shared registry; UI constants match core", () => {
+  test("tools come from the shared registry", () => {
     assert.deepEqual(apiTools().map((t) => t.name), TOOLS.map((t) => t.name));
-    assert.deepEqual([...ROLES], analysis.ROLES);
-    assert.deepEqual(ROLE_TARGETS, analysis.TARGETS);
   });
 
   test("status: available, and the missing-credentials explanation", async () => {

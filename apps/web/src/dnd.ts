@@ -1,4 +1,6 @@
+import { useEffect } from "react";
 import { api } from "./api";
+import { useToast } from "./components/Toast";
 import type { Board } from "./types";
 
 /** Where a dragged card came from: a deck board, or the Scryfall search panel. */
@@ -69,14 +71,36 @@ export function externalText(e: React.DragEvent): string {
  * image or link resolved by the server, else a dragged card name). Reads the drag data before awaiting, as the
  * browser empties it after the event. null when nothing usable was dropped.
  */
-export async function droppedCard(e: React.DragEvent): Promise<{ name: string; from: DragSource | "external"; block?: string } | null> {
+export async function droppedCard(e: React.DragEvent): Promise<{ name: string; from: DragSource | "external"; block?: string; resolved?: boolean } | null> {
   const p = readDrag(e);
   if (p) return p;
   const urls = externalUrls(e);
   const text = externalText(e);
   const card = urls.length ? await api.resolveDrop(urls).catch(() => null) : null;
-  if (card) return { name: card.name, from: "external" };
-  return text ? { name: text, from: "external" } : null;
+  // resolved: a dropped link/image named a card on Scryfall; otherwise the dropped text is taken as a card name.
+  if (card) return { name: card.name, from: "external", resolved: true };
+  return text ? { name: text, from: "external", resolved: false } : null;
+}
+
+/**
+ * While mounted: a link, image or text dropped anywhere no drop zone took it must not navigate the page away
+ * (the browser's default); show `message` instead.
+ */
+export function useStrayDropGuard(message: string) {
+  const toast = useToast();
+  useEffect(() => {
+    const over = (e: DragEvent) => {
+      if (Array.from(e.dataTransfer?.types ?? []).some((t) => t === "text/uri-list" || t === "text/html" || t === "text/plain")) e.preventDefault();
+    };
+    const drop = (e: DragEvent) => {
+      if (e.defaultPrevented) return;
+      e.preventDefault();
+      toast.error(message);
+    };
+    window.addEventListener("dragover", over);
+    window.addEventListener("drop", drop);
+    return () => { window.removeEventListener("dragover", over); window.removeEventListener("drop", drop); };
+  }, [message, toast]);
 }
 
 /** Drop-zone props for one block: highlights while a card hovers, then hands the dropped card to `onCard`. */

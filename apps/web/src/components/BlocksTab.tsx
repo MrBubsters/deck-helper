@@ -6,7 +6,7 @@ import { browserFontPx, money } from "../util";
 import type { DeckOps } from "./DeckView";
 import CardTile from "./CardTile";
 import { useToast } from "./Toast";
-import { blockDropZone, dragSource } from "../dnd";
+import { blockDropZone, dragSource, useStrayDropGuard } from "../dnd";
 import { ScaleControl, useStoredChoice, useViewScale, type View } from "./viewScale";
 
 export const SUGGEST_BLOCKS_PROMPT =
@@ -31,19 +31,7 @@ export default function BlocksTab({ deck, ops, agentAvailable, onAskAgent }: Pro
   const load = () => api.getBlocks(deck.slug).then(setData).catch((e) => toast.error(e.message));
 
   // A link/image dropped next to a block must never navigate the page away.
-  useEffect(() => {
-    const over = (e: DragEvent) => {
-      if (Array.from(e.dataTransfer?.types ?? []).some((t) => t === "text/uri-list" || t === "text/html" || t === "text/plain")) e.preventDefault();
-    };
-    const drop = (e: DragEvent) => {
-      if (e.defaultPrevented) return;
-      e.preventDefault();
-      toast.error("Drop the card onto a block to add it there.");
-    };
-    window.addEventListener("dragover", over);
-    window.addEventListener("drop", drop);
-    return () => { window.removeEventListener("dragover", over); window.removeEventListener("drop", drop); };
-  }, [toast]);
+  useStrayDropGuard("Drop the card onto a block to add it there.");
   useEffect(() => {
     load();
     // eslint-disable-next-line react-hooks/exhaustive-deps
