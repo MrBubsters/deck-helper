@@ -14,6 +14,7 @@
 
 import { config } from "./config.ts";
 import { HttpError, getJson } from "./http.ts";
+import { colorKey } from "./colors.ts";
 
 export const BASE = "https://json.edhrec.com/pages";
 
@@ -28,11 +29,7 @@ export const COLOR_SLUGS: Record<string, string> = {
   WUBG: "witch-maw", WUBR: "yore-tiller", WUBRG: "five-color",
 };
 
-/** Canonical WUBRG order: "RB" -> "BR". */
-export const colorKey = (colors: Iterable<string> | string): string => {
-  const set = new Set(colors);
-  return [..."WUBRG"].filter((c) => set.has(c)).join("");
-};
+export { colorKey }; // the color slugs above are keyed by it
 
 /** EDHREC slugs use the front face only for MDFCs/split commanders, ASCII, no apostrophes or commas. */
 export function slugify(name: string): string {

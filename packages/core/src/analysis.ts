@@ -9,6 +9,7 @@ import type { Deck } from "./deck.ts";
 import type { CardSummary } from "./scryfall.ts";
 import { collection } from "./scryfall.ts";
 import { copyLimit, formatRules } from "./formats.ts";
+import { colorKey } from "./colors.ts";
 
 export const ROLE_PATTERNS: Record<string, string[]> = {
   ramp: [
@@ -94,8 +95,7 @@ export function deckColors(
   cards: Record<string, Pick<CardSummary, "color_identity"> | undefined>,
 ): string {
   const src = formatRules(deck.format).commander ? deck.commanders : [...deck.commanders, ...Object.keys(deck.boards.mainboard)];
-  const ci = new Set(src.flatMap((n) => cards[n]?.color_identity ?? []));
-  return [..."WUBRG"].filter((x) => ci.has(x)).join("");
+  return colorKey(src.flatMap((n) => cards[n]?.color_identity ?? []));
 }
 
 const countDesc = (m: Map<string, number>) => Object.fromEntries([...m.entries()].sort((a, b) => b[1] - a[1]));
@@ -167,7 +167,7 @@ export async function analyze(deck: Deck): Promise<Analysis> {
     format_label: fmt.label,
     deck_size: fmt.size,
     targets: fmt.targets,
-    color_identity: [..."WUBRG"].filter((c) => ci.has(c)).join(""),
+    color_identity: colorKey(ci),
     card_count: total,
     avg_cmc_nonland: avg,
     curve: Object.fromEntries([...curve.entries()].sort(([a], [b]) => Number(a) - Number(b))),

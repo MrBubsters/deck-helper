@@ -285,8 +285,25 @@ export class Deck {
     return s;
   }
 
+  /** Add `qty` copies of a card to a board without logging (callers log the change they are making). */
+  put(board: Board, card: string, qty = 1): void {
+    this.boards[board][card] = (this.boards[board][card] ?? 0) + qty;
+  }
+
+  /** The name a card has in a board, matched case-insensitively; undefined when it isn't there. */
+  findName(board: Board, name: string): string | undefined {
+    const wanted = name.toLowerCase();
+    return Object.keys(this.boards[board]).find((k) => k.toLowerCase() === wanted);
+  }
+
+  /** For a format without commanders: the commanders join the main deck (one copy each). */
+  commandersToMainboard(): void {
+    for (const c of this.commanders) this.put("mainboard", c);
+    this.commanders = [];
+  }
+
   add(cards: string[], board: Board = "mainboard", qty = 1, reason = ""): string[] {
-    for (const c of cards) this.boards[board][c] = (this.boards[board][c] ?? 0) + qty;
+    for (const c of cards) this.put(board, c, qty);
     if (cards.length) this.log("add", [...cards], board, reason);
     return [...cards];
   }
@@ -294,10 +311,9 @@ export class Deck {
   /** Remove one copy of each card (case-insensitive). Returns [removed canonical names, names not in board]. */
   remove(cards: string[], board: Board = "mainboard", reason = ""): [string[], string[]] {
     const removed: string[] = [], missing: string[] = [];
-    const lower = new Map(Object.keys(this.boards[board]).map((k) => [k.toLowerCase(), k]));
     for (const c of cards) {
-      const key = lower.get(c.toLowerCase());
-      if (key === undefined || !(key in this.boards[board])) {
+      const key = this.findName(board, c);
+      if (key === undefined) {
         missing.push(c);
         continue;
       }
@@ -312,7 +328,7 @@ export class Deck {
   move(cards: string[], src: Board, dst: Board, reason = ""): string[] {
     const [moved] = this.remove(cards, src, "");
     if (moved.length && this.history.at(-1)?.action === "remove") this.history.pop();
-    for (const c of moved) this.boards[dst][c] = (this.boards[dst][c] ?? 0) + 1;
+    for (const c of moved) this.put(dst, c);
     if (moved.length) this.log("move", moved, `${src}->${dst}`, reason);
     return moved;
   }
@@ -384,7 +400,7 @@ export class Deck {
       const card = m.groups.name.trim();
       if (tags.length && (section === "commanders" || section === "mainboard")) deck.tag(card, tags);
       if (section === "commanders") deck.commanders.push(card);
-      else deck.boards[section][card] = (deck.boards[section][card] ?? 0) + qty;
+      else deck.put(section, card, qty);
     }
     for (const c of commanders) {
       delete deck.boards.mainboard[c];
