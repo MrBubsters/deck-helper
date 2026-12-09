@@ -147,11 +147,25 @@ function claimSlug(d: Deck, opts: { slug?: string | null; force?: boolean }) {
   if (!exists(d) || opts.force) return;
   const taken = () => new BadRequest(`Deck '${d.slug}' exists (pass force=true to overwrite)`);
   if (opts.slug) throw taken();
-  const base = d.slug;
+  takeFreeSlug(d, d.slug, (existing) => {
+    if (sameName(existing.name, d.name)) throw taken();
+  });
+}
+
+/** Give `d` the first slug not in use among `base`, `base-2`, `base-3`, ...; `onTaken` sees each deck in the way (it may throw). */
+function takeFreeSlug(d: Deck, base = d.slug, onTaken?: (existing: Deck) => void) {
+  d.slug = base;
   for (let i = 2; exists(d); i++) {
-    if (sameName(Deck.load(d.path).name, d.name)) throw taken();
+    onTaken?.(Deck.load(d.path));
     d.slug = `${base}-${i}`;
   }
+}
+
+/** Canonical Scryfall names for `list`, in order. Any name Scryfall doesn't know is a BadRequest that names `what`. */
+async function resolveNames(list: string[], what = "card name"): Promise<string[]> {
+  const { found, missing } = await scryfall.collection(list);
+  if (missing.length) throw new BadRequest(`Unknown ${what}(s): ${missing.join(", ")}`);
+  return list.map((n) => found[n].name);
 }
 
 export async function createDeck(name: string, opts: { format?: string; commanders?: string[] | string; notes?: string; from_average?: boolean; slug?: string; force?: boolean } = {}) {
@@ -161,16 +175,12 @@ export async function createDeck(name: string, opts: { format?: string; commande
   if (!rules.commander && d.commanders.length) throw new BadRequest(`${rules.label} decks have no commander`);
   if (opts.from_average && format !== "commander") throw new BadRequest("from_average uses EDHREC's Commander data and only works for Commander decks");
   claimSlug(d, opts);
-  if (d.commanders.length) {
-    const { found, missing } = await scryfall.collection(d.commanders);
-    if (missing.length) throw new BadRequest(`Unknown commander name(s): ${missing.join(", ")}`);
-    d.commanders = d.commanders.map((c) => found[c].name);
-  }
+  if (d.commanders.length) d.commanders = await resolveNames(d.commanders, "commander name");
   if (opts.from_average) {
     if (!d.commanders.length) throw new BadRequest("from_average needs a commander");
     const avg = await edhrec.averageDeck(d.commanders);
     for (const entries of Object.values(avg.cards))
-      for (const [cname, qty] of entries) if (!d.commanders.includes(cname)) d.boards.mainboard[cname] = (d.boards.mainboard[cname] ?? 0) + qty;
+      for (const [cname, qty] of entries) if (!d.commanders.includes(cname)) d.put("mainboard", cname, qty);
     d.log("seed", [], "mainboard", "seeded from EDHREC average deck");
   }
   d.notes = opts.notes ?? "";
@@ -183,10 +193,7 @@ export function importText(text: string, name: string, opts: { format?: string; 
   const d = Deck.fromText(text, name, names(opts.commanders));
   if (opts.format) {
     d.format = parseFormat(opts.format);
-    if (!formatRules(d.format).commander) {
-      for (const c of d.commanders) d.boards.mainboard[c] = (d.boards.mainboard[c] ?? 0) + 1;
-      d.commanders = [];
-    }
+    if (!formatRules(d.format).commander) d.commandersToMainboard();
   }
   if (opts.slug) d.slug = opts.slug;
   claimSlug(d, opts);
@@ -230,8 +237,7 @@ export function duplicateDeck(ref: string, opts: { name?: string | null; slug?: 
   const { remote: _r, moxfield_id: _m, sources: _s, history: _h, ...json } = src.toJSON();
   const d = new Deck({ ...json, name, slug: opts.slug ?? undefined });
   if (opts.slug && exists(d)) throw new BadRequest(`Deck '${d.slug}' exists`);
-  const base = d.slug; // a copy may share a name with another deck: always take the next free slug
-  for (let i = 2; exists(d); i++) d.slug = `${base}-${i}`;
+  takeFreeSlug(d); // a copy may share a name with another deck: always take the next free slug
   if (d.cover && "upload" in d.cover) {
     const from = join(coversDir(), d.cover.upload);
     if (/^[\w.-]+$/.test(d.cover.upload) && existsSync(from)) {
@@ -274,9 +280,7 @@ export async function setCover(ref: string, cover: { card?: string | null; url?:
   const d = load(ref);
   let next: Cover | null = null;
   if (cover?.card) {
-    const { found, missing } = await scryfall.collection([cover.card]);
-    if (missing.length) throw new BadRequest(`Unknown card name: ${cover.card}`);
-    const name = found[cover.card].name;
+    const [name] = await resolveNames([cover.card]);
     if (!d.allNames().has(name)) throw new BadRequest(`${name} is not in this deck`);
     next = { card: name };
   } else if (cover?.url) {
@@ -335,10 +339,7 @@ export function renameDeck(ref: string, name: string) {
   d.name = name.trim();
   const base = slugify(d.name);
   const fits = from === base || (from.startsWith(`${base}-`) && /^\d+$/.test(from.slice(base.length + 1)));
-  if (!fits) {
-    d.slug = base;
-    for (let i = 2; exists(d); i++) d.slug = `${base}-${i}`;
-  }
+  if (!fits) takeFreeSlug(d, base);
   d.log("rename", [], "all", d.slug === from ? `renamed from "${oldName}"` : `renamed from "${oldName}" (${from} -> ${d.slug})`);
   d.save();
   if (d.slug !== from) unlinkSync(oldPath); // the new file is written first: nothing is lost if this fails
@@ -430,7 +431,7 @@ export async function setQuantity(ref: string, name: string, qty: number, opts: 
   const d = load(ref);
   const b = board(opts.board ?? "mainboard");
   if (!Number.isInteger(qty) || qty < 0) throw new BadRequest("qty must be a whole number >= 0");
-  let key = Object.keys(d.boards[b]).find((k) => k.toLowerCase() === name.toLowerCase());
+  let key = d.findName(b, name);
   if (key === undefined) {
     const { found, missing } = await scryfall.collection([name]);
     if (missing.length) return { not_found: missing, count: d.count() };
@@ -452,12 +453,10 @@ export async function setCommanders(ref: string, list: string[] | string) {
   const rules = formatRules(d.format);
   if (!rules.commander && names(list).length) throw new BadRequest(`${rules.label} decks have no commander (change the format first)`);
   const wanted = names(list);
-  const { found, missing } = await scryfall.collection(wanted);
-  if (missing.length) throw new BadRequest(`Unknown card name(s): ${missing.join(", ")}`);
-  const next = wanted.map((c) => found[c].name);
+  const next = await resolveNames(wanted);
   if (next.length > 2) throw new BadRequest("A deck has at most two commanders (partners / background).");
   const main = d.boards.mainboard;
-  for (const c of d.commanders) if (!next.includes(c)) main[c] = (main[c] ?? 0) + 1; // former commanders return to the 99
+  for (const c of d.commanders) if (!next.includes(c)) d.put("mainboard", c); // former commanders return to the 99
   for (const c of next) {
     if (c in main) {
       main[c] -= 1; // new commanders leave the 99 (one copy)
@@ -474,10 +473,7 @@ export async function setCommanders(ref: string, list: string[] | string) {
 export function setFormat(ref: string, format: string) {
   const d = load(ref);
   const next = parseFormat(format);
-  if (!formatRules(next).commander && d.commanders.length) {
-    for (const c of d.commanders) d.boards.mainboard[c] = (d.boards.mainboard[c] ?? 0) + 1;
-    d.commanders = [];
-  }
+  if (!formatRules(next).commander) d.commandersToMainboard();
   const prev = d.format;
   d.format = next;
   d.log("format", [], "all", `${prev} -> ${next}`);

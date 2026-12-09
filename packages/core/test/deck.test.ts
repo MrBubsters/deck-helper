@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { beforeEach, describe, test } from "node:test";
 import { Deck, DeckNotFound, diffBoards, splitTags } from "../src/index.ts";
+import { colorKey } from "../src/colors.ts";
 import * as moxfield from "../src/moxfield.ts";
 import { FIXTURES, isolate } from "./helpers.ts";
 
@@ -122,5 +123,30 @@ describe("editing and diff", () => {
     assert.equal(d.blocks.length, 2);
     assert.equal(d.block("RAMP")?.purpose, "go fast");
     assert.deepEqual(d.blocksOf("Sol Ring"), ["Ramp", "Rocks"]);
+  });
+});
+
+describe("deck helpers", () => {
+  test("put adds copies without logging; findName matches case-insensitively", () => {
+    const d = new Deck({ name: "Helpers" });
+    d.put("mainboard", "Sol Ring");
+    d.put("mainboard", "Sol Ring", 2);
+    assert.equal(d.boards.mainboard["Sol Ring"], 3);
+    assert.equal(d.history.length, 0);
+    assert.equal(d.findName("mainboard", "sol ring"), "Sol Ring");
+    assert.equal(d.findName("maybeboard", "Sol Ring"), undefined);
+  });
+
+  test("commandersToMainboard moves each commander into the main deck", () => {
+    const d = new Deck({ name: "Helpers", commanders: ["Krenko, Mob Boss"], boards: { mainboard: { "Krenko, Mob Boss": 1 } } });
+    d.commandersToMainboard();
+    assert.deepEqual(d.commanders, []);
+    assert.equal(d.boards.mainboard["Krenko, Mob Boss"], 2);
+  });
+
+  test("colorKey: WUBRG order, unknown letters dropped", () => {
+    assert.equal(colorKey("GRxW"), "WRG");
+    assert.equal(colorKey(["B", "U", "U"]), "UB");
+    assert.equal(colorKey(""), "");
   });
 });
