@@ -60,11 +60,15 @@ export async function cards(list: string[] | string) {
 
 export const search = (query: string, limit = 50, order = "edhrec") => scryfall.search(query, limit, order);
 
-/** Paper printings of a card, cheapest first. A card added to a deck uses the first one until `setPrinting` picks another. */
+/**
+ * Paper printings of a card, cheapest first. `default_id` is the printing a deck uses until `setPrinting` picks another
+ * (the cheapest by Scryfall's own reckoning; on a price tie, or for a card with more printings than are listed, it can
+ * be a different row than the first, or none of them).
+ */
 export async function cardPrintings(name: string) {
   const { found } = await scryfall.collection([name]);
   if (!found[name]) throw new NotFound(`No card named '${name}' on Scryfall`);
-  return { name: found[name].name, printings: await scryfall.printings(found[name].name) };
+  return { name: found[name].name, default_id: found[name].scryfall_id, printings: await scryfall.printings(found[name].name) };
 }
 /** Resolve dropped Scryfall URLs (image or card page) to cards; the first URL that resolves wins. */
 export async function resolveDrop(urls: string[]) {

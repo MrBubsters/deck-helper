@@ -329,13 +329,20 @@ export async function byIds(ids: Iterable<string>): Promise<Record<string, CardS
 }
 
 /**
+ * Search keywords that can narrow which printings match (set, rarity, frame, price, ...). Under such a filter the
+ * cheapest match may not be the card's cheapest printing, so those results are not cached under the card's name.
+ */
+const PRINTING_FILTER =
+  /(?:^|[\s(-])(?:s|e|set|edition|cn|number|b|block|st|r|rarity|is|not|has|border|frame|stamp|wm|watermark|a|artist|ft|flavor|art|atag|arttag|year|date|new|lang|language|in|usd|eur|tix|game|prints|sets|papersets)\s*(?::|[<>]=?|=|!=)/i;
+
+/**
  * Full Scryfall search syntax (https://scryfall.com/docs/syntax), ordered by EDHREC rank by default. Each card is its
  * cheapest printing unless the query picks printings itself (`prefer:` or a `unique` other than "cards").
  */
 export async function search(query: string, limit = 175, order = "edhrec", unique = "cards"): Promise<CardSummary[]> {
   const picksPrintings = unique !== "cards" || /\bprefer:/i.test(query);
   const cards = await searchCards(picksPrintings ? query : `${query} ${CHEAPEST}`, { limit, order, unique });
-  return cards.map(picksPrintings ? summarize : remember);
+  return cards.map(picksPrintings || PRINTING_FILTER.test(query) ? summarize : remember);
 }
 
 /** One printing of a card, as the printing picker lists it. */
@@ -352,10 +359,14 @@ export interface Printing {
   image: string | null;
 }
 
-/** Paper printings of a card (exact name), cheapest first and unpriced last; the newest 350 for cards with more. */
+/**
+ * Paper printings of a card (exact name), cheapest first and unpriced last; the newest 350 for cards with more.
+ * Memorabilia (gold-bordered World Championship decks, 30th Anniversary, Collectors' Edition) is left out: it is not
+ * tournament legal, and `prefer:usd-low` (the default printing) skips it too.
+ */
 export async function printings(name: string): Promise<Printing[]> {
   if (name.includes('"')) return [];
-  const cards = await searchCards(`!"${name}" game:paper -is:oversized`, { limit: 350, order: "released", dir: "desc", unique: "prints" });
+  const cards = await searchCards(`!"${name}" game:paper -is:oversized -st:memorabilia`, { limit: 350, order: "released", dir: "desc", unique: "prints" });
   return cards
     .filter((c) => c.id && c.name.toLowerCase() === name.toLowerCase())
     .map((c) => ({

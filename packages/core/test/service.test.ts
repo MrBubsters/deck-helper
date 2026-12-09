@@ -107,6 +107,7 @@ describe("deck operations", () => {
 
     const listed = await svc.cardPrintings("Sol Ring");
     assert.deepEqual(listed.printings.map((p) => [p.set, p.usd]), [["c21", 1.25], ["lea", 900], ["prm", null]]); // cheapest first, unpriced last
+    assert.equal(listed.default_id, "Sol Ring"); // the printing the name lookup gave, which the deck uses by default
 
     const set = await svc.setPrinting("svc-test", "sol ring", "LEA", { reason: "the one I own" });
     assert.equal(set.printing?.scryfall_id, UUID_LEA);

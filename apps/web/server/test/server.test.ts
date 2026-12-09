@@ -140,7 +140,7 @@ describe("API routes", () => {
     r = await app.request("/api/decks/web-test/cards/printing", json("PUT", { name: "Skullclamp", printing: null }));
     assert.deepEqual(await j(r), { name: "Skullclamp", printing: null });
     r = await app.request("/api/printings?name=Skullclamp");
-    assert.deepEqual(await j(r), { name: "Skullclamp", printings: [] });
+    assert.deepEqual(await j(r), { name: "Skullclamp", default_id: "Skullclamp", printings: [] });
     r = await app.request("/api/decks", { method: "POST", body: "not json" });
     assert.equal(r.status, 400);
     r = await app.request("/api/nothing-here");

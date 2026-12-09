@@ -128,6 +128,17 @@ describe("scryfall: cheapest printing", () => {
     assert.deepEqual(searches(f).map((q) => q.get("q")), ["t:artifact prefer:usd-low", "t:artifact prefer:newest"]);
   });
 
+  test("a search that narrows printings (set, rarity, ...) is not cached as the card's printing", async () => {
+    const LEA_SOL_RING = { ...SOL_RING, id: "lea", set: "lea", prices: { usd: "900.00" } };
+    const f = mockFetch((method) => (method === "POST" ? { data: [CHEAP_SOL_RING] } : { data: [LEA_SOL_RING] }));
+    restore = f.restore;
+    assert.equal((await scryfall.search("t:artifact e:lea", 5))[0].usd, 900);
+    assert.equal((await scryfall.search("t:artifact (r:rare or set=lea)", 5))[0].usd, 900);
+    assert.equal(f.calls.filter((c) => c.method === "POST").length, 0);
+    await scryfall.collection(["Sol Ring"]); // not answered from the cache: the name lookup runs
+    assert.equal(f.calls.filter((c) => c.method === "POST").length, 1);
+  });
+
   test("printings: cheapest first, foil price when there is no nonfoil; withPrinting keeps the card's text", async () => {
     const f = mockFetch(() => ({
       data: [

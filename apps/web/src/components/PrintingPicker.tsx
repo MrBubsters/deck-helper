@@ -8,6 +8,7 @@ import { useToast } from "./Toast";
 export default function PrintingPicker({ deck, name, card, onChanged }: { deck: Deck; name: string; card?: Card; onChanged: () => Promise<void> }) {
   const [isOpen, setIsOpen] = useState(false);
   const [printings, setPrintings] = useState<Printing[] | null>(null);
+  const [defaultId, setDefaultId] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
   const toast = useToast();
   const chosen = deck.printings?.[name];
@@ -15,13 +16,18 @@ export default function PrintingPicker({ deck, name, card, onChanged }: { deck: 
   useEffect(() => {
     setIsOpen(false);
     setPrintings(null);
+    setDefaultId(null);
   }, [name]);
 
   useEffect(() => {
     if (!isOpen || printings) return;
     let isCurrent = true;
     api.printings(name)
-      .then((r) => isCurrent && setPrintings(r.printings))
+      .then((r) => {
+        if (!isCurrent) return;
+        setDefaultId(r.default_id);
+        setPrintings(r.printings);
+      })
       .catch((e) => {
         if (!isCurrent) return;
         toast.error(e.message);
@@ -44,7 +50,8 @@ export default function PrintingPicker({ deck, name, card, onChanged }: { deck: 
     }
   };
 
-  const cheapest = printings?.[0];
+  // The deck's default printing (what "cheapest" resolves to), which need not be the first row: see service.cardPrintings.
+  const fallback = printings?.find((p) => p.scryfall_id === defaultId);
   return (
     <div className="printing">
       <div className="row gap printing-current">
@@ -61,19 +68,19 @@ export default function PrintingPicker({ deck, name, card, onChanged }: { deck: 
         <>
           {chosen && (
             <button className="btn small" disabled={isSaving} onClick={() => choose(null)}>
-              Use the cheapest{cheapest?.usd != null ? ` (${money(cheapest.usd)})` : ""}
+              Use the cheapest{fallback?.usd != null ? ` (${money(fallback.usd)})` : ""}
             </button>
           )}
           <ul className="printing-list">
-            {printings.map((p, i) => {
+            {printings.map((p) => {
               const isCurrent = card?.scryfall_id === p.scryfall_id;
               return (
                 <li key={p.scryfall_id}>
                   <button
                     className={`printing-option${isCurrent ? " current" : ""}`}
                     disabled={isSaving || isCurrent}
-                    // The first row is the default: picking it clears the choice, so the deck keeps following the cheapest printing.
-                    onClick={() => choose(i === 0 ? null : p.scryfall_id)}
+                    // Picking the default printing clears the choice, so the deck keeps following the cheapest printing.
+                    onClick={() => choose(p.scryfall_id === defaultId ? null : p.scryfall_id)}
                     title={`${p.set_name} #${p.collector_number}`}
                   >
                     {p.image ? <img src={p.image} alt="" loading="lazy" /> : <span className="printing-noimg" />}
