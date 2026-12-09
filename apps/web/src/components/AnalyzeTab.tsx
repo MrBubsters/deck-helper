@@ -4,6 +4,7 @@ import type { Analysis, Deck } from "../types";
 import { money } from "../util";
 import type { DeckOps } from "./DeckView";
 import { useToast } from "./Toast";
+import CardDetail from "./CardDetail";
 import ManabasePanel from "./ManabasePanel";
 import TokensPanel from "./TokensPanel";
 
@@ -14,7 +15,10 @@ function gapLabel(g: string): string {
 
 export default function AnalyzeTab({ deck }: { deck: Deck; ops: DeckOps }) {
   const [a, setA] = useState<Analysis | null>(null);
+  /** The card shown beside the analysis (picked in the mana base panel). */
+  const [selected, setSelected] = useState<string | null>(null);
   const toast = useToast();
+  useEffect(() => setSelected(null), [deck.slug]);
   useEffect(() => {
     api.analyze(deck.slug).then(setA).catch((e) => toast.error(e.message));
   }, [deck, toast]);
@@ -28,6 +32,7 @@ export default function AnalyzeTab({ deck }: { deck: Deck; ops: DeckOps }) {
   const sizeOk = a.deck_size.exact ? a.card_count === a.deck_size.min : a.card_count >= a.deck_size.min;
 
   return (
+    <div className={`analyze-tab${selected ? " with-detail" : ""}`}>
     <div className="analyze">
       <section className="panel an-summary">
         <div className="an-facts">
@@ -96,7 +101,9 @@ export default function AnalyzeTab({ deck }: { deck: Deck; ops: DeckOps }) {
       </section>
 
       <TokensPanel deck={deck} />
-      <ManabasePanel deck={deck} />
+      <ManabasePanel deck={deck} selected={selected} onSelect={(name) => setSelected((current) => (current === name ? null : name))} />
+    </div>
+    {selected && <CardDetail name={selected} card={deck.cards?.[selected]} onClose={() => setSelected(null)} />}
     </div>
   );
 }
