@@ -59,6 +59,13 @@ export async function cards(list: string[] | string) {
 }
 
 export const search = (query: string, limit = 50, order = "edhrec") => scryfall.search(query, limit, order);
+
+/** Paper printings of a card, cheapest first. A card added to a deck uses the first one until `setPrinting` picks another. */
+export async function cardPrintings(name: string) {
+  const { found } = await scryfall.collection([name]);
+  if (!found[name]) throw new NotFound(`No card named '${name}' on Scryfall`);
+  return { name: found[name].name, printings: await scryfall.printings(found[name].name) };
+}
 /** Resolve dropped Scryfall URLs (image or card page) to cards; the first URL that resolves wins. */
 export async function resolveDrop(urls: string[]) {
   for (const u of urls.slice(0, 6)) {
@@ -118,13 +125,27 @@ export type DeckView = Omit<DeckFile, "remote"> & {
   not_found?: string[];
 };
 
+/** Card data for a deck's cards, each as the printing chosen for it in this deck (default: the cheapest). */
+async function deckCards(d: Deck, cardNames: Iterable<string>) {
+  const res = await scryfall.collection(cardNames);
+  const chosen = Object.entries(d.printings).filter(([name]) => res.found[name]);
+  if (chosen.length) {
+    const prints = await scryfall.byIds(chosen.map(([, id]) => id));
+    for (const [name, id] of chosen) {
+      const print = prints[id.toLowerCase()];
+      if (print) res.found[name] = scryfall.withPrinting(res.found[name], print);
+    }
+  }
+  return res;
+}
+
 export async function getDeck(ref: string, opts: { with_cards?: boolean; history?: number } = {}): Promise<DeckView> {
   const { with_cards = false, history = 10 } = opts;
   const d = load(ref);
   const { remote: _remote, ...json } = d.toJSON();
   const out: DeckView = { ...json, slug: d.slug, format_rules: formatRules(d.format), card_count: d.count(), history: history ? d.history.slice(-history) : [] };
   if (with_cards) {
-    const { found, missing } = await scryfall.collection(d.allNames());
+    const { found, missing } = await deckCards(d, d.allNames());
     out.cards = found; // keyed by the name as it appears in the boards
     out.not_found = missing;
   }
@@ -447,6 +468,38 @@ export async function setQuantity(ref: string, name: string, qty: number, opts: 
   return { name: key, board: b, qty, count: d.count() };
 }
 
+/** What `setPrinting` takes to go back to the default. */
+const CHEAPEST_CHOICES = new Set(["", "cheapest", "default", "none"]);
+
+/**
+ * Choose which printing of a card this deck uses (its art, set and price). `choice` is a Scryfall id, a set code
+ * ("lea"), a set code and collector number ("sld/2132"), or "cheapest" to go back to the default.
+ */
+export async function setPrinting(ref: string, name: string, choice: string | null, opts: { reason?: string } = {}) {
+  const d = load(ref);
+  const inDeckNames = [...d.allNames()];
+  const key = inDeckNames.find((k) => k.toLowerCase() === name.toLowerCase()) ?? inDeckNames.find((k) => nameKey(k) === nameKey(name));
+  if (key === undefined) throw new NotFound(`'${name}' is not in ${d.name}`);
+  const wanted = (choice ?? "").trim().toLowerCase();
+  if (CHEAPEST_CHOICES.has(wanted)) {
+    if (key in d.printings) {
+      d.printings = Object.fromEntries(Object.entries(d.printings).filter(([n]) => n !== key));
+      d.log("printing", [key], "all", opts.reason || "back to the cheapest printing");
+      d.save();
+    }
+    return { name: key, printing: null };
+  }
+  const all = await scryfall.printings(key);
+  const [set, number] = wanted.split(/[\s/#]+/);
+  const printing = all.find((p) => p.scryfall_id === wanted) ?? all.find((p) => p.set === set && (number === undefined || p.collector_number.toLowerCase() === number));
+  if (!printing) throw new BadRequest(`No printing '${wanted}' of ${key}. Give a Scryfall id, a set code or 'set/number' from the card's printings (${all.length} found), or 'cheapest'.`);
+  d.printings[key] = printing.scryfall_id;
+  const label = `${printing.set.toUpperCase()} #${printing.collector_number}${printing.usd != null ? ` ($${printing.usd.toFixed(2)})` : ""}`;
+  d.log("printing", [key], "all", opts.reason ? `${label}: ${opts.reason}` : label);
+  d.save();
+  return { name: key, printing };
+}
+
 export async function setCommanders(ref: string, list: string[] | string) {
   const d = load(ref);
   const rules = formatRules(d.format);
@@ -606,7 +659,8 @@ export function setManabaseSettings(ref: string, s: ManabaseSettings & { clear?:
 }
 
 export async function analyze(ref: string, roleCards = false) {
-  const res = await analysis.analyze(load(ref));
+  const d = load(ref);
+  const res = await analysis.analyze(d, (cardNames) => deckCards(d, cardNames));
   if (!roleCards) delete res.role_cards;
   return res;
 }

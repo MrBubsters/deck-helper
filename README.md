@@ -48,7 +48,12 @@ Optional config (API key for the in-app agent, data paths) goes in `.env`; see `
 ./dh recommend --deck my-deck --role draw --no-lands --brief
 ./dh deck analyze my-deck
 ./dh deck combos my-deck --brief
+./dh deck printings "Sol Ring" --brief --limit 10    # a card's printings, cheapest first
+./dh deck printing my-deck "Sol Ring" sld/2783       # use a specific printing in this deck ("cheapest" undoes it)
 ```
+
+Prices are for each card's cheapest paper printing. To price a deck with the printing you own, pick it with
+`dh deck printing` or **Change** next to the printing in the web app's card detail pane.
 
 Moxfield: export the deck as text (Export → copy), then `./dh deck import - --name "Deck" --moxfield-id <url>` with
 the text on stdin, or use **Paste list** in the web app. To publish, copy the decklist from the Publish tab

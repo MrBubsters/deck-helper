@@ -12,6 +12,7 @@
  *   "notes": "the deck's plan",
  *   "sources": {"moxfield": url, "archidekt": url},
  *   "blocks": [{"name": "Artifact ramp", "purpose": "...", "cards": [...], "suggested": false}],
+ *   "printings": {"Sol Ring": "<scryfall id>"},   // only cards whose printing was chosen; the rest use the cheapest
  *   "history": [{"at": iso, "action": "add"|"remove"|..., "cards": [...], "board": ..., "reason": ...}]
  * }
  *
@@ -59,6 +60,7 @@ export interface ManabaseSettings {
 export interface DeckJson {
   cover?: Cover | null;
   manabase?: ManabaseSettings | null;
+  printings?: Record<string, string> | null;
   schema?: number;
   name: string;
   format?: string;
@@ -88,6 +90,8 @@ export interface DeckFile {
   /** Written only when set, so older files and readers are unaffected. */
   cover?: Cover;
   manabase?: ManabaseSettings;
+  /** Card name -> Scryfall id of the printing chosen for it. Cards not listed use their cheapest printing. */
+  printings?: Record<string, string>;
 }
 
 export class DeckNotFound extends Error {
@@ -181,6 +185,8 @@ export class Deck {
   history: HistoryEntry[];
   cover: Cover | null;
   manabase: ManabaseSettings | null;
+  /** Card name -> Scryfall id of the printing chosen for it (default: the cheapest printing). */
+  printings: Record<string, string>;
 
   constructor(init: Partial<DeckJson> & { name: string; slug?: string }) {
     this.name = init.name;
@@ -197,6 +203,7 @@ export class Deck {
     this.history = [...(init.history ?? [])];
     this.cover = init.cover ?? null;
     this.manabase = init.manabase ?? null;
+    this.printings = { ...(init.printings ?? {}) };
     if (this.moxfieldId && !("moxfield" in this.sources)) this.sources.moxfield = `https://moxfield.com/decks/${this.moxfieldId}`;
   }
 
@@ -206,6 +213,8 @@ export class Deck {
   }
 
   toJSON(): DeckFile {
+    const names = this.allNames();
+    const printings = Object.entries(this.printings).filter(([name]) => names.has(name)).sort(([a], [b]) => byCodepoint(a, b)); // a card that left the deck loses its choice
     return {
       schema: DECK_SCHEMA,
       name: this.name,
@@ -220,6 +229,7 @@ export class Deck {
       history: this.history,
       ...(this.cover ? { cover: this.cover } : {}),
       ...(this.manabase && Object.keys(this.manabase).length ? { manabase: this.manabase } : {}),
+      ...(printings.length ? { printings: Object.fromEntries(printings) } : {}),
     };
   }
 

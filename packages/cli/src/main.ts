@@ -240,6 +240,24 @@ const TOP: Record<string, Command | Group> = {
         positionals: [{ name: "deck" }, { name: "commanders", variadic: true }],
         run: async (a) => emit(await svc.setCommanders(a.deck, names(a.commanders))),
       },
+      printings: {
+        help: "A card's paper printings, cheapest first (decks use the cheapest unless `dh deck printing` picked another)",
+        positionals: [{ name: "card" }],
+        options: { brief: { type: "boolean" }, limit: { type: "number", help: "show only the N cheapest" } },
+        async run(a) {
+          const r = await svc.cardPrintings(a.card);
+          const shown = a.limit ? r.printings.slice(0, a.limit) : r.printings;
+          if (!a.brief) return emit({ ...r, printings: shown });
+          console.log(`${r.name}: ${r.printings.length} printing${r.printings.length === 1 ? "" : "s"}`);
+          for (const p of shown) console.log(`  ${(p.usd != null ? `$${fixed2(p.usd)}` : "-").padStart(9)}  ${`${p.set}/${p.collector_number}`.padEnd(12)}  ${p.released_at ?? ""}  ${p.set_name}${p.finishes.includes("nonfoil") ? "" : `  (${p.finishes.join(", ")} only)`}`);
+        },
+      },
+      printing: {
+        help: "Choose the printing a deck uses for a card: a set code, set/number or Scryfall id from `dh deck printings`, or 'cheapest' for the default",
+        positionals: [{ name: "deck" }, { name: "card" }, { name: "printing" }],
+        options: { reason: { type: "string" } },
+        run: async (a) => emit(await svc.setPrinting(a.deck, a.card, a.printing, { reason: a.reason })),
+      },
       note: {
         help: "Set (or --append to) the deck's plan",
         positionals: [{ name: "deck" }, { name: "text" }],

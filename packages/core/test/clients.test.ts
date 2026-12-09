@@ -86,6 +86,68 @@ describe("scryfall", () => {
   });
 });
 
+describe("scryfall: cheapest printing", () => {
+  const CHEAP_SOL_RING = { ...SOL_RING, id: "cheap", set: "fdc", collector_number: "286", prices: { usd: "1.14" } };
+  const searches = (f: { calls: Array<{ url: string }> }) => f.calls.filter((c) => c.url.includes("/cards/search")).map((c) => new URL(c.url).searchParams);
+
+  test("a name resolves to its cheapest printing, in one search per batch", async () => {
+    const f = mockFetch((method, url) => {
+      if (method === "POST") return { data: [SOL_RING, FIRE_ICE] };
+      if (url.includes("/cards/search")) return { data: [CHEAP_SOL_RING, { ...FIRE_ICE, id: "unpriced", prices: {} }] };
+      return { status: 404, error: {} };
+    });
+    restore = f.restore;
+    const r = await scryfall.collection(["Sol Ring", "Fire // Ice"]);
+    assert.deepEqual([r.found["Sol Ring"].scryfall_id, r.found["Sol Ring"].usd, r.found["Sol Ring"].set, r.found["Sol Ring"].collector_number], ["cheap", 1.14, "fdc", "286"]);
+    assert.equal(r.found["Fire // Ice"].scryfall_id, "fi"); // the other printing has no price: keep the priced one
+    assert.equal(searches(f).length, 1);
+    assert.equal(searches(f)[0].get("q"), '(!"Sol Ring" or !"Fire // Ice") prefer:usd-low');
+    assert.equal((await scryfall.named("Sol Ring")).scryfall_id, "cheap"); // cached under the name
+  });
+
+  test("a failed or pricier answer keeps the printing Scryfall gave; long name lists are split", async () => {
+    const f = mockFetch((method, url, body) => {
+      if (method === "POST") return { data: body.identifiers.map((i: { name: string }) => ({ ...SOL_RING, id: i.name, oracle_id: i.name, name: i.name })) };
+      if (url.includes("Sol+Ring")) return { data: [{ ...SOL_RING, id: "pricier", oracle_id: "Sol Ring", prices: { usd: "9.00" } }] };
+      return { status: 400, error: {} };
+    });
+    restore = f.restore;
+    const names = ["Sol Ring", ...Array.from({ length: 60 }, (_, i) => `A Card With A Fairly Long Name ${i}`)];
+    const r = await scryfall.collection(names);
+    assert.equal(Object.keys(r.found).length, 61);
+    assert.deepEqual([r.found["Sol Ring"].scryfall_id, r.found["Sol Ring"].usd], ["Sol Ring", 1.5]);
+    assert.ok(searches(f).length > 1);
+    for (const q of searches(f)) assert.ok(q.get("q")!.length <= 1000);
+  });
+
+  test("search prefers the cheapest printing unless the query picks printings", async () => {
+    const f = mockFetch(() => ({ data: [CHEAP_SOL_RING] }));
+    restore = f.restore;
+    assert.equal((await scryfall.search("t:artifact", 5))[0].usd, 1.14);
+    await scryfall.search("t:artifact prefer:newest", 5);
+    assert.deepEqual(searches(f).map((q) => q.get("q")), ["t:artifact prefer:usd-low", "t:artifact prefer:newest"]);
+  });
+
+  test("printings: cheapest first, foil price when there is no nonfoil; withPrinting keeps the card's text", async () => {
+    const f = mockFetch(() => ({
+      data: [
+        { ...SOL_RING, id: "old", set: "lea", set_name: "Alpha", collector_number: "270", finishes: ["nonfoil"], prices: { usd: "900.00" } },
+        { ...SOL_RING, id: "foil", set: "sld", set_name: "Secret Lair", collector_number: "2132", finishes: ["foil"], prices: { usd: null, usd_foil: "14.25" } },
+        { ...CHEAP_SOL_RING, set_name: "Commander", finishes: ["nonfoil"] },
+        { ...SOL_RING, id: "other", name: "Sol Ringer" },
+      ],
+    }));
+    restore = f.restore;
+    const list = await scryfall.printings("Sol Ring");
+    assert.deepEqual(list.map((p) => [p.scryfall_id, p.usd]), [["cheap", 1.14], ["foil", 14.25], ["old", 900]]);
+    assert.equal(searches(f)[0].get("unique"), "prints");
+    const base = scryfall.summarize(CHEAP_SOL_RING);
+    const shown = scryfall.withPrinting(base, scryfall.summarize({ ...SOL_RING, id: "old", set: "lea", oracle_text: "other text", prices: { usd: "900.00" } }));
+    assert.deepEqual([shown.scryfall_id, shown.set, shown.usd, shown.oracle_text], ["old", "lea", 900, base.oracle_text]);
+    assert.equal(scryfall.withPrinting(base, scryfall.summarize({ ...SOL_RING, oracle_id: "another card" })), base);
+  });
+});
+
 describe("edhrec", () => {
   test("slugs", () => {
     assert.equal(edhrec.slugify("Krenko, Mob Boss"), "krenko-mob-boss");
