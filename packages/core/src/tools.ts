@@ -52,7 +52,7 @@ export const TOOLS: Tool[] = [
   // ---------------- cards ----------------
   tool({
     name: "card_lookup", title: "Look up cards",
-    description: "Look up cards on Scryfall by exact name (fuzzy fallback). Returns oracle text, cost, type, color identity, Commander legality, Game Changer flag, EDHREC rank, USD price and image URLs. Up to 75 names per call.",
+    description: "Look up cards on Scryfall by exact name (fuzzy fallback). Returns oracle text, cost, type, color identity, Commander legality, Game Changer flag, EDHREC rank, image URLs and the USD price of the card's cheapest printing (card_printings lists the others). Up to 75 names per call.",
     inputSchema: s.object({ names: cardNames("Card names.") }, ["names"]),
     run: (a) => svc.cards(a.names),
   }),
@@ -61,6 +61,12 @@ export const TOOLS: Tool[] = [
     description: `Scryfall search with full Scryfall syntax (e.g. 'o:"whenever a creature you control dies" id<=BR legal:commander'). Ordered by EDHREC rank by default so the most-played matches come first.`,
     inputSchema: s.object({ query: s.string("Scryfall query."), limit: s.integer("Max results.", { default: 50, minimum: 1, maximum: 175 }), order: s.string("Scryfall sort order.", { default: "edhrec" }) }, ["query"]),
     run: async (a) => ({ cards: await svc.search(a.query, a.limit, a.order) }),
+  }),
+  tool({
+    name: "card_printings", title: "List a card's printings",
+    description: "Paper printings of one card, cheapest first: Scryfall id, set, collector number, release date, USD price and finishes. A card in a deck uses the cheapest one unless set_printing picked another.",
+    inputSchema: s.object({ name: s.string("Card name.") }, ["name"]),
+    run: (a) => svc.cardPrintings(a.name),
   }),
 
   // ---------------- decks ----------------
@@ -129,6 +135,12 @@ export const TOOLS: Tool[] = [
     description: "Move cards between boards (e.g. promote from maybeboard to mainboard).",
     inputSchema: s.object({ deck, names: cardNames("Cards to move."), src: board("From (default maybeboard)."), dst: board("To (default mainboard)."), reason }, ["deck", "names"]),
     run: (a) => svc.moveCards(a.deck, a.names, { src: a.src, dst: a.dst, reason: a.reason }),
+  }),
+  tool({
+    name: "set_printing", title: "Choose a printing", mutates: true,
+    description: "Choose which printing of a card a deck uses; its price and art follow. Cards start on their cheapest printing, so use this only when the user wants a specific (usually pricier) one. `printing` is a Scryfall id, a set code or 'set/collector number' from card_printings, or 'cheapest' to go back to the default.",
+    inputSchema: s.object({ deck, name: s.string("A card in the deck."), printing: s.string("Scryfall id, set code, 'set/number', or 'cheapest'."), reason }, ["deck", "name", "printing"]),
+    run: (a) => svc.setPrinting(a.deck, a.name, a.printing, { reason: a.reason }),
   }),
   tool({
     name: "set_commanders", title: "Set commanders", mutates: true,

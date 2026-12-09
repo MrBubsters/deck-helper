@@ -1,4 +1,4 @@
-import type { FormatInfo, ManabaseResult, ManabaseSettings, TokensResult } from "./types";
+import type { FormatInfo, ManabaseResult, ManabaseSettings, PrintingsResult, TokensResult } from "./types";
 import type { Analysis, Board, BlocksResult, Candidate, Card, CombosResult, Deck, DeckSummary, HistoryEntry, PublishPlan, RecommendResult } from "./types";
 
 export class ApiError extends Error {
@@ -94,6 +94,10 @@ export const api = {
     post<MutationResult>(`/api/decks/${slug}/cards/move`, { names, src, dst, reason }),
   setQty: (slug: string, name: string, qty: number, board: Board, reason = "") =>
     put<MutationResult>(`/api/decks/${slug}/cards/qty`, { name, qty, board, reason }),
+
+  printings: (name: string) => req<PrintingsResult>(`/api/printings?name=${encodeURIComponent(name)}`),
+  /** `printing`: a Scryfall id, or null for the cheapest printing (the default). */
+  setPrinting: (slug: string, name: string, printing: string | null) => put<unknown>(`/api/decks/${slug}/cards/printing`, { name, printing }),
 
   /** Read the cards in one photo (a base64 data URL). */
   scan: (image: string) => post<ScanResult>("/api/scan", { image }),

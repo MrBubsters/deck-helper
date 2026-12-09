@@ -7,6 +7,7 @@ import { GROUP_BY, GROUP_LABEL, SORT_BY, SORT_LABEL, groupCards, type Group, typ
 import type { DeckOps } from "./DeckView";
 import CardTile from "./CardTile";
 import CardDetail from "./CardDetail";
+import PrintingPicker from "./PrintingPicker";
 import CardNameInput from "./CardNameInput";
 import QtyStepper from "./QtyStepper";
 import SearchPanel from "./SearchPanel";
@@ -328,6 +329,7 @@ export default function CardsTab({ deck, ops, focus }: { deck: Deck; ops: DeckOp
           onClose={() => setSelected(null)}
           extra={
             <>
+              <PrintingPicker deck={deck} name={selected.name} card={selCard} onChanged={ops.refresh} />
               {selected.board !== "commanders" && (
                 <div className="row detail-qty" title={`Copies in the ${selected.board}`}>
                   Copies

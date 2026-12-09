@@ -51,6 +51,7 @@ export function createApp(agent = new Agent()) {
   // ---------------- cards ----------------
   app.get("/api/cards", async (c) => c.json(await svc.cards(c.req.query("names") ?? "")));
   app.get("/api/search", async (c) => c.json({ cards: await svc.search(c.req.query("q") ?? "", int(c.req.query("limit"), 60), c.req.query("order") ?? "edhrec") }));
+  app.get("/api/printings", async (c) => c.json(await svc.cardPrintings(c.req.query("name") ?? "")));
   app.post("/api/resolve-drop", async (c) => {
     const b = await c.req.json<{ urls?: unknown }>().catch(() => ({ urls: [] }));
     const urls = Array.isArray(b.urls) ? b.urls.filter((u): u is string => typeof u === "string") : [];
@@ -148,6 +149,11 @@ export function createApp(agent = new Agent()) {
     const b = await body(c);
     need(b, "name", "qty");
     return c.json(await svc.setQuantity(c.req.param("slug"), b.name, Number(b.qty), { board: b.board ?? "mainboard", reason: b.reason ?? "" }));
+  });
+  app.put("/api/decks/:slug/cards/printing", async (c) => {
+    const b = await body(c);
+    need(b, "name");
+    return c.json(await svc.setPrinting(c.req.param("slug"), b.name, b.printing ?? null, { reason: b.reason ?? "" }));
   });
   app.post("/api/decks/:slug/compare", async (c) => {
     const b = await body(c);

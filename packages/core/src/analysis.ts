@@ -102,10 +102,11 @@ const countDesc = (m: Map<string, number>) => Object.fromEntries([...m.entries()
 const inc = (m: Map<string, number>, k: string, n = 1) => m.set(k, (m.get(k) ?? 0) + n);
 const round2 = (n: number) => Math.round(n * 100) / 100;
 
-export async function analyze(deck: Deck): Promise<Analysis> {
+/** `lookup` supplies the card data (default: every card as its cheapest printing); the service passes the deck's chosen printings. */
+export async function analyze(deck: Deck, lookup: typeof collection = collection): Promise<Analysis> {
   const fmt = formatRules(deck.format);
   const names = [...deck.commanders, ...Object.keys(deck.boards.mainboard), ...Object.keys(deck.boards.sideboard)];
-  const { found: cards, missing } = await collection(names);
+  const { found: cards, missing } = await lookup(names);
   const ci = new Set<string>(deckColors(deck, cards));
 
   const curve = new Map<string, number>(), types = new Map<string, number>(), roleCounts = new Map<string, number>();

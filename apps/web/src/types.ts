@@ -38,3 +38,5 @@ export type Role = (typeof ROLES)[number];
 export const ROLE_TARGETS: Record<string, [number, number]> = { land: [35, 38], ramp: [10, 12], draw: [10, 12], removal: [8, 12], wipe: [2, 4] };
 export type TokensResult = Awaited<ReturnType<typeof service.deckTokens>>;
 export type DeckToken = TokensResult["tokens"][number];
+export type PrintingsResult = Awaited<ReturnType<typeof service.cardPrintings>>;
+export type Printing = PrintingsResult["printings"][number];

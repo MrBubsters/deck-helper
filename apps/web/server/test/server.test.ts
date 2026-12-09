@@ -133,6 +133,14 @@ describe("API routes", () => {
     assert.equal(r.status, 400);
     r = await app.request("/api/decks/web-test/cards", json("POST", {}));
     assert.deepEqual(await j(r), { error: "bad_request", message: "Missing field 'names'" });
+    r = await app.request("/api/decks/web-test/cards/printing", json("PUT", { name: "Not in the deck", printing: "lea" }));
+    assert.equal(r.status, 404);
+    r = await app.request("/api/decks/web-test/cards/printing", json("PUT", { name: "Skullclamp", printing: "lea" }));
+    assert.equal(r.status, 400); // the fake Scryfall lists no printings
+    r = await app.request("/api/decks/web-test/cards/printing", json("PUT", { name: "Skullclamp", printing: null }));
+    assert.deepEqual(await j(r), { name: "Skullclamp", printing: null });
+    r = await app.request("/api/printings?name=Skullclamp");
+    assert.deepEqual(await j(r), { name: "Skullclamp", printings: [] });
     r = await app.request("/api/decks", { method: "POST", body: "not json" });
     assert.equal(r.status, 400);
     r = await app.request("/api/nothing-here");

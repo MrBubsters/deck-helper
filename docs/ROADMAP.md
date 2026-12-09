@@ -75,8 +75,8 @@ packaging; official MCP and Claude SDKs exist for TS). Done in five stacked PRs 
    only Scryfall `edhrec_rank` + role heuristics so recommendations still work if EDHREC closes the door.
    Confirm Commander Spellbook's expectations for the combo API (`backend.commanderspellbook.com`, open and
    keyless; we cache for a day and credit them in the UI) before a public release.
-2. **Web editor polish.** Drag cards between boards; keyboard shortcuts; set/printing picker (Scryfall
-   `/cards/search?q=!"name"&unique=prints`); group-by (type/cmc/color/role); bulk paste into an existing deck;
+2. **Web editor polish.** Drag cards between boards; keyboard shortcuts; finish (foil/etched) choice per
+   printing and printings in the text export (the printing picker itself is done); group-by (type/cmc/color/role); bulk paste into an existing deck;
    undo via history; light theme.
 3. **Agent polish.** Persist chat sessions to disk; approval gate for mainboard edits (ask before cutting);
    show the agent's proposed swaps as cards; let the agent see the current tab/selection.

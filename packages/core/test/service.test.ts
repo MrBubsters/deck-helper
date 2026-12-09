@@ -21,6 +21,7 @@ function fakeServices(extra: (method: string, url: string, body: any) => unknown
     if (url.includes("/cards/collection"))
       return { data: body.identifiers.map((i: { name: string }) => i.name).filter((n: string) => n.toLowerCase() !== "not a card").map(card) };
     if (url.includes("/cards/named")) return { status: 404, error: {} };
+    if (url.includes("/cards/search")) return { status: 404, error: {} }; // no other printings: every card keeps the one above
     throw new Error(`unexpected request ${method} ${url}`);
   });
 }
@@ -87,6 +88,48 @@ describe("deck operations", () => {
     assert.equal(svc.renameDeck("goblin-swarm-2", "Goblin Swarm").slug, "goblin-swarm-2");
     assert.equal(svc.renameDeck("goblin-swarm-2", "Arna").slug, "arna");
     assert.equal((await svc.getDeck("goblin-swarm")).name, "Goblin swarm!"); // the original is untouched
+  });
+
+  test("printings: a chosen printing sets the card's price and art in that deck only", async () => {
+    restore?.();
+    const UUID_LEA = "11111111-1111-4111-8111-111111111111", UUID_C21 = "22222222-2222-4222-8222-222222222222";
+    const print = (id: string, set: string, usd: string | null) => ({
+      id, name: "Sol Ring", set, set_name: `Set ${set}`, collector_number: "7", finishes: ["nonfoil"], prices: { usd },
+      legalities: { commander: "legal" }, image_uris: { small: `small:${set}`, normal: `normal:${set}`, art_crop: `art:${set}` },
+    });
+    const prints = [print(UUID_LEA, "lea", "900.00"), print("promo", "prm", null), print(UUID_C21, "c21", "1.25")];
+    restore = fakeServices((method, url, body) => {
+      if (url.includes("/cards/search") && url.includes("unique=prints")) return { data: prints };
+      if (url.includes("/cards/collection") && body.identifiers[0].id) return { data: prints.filter((p) => body.identifiers.some((i: { id: string }) => i.id === p.id)) };
+      return undefined;
+    }).restore;
+    await svc.addCards("svc-test", ["Sol Ring"], { reason: "ramp" });
+
+    const listed = await svc.cardPrintings("Sol Ring");
+    assert.deepEqual(listed.printings.map((p) => [p.set, p.usd]), [["c21", 1.25], ["lea", 900], ["prm", null]]); // cheapest first, unpriced last
+
+    const set = await svc.setPrinting("svc-test", "sol ring", "LEA", { reason: "the one I own" });
+    assert.equal(set.printing?.scryfall_id, UUID_LEA);
+    const deck = await svc.getDeck("svc-test", { with_cards: true });
+    assert.deepEqual(deck.printings, { "Sol Ring": UUID_LEA });
+    assert.deepEqual([deck.cards!["Sol Ring"].usd, deck.cards!["Sol Ring"].set, deck.cards!["Sol Ring"].images.normal], [900, "lea", "normal:lea"]);
+    assert.equal(deck.cards!["Sol Ring"].oracle_text, "{T}: Add {C}."); // the card itself is unchanged
+    assert.equal((await svc.analyze("svc-test")).est_price_usd, 900);
+    assert.equal(deck.history.at(-1)?.reason, "LEA #7 ($900.00): the one I own");
+    assert.equal((await svc.cards(["Sol Ring"])).cards[0].usd, 1); // outside the deck the card is still its default printing
+
+    assert.equal((await svc.setPrinting("svc-test", "Sol Ring", "c21/7")).printing?.scryfall_id, UUID_C21);
+    assert.equal((await svc.setPrinting("svc-test", "Sol Ring", UUID_LEA)).printing?.set, "lea");
+    await assert.rejects(() => svc.setPrinting("svc-test", "Sol Ring", "zzz"), BadRequest);
+    await assert.rejects(() => svc.setPrinting("svc-test", "Mountain", "lea"), NotFound);
+
+    assert.equal((await svc.setPrinting("svc-test", "Sol Ring", "cheapest")).printing, null);
+    assert.equal((await svc.getDeck("svc-test")).printings, undefined);
+    assert.equal((await svc.analyze("svc-test")).est_price_usd, 1);
+
+    await svc.setPrinting("svc-test", "Sol Ring", "lea");
+    svc.removeCards("svc-test", ["Sol Ring"], { reason: "cut" });
+    assert.equal((await svc.getDeck("svc-test")).printings, undefined); // the choice leaves with the card
   });
 
   test("set quantity", async () => {
@@ -453,9 +496,9 @@ describe("analysis + scoring", () => {
 });
 
 describe("tool registry", () => {
-  test("38 tools, unique names, valid object schemas", () => {
-    assert.equal(TOOLS.length, 38);
-    assert.equal(new Set(TOOLS.map((t) => t.name)).size, 38);
+  test("40 tools, unique names, valid object schemas", () => {
+    assert.equal(TOOLS.length, 40);
+    assert.equal(new Set(TOOLS.map((t) => t.name)).size, 40);
     for (const t of TOOLS) {
       assert.equal(t.inputSchema.type, "object", t.name);
       assert.ok(t.description.length > 20, t.name);

@@ -24,7 +24,10 @@ Data sources:
 5. **Use the maybeboard for suggestions.** Unless the user asks you to change the main deck,
    add suggestions with `--board maybeboard` and let the user promote them.
 6. **Moxfield is changed only when the user asks.** See "Syncing with Moxfield" below.
-7. **Cache:** responses are cached in `~/.cache/deck-helper` (Scryfall 7 days, EDHREC and Spellbook 1 day). Run `dh cache` if data looks stale.
+7. **Prices are the cheapest printing.** A card looked up by name is its cheapest paper printing, and a deck uses that
+   unless a printing was chosen for it (`dh deck printing`, or the card's detail pane in the web app). Change a
+   printing only when the user asks; it changes the deck's price estimate.
+8. **Cache:** responses are cached in `~/.cache/deck-helper` (Scryfall 7 days, EDHREC and Spellbook 1 day). Run `dh cache` if data looks stale.
 
 ## Command cheat sheet
 ```
@@ -55,6 +58,8 @@ dh deck import <file|-> --name "Name" [--commander X] [--moxfield-id URL]
 dh deck import-url <archidekt-url> [--name "Name"]   # Archidekt public JSON; Moxfield URLs need an approved UA
 dh deck add|remove <d> "Card" ["Card"...] [--board maybeboard] --reason "..."
 dh deck move <d> "Card" --src maybeboard --dst mainboard --reason "..."
+dh deck printings "Card" [--brief] [--limit N]   # the card's paper printings, cheapest first
+dh deck printing <d> "Card" <set|set/number|scryfall-id|cheapest> [--reason "..."]   # printing this deck uses
 dh deck note <d> "text" [--append]       # the deck's plan/strategy; read it before suggesting
 dh deck diff <d>                         # local vs. last Moxfield snapshot
 dh deck oracle <d>                       # every card as one compact line (read a whole list at once)

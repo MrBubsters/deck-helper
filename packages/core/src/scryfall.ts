@@ -3,6 +3,9 @@
  *
  * Every card is reduced to a compact `CardSummary` that is cheap for an agent to read and is what the
  * web UI renders. Summaries are cached per card name (and per face name) for TTL_SCRYFALL.
+ *
+ * A card looked up by name is its cheapest printing (Scryfall's own default is the newest one, which is often
+ * pricier or has no price yet). `printings` lists the others and `withPrinting` shows a card as one of them.
  */
 
 import { config } from "./config.ts";
@@ -40,6 +43,8 @@ export interface CardSummary {
   usd: number | null;
   released_at: string | null;
   set: string | null;
+  set_name: string | null;
+  collector_number: string | null;
   rarity: string | null;
   scryfall_uri: string | null;
   oracle_id: string | null;
@@ -69,6 +74,9 @@ export interface ScryfallCard {
   prices?: Record<string, string | null>;
   released_at?: string;
   set?: string;
+  set_name?: string;
+  collector_number?: string;
+  finishes?: string[];
   rarity?: string;
   scryfall_uri?: string;
   layout?: string;
@@ -78,8 +86,8 @@ export interface ScryfallCard {
 }
 
 // Bump when the summary shape changes so stale cached summaries are not reused.
-const CARD_KEY = "card5:"; // bumped when CardSummary gains fields (card3: legalities, card4: produced_mana, card5: tokens)
-const ID_KEY = "cardid5:"; // the same summaries by Scryfall id (tokens share names, so they are looked up by id)
+const CARD_KEY = "card6:"; // bumped when CardSummary gains fields (card3: legalities, card4: produced_mana, card5: tokens, card6: cheapest printing, set_name, collector_number)
+const ID_KEY = "cardid6:"; // the same summaries by Scryfall id (tokens share names, so they are looked up by id)
 
 function oracleText(card: ScryfallCard): string {
   if (card.oracle_text != null) return card.oracle_text;
@@ -106,8 +114,13 @@ function price(v: string | null | undefined): number | null {
   return Number.isFinite(n) ? n : null;
 }
 
-export function summarize(card: ScryfallCard): CardSummary {
+/** What one copy of this printing costs: nonfoil, else foil, else etched (a $0.00 price counts as missing). */
+function printingPrice(card: ScryfallCard): number | null {
   const prices = card.prices ?? {};
+  return price(prices.usd) || price(prices.usd_foil) || price(prices.usd_etched);
+}
+
+export function summarize(card: ScryfallCard): CardSummary {
   return {
     scryfall_id: card.id ?? null,
     images: images(card),
@@ -126,10 +139,11 @@ export function summarize(card: ScryfallCard): CardSummary {
     produced_mana: card.produced_mana ?? [],
     game_changer: Boolean(card.game_changer),
     edhrec_rank: card.edhrec_rank ?? null,
-    // like Python's `price(usd) or price(usd_foil)`: a $0.00 price falls back to foil
-    usd: price(prices.usd) || price(prices.usd_foil),
+    usd: printingPrice(card),
     released_at: card.released_at ?? null,
     set: card.set ?? null,
+    set_name: card.set_name ?? null,
+    collector_number: card.collector_number ?? null,
     rarity: card.rarity ?? null,
     scryfall_uri: card.scryfall_uri ?? null,
     oracle_id: card.oracle_id ?? null,
@@ -147,12 +161,70 @@ function remember(card: ScryfallCard): CardSummary {
 
 const cached = (name: string) => cache().get<CardSummary>(`${CARD_KEY}${name.toLowerCase()}`, config.ttlScryfall);
 
+/** One page-following Scryfall search, as raw cards. No results (404) is an empty list. */
+async function searchCards(query: string, opts: { limit: number; order: string; unique: string; dir?: string }): Promise<ScryfallCard[]> {
+  const out: ScryfallCard[] = [];
+  let url: string | null = `${API}/cards/search`;
+  let params: Record<string, string> | undefined = { q: query, order: opts.order, unique: opts.unique, ...(opts.dir && { dir: opts.dir }) };
+  while (url && out.length < opts.limit) {
+    let page: { data?: ScryfallCard[]; has_more?: boolean; next_page?: string };
+    try {
+      page = await getJson(url, { params, ttl: config.ttlScryfall });
+    } catch (e) {
+      if (e instanceof HttpError && e.status === 404) return out; // no results
+      throw e;
+    }
+    out.push(...(page.data ?? []));
+    url = page.has_more ? (page.next_page ?? null) : null;
+    params = undefined; // next_page already carries the query string
+  }
+  return out.slice(0, opts.limit);
+}
+
+/** Scryfall cuts a query off near 1000 characters, so name lists are sent in pieces below that. */
+const QUERY_BUDGET = 900;
+/** Search keyword that makes Scryfall show each card as its cheapest (USD) tournament-legal printing. */
+const CHEAPEST = "prefer:usd-low";
+
+/**
+ * Swap each card for its cheapest printing when that costs less (or the given printing has no price). Cards Scryfall
+ * finds no cheaper priced printing for, and all of them when the lookup fails, stay as given.
+ */
+async function cheapest(cards: ScryfallCard[]): Promise<ScryfallCard[]> {
+  const terms = [...new Set(cards.map((c) => c.name))].filter((n) => !n.includes('"')).map((n) => `!"${n}"`);
+  const queries: string[][] = [];
+  let length = Infinity;
+  for (const term of terms) {
+    if (length + term.length + 4 > QUERY_BUDGET) {
+      queries.push([]);
+      length = CHEAPEST.length + 3;
+    }
+    queries.at(-1)!.push(term);
+    length += term.length + 4;
+  }
+  const byName = new Map<string, ScryfallCard>();
+  for (const query of queries) {
+    try {
+      for (const c of await searchCards(`(${query.join(" or ")}) ${CHEAPEST}`, { limit: 350, order: "name", unique: "cards" })) byName.set(c.name.toLowerCase(), c);
+    } catch (e) {
+      if (!(e instanceof HttpError) || e.status >= 500 || e.status === 429) throw e; // Scryfall is down: fail like the name lookup would
+      // a query Scryfall rejects (a name it cannot parse): these cards keep the printing they have
+    }
+  }
+  return cards.map((card) => {
+    const low = byName.get(card.name.toLowerCase());
+    const lowPrice = low && low.oracle_id === card.oracle_id ? printingPrice(low) : null;
+    const cardPrice = printingPrice(card);
+    return low && lowPrice != null && (cardPrice == null || lowPrice < cardPrice) ? low : card;
+  });
+}
+
 /** Look up one card by name (exact, or fuzzy for typos). */
 export async function named(name: string, fuzzy = false): Promise<CardSummary> {
   const hit = cached(name);
   if (hit) return hit;
   const card = await getJson<ScryfallCard>(`${API}/cards/named`, { params: { [fuzzy ? "fuzzy" : "exact"]: name }, ttl: config.ttlScryfall });
-  return remember(card);
+  return remember((await cheapest([card]))[0]);
 }
 
 const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
@@ -184,7 +256,9 @@ export async function fromUrl(raw: string): Promise<CardSummary | null> {
     return named(slug.replace(/-/g, " "), true).catch(() => null);
   }
   if (!path) return null;
-  return remember(await getJson<ScryfallCard>(`${API}${path}`, { ttl: config.ttlScryfall }));
+  // The link names one printing; the card it stands for is looked up by name, like every other card.
+  const linked = await getJson<ScryfallCard>(`${API}${path}`, { ttl: config.ttlScryfall });
+  return cached(linked.name) ?? remember((await cheapest([linked]))[0]);
 }
 
 /**
@@ -207,7 +281,7 @@ export async function collection(names: Iterable<string>): Promise<{ found: Reco
       body: { identifiers: chunk.map((n) => ({ name: n })) },
     });
     const byName = new Map<string, ScryfallCard>();
-    for (const card of resp.data ?? []) {
+    for (const card of await cheapest(resp.data ?? [])) {
       remember(card);
       byName.set(card.name.toLowerCase(), card);
       for (const f of card.card_faces ?? []) if (f.name && !byName.has(f.name.toLowerCase())) byName.set(f.name.toLowerCase(), card);
@@ -254,24 +328,48 @@ export async function byIds(ids: Iterable<string>): Promise<Record<string, CardS
   return out;
 }
 
-/** Full Scryfall search syntax (https://scryfall.com/docs/syntax), ordered by EDHREC rank by default. */
+/**
+ * Full Scryfall search syntax (https://scryfall.com/docs/syntax), ordered by EDHREC rank by default. Each card is its
+ * cheapest printing unless the query picks printings itself (`prefer:` or a `unique` other than "cards").
+ */
 export async function search(query: string, limit = 175, order = "edhrec", unique = "cards"): Promise<CardSummary[]> {
-  const out: CardSummary[] = [];
-  let url: string | null = `${API}/cards/search`;
-  let params: Record<string, string> | undefined = { q: query, order, unique };
-  while (url && out.length < limit) {
-    let page: { data?: ScryfallCard[]; has_more?: boolean; next_page?: string };
-    try {
-      page = await getJson(url, { params, ttl: config.ttlScryfall });
-    } catch (e) {
-      if (e instanceof HttpError && e.status === 404) return out; // no results
-      throw e;
-    }
-    for (const card of page.data ?? []) out.push(remember(card));
-    url = page.has_more ? (page.next_page ?? null) : null;
-    params = undefined; // next_page already carries the query string
-  }
-  return out.slice(0, limit);
+  const picksPrintings = unique !== "cards" || /\bprefer:/i.test(query);
+  const cards = await searchCards(picksPrintings ? query : `${query} ${CHEAPEST}`, { limit, order, unique });
+  return cards.map(picksPrintings ? summarize : remember);
+}
+
+/** One printing of a card, as the printing picker lists it. */
+export interface Printing {
+  scryfall_id: string;
+  set: string;
+  set_name: string;
+  collector_number: string;
+  released_at: string | null;
+  /** Nonfoil price, else foil, else etched; null when Scryfall has no price. */
+  usd: number | null;
+  /** "nonfoil", "foil", "etched". */
+  finishes: string[];
+  image: string | null;
+}
+
+/** Paper printings of a card (exact name), cheapest first and unpriced last; the newest 350 for cards with more. */
+export async function printings(name: string): Promise<Printing[]> {
+  if (name.includes('"')) return [];
+  const cards = await searchCards(`!"${name}" game:paper -is:oversized`, { limit: 350, order: "released", dir: "desc", unique: "prints" });
+  return cards
+    .filter((c) => c.id && c.name.toLowerCase() === name.toLowerCase())
+    .map((c) => ({
+      scryfall_id: c.id!, set: c.set ?? "", set_name: c.set_name ?? "", collector_number: c.collector_number ?? "", released_at: c.released_at ?? null,
+      usd: printingPrice(c), finishes: c.finishes ?? [], image: images(c).small,
+    }))
+    .sort((a, b) => (a.usd ?? Infinity) - (b.usd ?? Infinity));
+}
+
+/** `card` shown as another of its printings: that printing's id, art, set, rarity and price; the rules text and legality stay the card's. */
+export function withPrinting(card: CardSummary, printing: CardSummary): CardSummary {
+  if (printing.oracle_id !== card.oracle_id) return card;
+  const { scryfall_id, images, usd, released_at, set, set_name, collector_number, rarity, scryfall_uri } = printing;
+  return { ...card, scryfall_id, images, usd, released_at, set, set_name, collector_number, rarity, scryfall_uri };
 }
 
 export async function autocomplete(partial: string): Promise<string[]> {
