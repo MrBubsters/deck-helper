@@ -29,12 +29,7 @@ export interface RecommendResult {
   edhrec_themes?: ThemeLink[];
 }
 
-export const BOARDS: Board[] = ["mainboard", "maybeboard", "sideboard"];
-
-// UI constants mirrored from core (importing core values would pull server code into the browser bundle).
-// server/test checks they still match core.
-export const ROLES = ["ramp", "draw", "removal", "counterspell", "wipe", "tutor", "protection", "recursion", "tokens", "sac_outlet"] as const;
-export type Role = (typeof ROLES)[number];
-export const ROLE_TARGETS: Record<string, [number, number]> = { land: [35, 38], ramp: [10, 12], draw: [10, 12], removal: [8, 12], wipe: [2, 4] };
+// Constants and card rules the UI shares with the server come from "@deck-helper/core/shared" (it has no runtime
+// imports, so it is safe to bundle); the rest of core stays type-only here.
 export type TokensResult = Awaited<ReturnType<typeof service.deckTokens>>;
 export type DeckToken = TokensResult["tokens"][number];

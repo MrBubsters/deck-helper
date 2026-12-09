@@ -9,33 +9,12 @@ import type { Deck } from "./deck.ts";
 import type { CardSummary } from "./scryfall.ts";
 import { collection } from "./scryfall.ts";
 import { copyLimit, formatRules } from "./formats.ts";
+import { ROLE_PATTERNS, primaryType } from "./shared.ts";
 
-export const ROLE_PATTERNS: Record<string, string[]> = {
-  ramp: [
-    String.raw`add \{`, "add (one|two|three) mana", String.raw`search your library for (a|up to \w+) .*land.* onto the battlefield`,
-    String.raw`put (a|up to \w+) .*land cards? .*onto the battlefield`, String.raw`create (a|\w+) treasure`,
-    "you may play an additional land",
-  ],
-  draw: [String.raw`draw (a|two|three|four|x|that many) cards?`, "draws? cards? equal", "investigate", "exile the top .* you may play", "connive"],
-  removal: [
-    "destroy target", "exile target (?!.*from (a|your) graveyard)", String.raw`deals? .* damage to (any target|target creature|target planeswalker)`,
-    String.raw`target (creature|permanent) gets -\d+/-\d+`, "return target (nonland )?(creature|permanent).* to its owner's hand",
-    "fights? target", "target player sacrifices", "each opponent sacrifices",
-  ],
-  counterspell: ["counter target"],
-  wipe: ["destroy all", "exile all", "all creatures get -", "each creature deals? .*damage to itself",
-    String.raw`deals? \d+ damage to each creature`, "return all (nonland )?(creatures|permanents)"],
-  tutor: [String.raw`search your library for (a|an|up to \w+) (?!basic)(?!.*\bland\b)`],
-  protection: ["(gains?|have|has) (hexproof|indestructible|shroud|protection)", "phases? out"],
-  recursion: ["return .* from your graveyard to (your hand|the battlefield)", "from your graveyard onto the battlefield"],
-  tokens: ["create .* tokens?"],
-  sac_outlet: [String.raw`sacrifice (a|another) (creature|permanent|artifact)\s*:`],
-};
-export const ROLES = Object.keys(ROLE_PATTERNS);
+// Defined in shared.ts (no runtime imports, so the web UI can bundle them); exported here as before.
+export { ROLE_PATTERNS, ROLES, TARGETS, primaryType } from "./shared.ts";
+
 const COMPILED: Array<[string, RegExp[]]> = Object.entries(ROLE_PATTERNS).map(([r, ps]) => [r, ps.map((p) => new RegExp(p, "i"))]);
-
-/** Rough Commander targets for a typical 99 (other formats: formats.ts). Agents should adjust to the deck's plan. */
-export const TARGETS: Record<string, [number, number]> = { land: [35, 38], ramp: [10, 12], draw: [10, 12], removal: [8, 12], wipe: [2, 4] };
 
 type CardLike = Pick<CardSummary, "type_line" | "oracle_text">;
 
@@ -49,12 +28,6 @@ export function roles(card: CardLike): string[] {
   }
   for (const [role, pats] of COMPILED) if (pats.some((p) => p.test(text))) out.push(role);
   return out;
-}
-
-const TYPE_ORDER = ["Land", "Creature", "Planeswalker", "Battle", "Instant", "Sorcery", "Artifact", "Enchantment"];
-export function primaryType(card: Pick<CardSummary, "type_line">): string {
-  const tl = (card.type_line ?? "").split("//")[0];
-  return TYPE_ORDER.find((t) => tl.includes(t)) ?? "Other";
 }
 
 export interface Analysis {

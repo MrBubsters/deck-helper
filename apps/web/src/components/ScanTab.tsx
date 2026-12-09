@@ -1,24 +1,18 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import { api, type CompareResult, type ScanResult } from "../api";
-import { Icon } from "../brand";
+import { useEffect, useMemo, useState } from "react";
+import { nameKey } from "@deck-helper/core/shared";
+import { api, type CompareResult } from "../api";
+import { usePhotoScans } from "../photoScans";
 import type { Board, Card, Deck } from "../types";
 import type { DeckOps } from "./DeckView";
 import CardNameInput from "./CardNameInput";
 import CardTile from "./CardTile";
+import PhotoScanControls from "./PhotoScanControls";
+import PhotoStrip from "./PhotoStrip";
 import { useToast } from "./Toast";
-import { photoDataUrl as toDataUrl } from "../util";
 
 const SYNC_REASON = "synced with physical deck (photo scan)";
 
 type Mode = "add" | "check";
-
-interface Photo {
-  id: number;
-  url: string;
-  status: "reading" | "done" | "error";
-  error?: string;
-  result?: ScanResult;
-}
 
 interface Seen {
   name: string;
@@ -27,12 +21,14 @@ interface Seen {
   card?: Card;
 }
 
-const key = (n: string) => n.split(" // ")[0].trim().toLowerCase();
+/** The match key core uses when comparing a list with the physical deck. */
+const key = nameKey;
 
 export default function ScanTab({ deck, ops, agentAvailable }: { deck: Deck; ops: DeckOps; agentAvailable: boolean }) {
   const toast = useToast();
   const [mode, setMode] = useState<Mode>("add");
-  const [photos, setPhotos] = useState<Photo[]>([]);
+  const scans = usePhotoScans();
+  const { photos, reading } = scans;
   /** Quantities the user corrected by hand (0 = dropped), by card name. */
   const [edits, setEdits] = useState<Record<string, number>>({});
   /** Cards typed in by hand (for ones the photo missed or misread). */
@@ -42,30 +38,6 @@ export default function ScanTab({ deck, ops, agentAvailable }: { deck: Deck; ops
   const [skipOwned, setSkipOwned] = useState(true);
   const [busy, setBusy] = useState(false);
   const [compare, setCompare] = useState<CompareResult | null>(null);
-  const nextId = useRef(1);
-  const cameraInput = useRef<HTMLInputElement>(null);
-  const fileInput = useRef<HTMLInputElement>(null);
-
-  // Object URLs for the thumbnails are released when the tab goes away.
-  const urls = useRef<string[]>([]);
-  useEffect(() => () => urls.current.forEach((u) => URL.revokeObjectURL(u)), []);
-
-  const reading = photos.some((p) => p.status === "reading");
-
-  const addFiles = (files: FileList | null) => {
-    for (const file of Array.from(files ?? [])) {
-      const id = nextId.current++;
-      const url = URL.createObjectURL(file);
-      urls.current.push(url);
-      setPhotos((ps) => [...ps, { id, url, status: "reading" }]);
-      const settle = (patch: Partial<Photo>) => setPhotos((ps) => ps.map((p) => (p.id === id ? { ...p, ...patch } : p)));
-      toDataUrl(file)
-        .catch(() => { throw new Error("This image could not be opened. Use a JPEG or PNG photo."); })
-        .then((image) => api.scan(image))
-        .then((result) => settle({ status: "done", result }))
-        .catch((e: Error) => settle({ status: "error", error: e.message }));
-    }
-  };
 
   /** Everything seen so far: all photos added up, plus hand-typed cards, with the user's corrections applied. */
   const seen = useMemo<Seen[]>(() => {
@@ -114,7 +86,7 @@ export default function ScanTab({ deck, ops, agentAvailable }: { deck: Deck; ops
   };
 
   const reset = () => {
-    setPhotos([]);
+    scans.reset();
     setEdits({});
     setManual({});
     setCompare(null);
@@ -179,13 +151,7 @@ export default function ScanTab({ deck, ops, agentAvailable }: { deck: Deck; ops
           <button className={mode === "add" ? "active" : ""} onClick={() => setMode("add")}>Add cards from photos</button>
           <button className={mode === "check" ? "active" : ""} onClick={() => setMode("check")}>Check physical deck</button>
         </div>
-        <div className="row gap wrap">
-          <button className="btn primary" onClick={() => cameraInput.current?.click()}><Icon name="scan" size={15} /> Take photo</button>
-          <button className="btn" onClick={() => fileInput.current?.click()}><Icon name="publish" size={15} /> Upload images</button>
-          {photos.length > 0 && <button className="btn ghost" onClick={reset} disabled={reading || busy}>Start over</button>}
-        </div>
-        <input ref={cameraInput} type="file" accept="image/*" capture="environment" hidden onChange={(e) => { addFiles(e.target.files); e.target.value = ""; }} />
-        <input ref={fileInput} type="file" accept="image/*" multiple hidden onChange={(e) => { addFiles(e.target.files); e.target.value = ""; }} />
+        <PhotoScanControls scans={scans} onReset={reset} isBusy={busy} />
       </div>
 
       <p className="scan-help muted">
@@ -194,29 +160,8 @@ export default function ScanTab({ deck, ops, agentAvailable }: { deck: Deck; ops
           : "Photograph the whole physical deck, a batch of cards per photo (around 20 reads best). Each photo adds to the count, which is then compared with this list's commander and mainboard."}
       </p>
 
-      {!agentAvailable && (
-        <div className="banner warn">
-          Reading photos needs Claude API credentials, and the server has none. Set ANTHROPIC_API_KEY in the server's environment or its .env file, then restart it.
-        </div>
-      )}
+      <PhotoStrip scans={scans} isAgentAvailable={agentAvailable} onRemove={scans.removePhoto} />
 
-      {photos.length > 0 && (
-        <div className="scan-photos">
-          {photos.map((p) => (
-            <div key={p.id} className={`scan-photo ${p.status}`} title={p.error}>
-              <img src={p.url} alt="" />
-              <span className="scan-photo-status">
-                {p.status === "reading" ? "Reading…" : p.status === "error" ? "Failed" : `${p.result!.cards.reduce((n, c) => n + c.qty, 0)} cards`}
-              </span>
-              <button title="Remove this photo and its cards" aria-label="Remove photo" onClick={() => setPhotos((ps) => ps.filter((x) => x.id !== p.id))}>×</button>
-            </div>
-          ))}
-        </div>
-      )}
-
-      {photos.filter((p) => p.status === "error").map((p) => (
-        <div key={p.id} className="banner warn">A photo could not be read: {p.error}</div>
-      ))}
       {notFound.length > 0 && (
         <div className="banner warn">
           Read but not recognised on Scryfall: {notFound.map((n) => (n.qty > 1 ? `${n.read_as} ×${n.qty}` : n.read_as)).join(", ")}. Type the right name below to include it.

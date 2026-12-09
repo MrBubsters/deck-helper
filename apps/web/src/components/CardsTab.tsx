@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { api } from "../api";
 import { ManaCost } from "../brand";
 import type { Board, Card, Deck } from "../types";
-import { browserFontPx } from "../util";
+import { browserFontPx, money } from "../util";
 import { GROUP_BY, GROUP_LABEL, SORT_BY, SORT_LABEL, groupCards, type Group, type GroupBy, type SortBy } from "../cardGroups";
 import type { DeckOps } from "./DeckView";
 import CardTile from "./CardTile";
@@ -12,7 +12,7 @@ import QtyStepper from "./QtyStepper";
 import SearchPanel from "./SearchPanel";
 import TextColumns from "./TextColumns";
 import { useToast } from "./Toast";
-import { acceptsDrag, blockDropZone, dragSource, externalText, externalUrls, readDrag } from "../dnd";
+import { acceptsDrag, blockDropZone, dragSource, droppedCard, useStrayDropGuard } from "../dnd";
 import { ScaleControl, useStoredChoice, useViewScale, type View } from "./viewScale";
 
 /** Legendary creatures, Backgrounds, and anything whose text says it can be your commander. */
@@ -83,20 +83,8 @@ export default function CardsTab({ deck, ops, focus }: { deck: Deck; ops: DeckOp
     return () => { window.removeEventListener("dragstart", start); window.removeEventListener("dragend", end); window.removeEventListener("drop", end); };
   }, []);
 
-  // A drop that misses every board must never navigate the page to the dropped image/link; treat it as "add to mainboard".
-  useEffect(() => {
-    const over = (e: DragEvent) => {
-      if (Array.from(e.dataTransfer?.types ?? []).some((t) => t === "text/uri-list" || t === "text/html" || t === "text/plain")) e.preventDefault();
-    };
-    const drop = (e: DragEvent) => {
-      if (e.defaultPrevented) return;
-      e.preventDefault();
-      toast.error("Drop onto a board (Mainboard, Maybeboard or Sideboard) to add a card.");
-    };
-    window.addEventListener("dragover", over);
-    window.addEventListener("drop", drop);
-    return () => { window.removeEventListener("dragover", over); window.removeEventListener("drop", drop); };
-  }, [toast]);
+  // A drop that misses every board must never navigate the page to the dropped image/link.
+  useStrayDropGuard("Drop onto a board (Mainboard, Maybeboard or Sideboard) to add a card.");
 
   /** Drop zone props for a board: dragged cards are added (from search) or moved (from another board). */
   const dropZone = (board: Board) => ({
@@ -111,20 +99,12 @@ export default function CardsTab({ deck, ops, focus }: { deck: Deck; ops: DeckOp
     },
     onDrop: async (e: React.DragEvent) => {
       e.preventDefault(); // stops the browser navigating to a dropped image/link
-      const p = readDrag(e);
       setOverBoard(null);
       setDragging(false);
-      if (!p) {
-        // Dragged in from another tab (e.g. a card image on scryfall.com).
-        const urls = externalUrls(e);
-        const text = externalText(e);
-        const card = urls.length ? await api.resolveDrop(urls).catch(() => null) : null;
-        if (card) ops.add([card.name], board, "added by dragging from Scryfall");
-        else if (text) ops.add([text], board, "added by dragging text into the web editor");
-        else toast.error("That doesn't look like a Scryfall or EDHREC card image or link.");
-        return;
-      }
-      if (p.from === "search") ops.add([p.name], board, "added from search in web editor");
+      const p = await droppedCard(e); // our own card, or a card image/link/text dragged in from another tab
+      if (!p) return void toast.error("That doesn't look like a Scryfall or EDHREC card image or link.");
+      if (p.from === "external") ops.add([p.name], board, p.resolved ? "added by dragging from Scryfall" : "added by dragging text into the web editor");
+      else if (p.from === "search") ops.add([p.name], board, "added from search in web editor");
       else if (p.from !== "commanders" && p.from !== board) ops.move([p.name], p.from, board, "moved by drag and drop");
     },
   });
@@ -236,7 +216,7 @@ export default function CardsTab({ deck, ops, focus }: { deck: Deck; ops: DeckOp
                   <td className="name">{e.name}{e.also && <span className="mdfc-tag" title={`Double-faced: also listed under ${e.also}`}>MDFC</span>}</td>
                   <td className="cost"><ManaCost cost={e.card?.mana_cost} size={13 * effScale} /></td>
                   <td className="muted">{e.card?.type_line}</td>
-                  <td className="muted right">{e.card?.usd != null ? `$${e.card.usd.toFixed(2)}` : ""}</td>
+                  <td className="muted right">{e.card?.usd != null ? money(e.card.usd) : ""}</td>
                   <td className="row-actions">{moveAction(e.name, board)}</td>
                 </tr>
               ))}
