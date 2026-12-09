@@ -116,7 +116,7 @@ export default function AgentPanel({ deck, ops, request, onClose }: Props) {
             patchLast((t) => ({ ...t, error: ev.message }));
             break;
           case "done":
-            patchLast((t) => ({ ...t, model: ev.model }));
+            patchLast((t) => ({ ...t, model: ev.model ?? undefined })); // null: the server could not tell which model answered
             break;
         }
       }, deck.slug);

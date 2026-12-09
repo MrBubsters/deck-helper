@@ -72,6 +72,24 @@ export const autocomplete = (partial: string) => scryfall.autocomplete(partial);
 // ---------------- decks ----------------
 
 /**
+ * The art for a deck's cover when it has no linked or uploaded image: the chosen card's art, else a commander's,
+ * else the most-played nonland card's in `mainboard`. The deck list and the deck header both use this.
+ */
+function deckArt(
+  d: { commanders: string[]; cover?: Cover | null; boards: { mainboard: Record<string, number> } },
+  found: Record<string, scryfall.CardSummary>,
+): string | null {
+  const chosen = d.cover && "card" in d.cover ? found[d.cover.card]?.images.art_crop : null;
+  const commander = d.commanders.map((c) => found[c]?.images.art_crop).find(Boolean);
+  const mostPlayed = Object.entries(d.boards.mainboard)
+    .filter(([n]) => found[n] && analysis.primaryType(found[n]) !== "Land")
+    .sort((a, b) => b[1] - a[1])
+    .map(([n]) => found[n].images.art_crop)
+    .find(Boolean);
+  return chosen || commander || mostPlayed || null;
+}
+
+/**
  * All decks for the deck picker (card data from the cache): art, colors and format size. Commander formats use the
  * commanders' art and color identity; other formats use their most-played nonland card's art and the main deck's colors.
  */
@@ -88,24 +106,14 @@ export async function listDecks() {
   } catch {
     // offline: the list still works without art or colors
   }
-  return decks.map(({ d, rules, mainboard }) => {
-    const art = rules.commander
-      ? d.commanders.map((c) => found[c]?.images.art_crop).find(Boolean)
-      : Object.entries(mainboard)
-          .filter(([n]) => found[n] && analysis.primaryType(found[n]) !== "Land")
-          .sort((a, b) => b[1] - a[1])
-          .map(([n]) => found[n].images.art_crop)
-          .find(Boolean);
-    const coverCard = d.cover && "card" in d.cover ? found[d.cover.card]?.images.art_crop : null;
-    return {
-      ...d,
-      format_label: rules.label,
-      deck_size: rules.size,
-      /** Default or chosen-card art; the UI shows `cover` url/upload instead when set. */
-      commander_art: coverCard ?? art ?? null,
-      color_identity: analysis.deckColors({ format: d.format, commanders: d.commanders, boards: { mainboard } }, found),
-    };
-  });
+  return decks.map(({ d, rules, mainboard }) => ({
+    ...d,
+    format_label: rules.label,
+    deck_size: rules.size,
+    /** Default or chosen-card art; the UI shows `cover` url/upload instead when set. */
+    commander_art: deckArt({ ...d, boards: { mainboard } }, found),
+    color_identity: analysis.deckColors({ format: d.format, commanders: d.commanders, boards: { mainboard } }, found),
+  }));
 }
 
 /** A deck as the API returns it: the deck file without the sync snapshot, plus slug/count and optional card data. */
@@ -116,6 +124,12 @@ export type DeckView = Omit<DeckFile, "remote"> & {
   card_count: number;
   cards?: Record<string, scryfall.CardSummary>;
   not_found?: string[];
+  /** With cards: default or chosen-card cover art (as in the deck list); the UI shows `cover` url/upload instead when set. */
+  commander_art?: string | null;
+  /** With cards: the deck's colors in WUBRG order (as in the deck list). */
+  color_identity?: string;
+  /** With cards: commanders plus main deck, in USD (the same figure as analyze's est_price_usd). */
+  price_usd?: number;
 };
 
 export async function getDeck(ref: string, opts: { with_cards?: boolean; history?: number } = {}): Promise<DeckView> {
@@ -127,6 +141,9 @@ export async function getDeck(ref: string, opts: { with_cards?: boolean; history
     const { found, missing } = await scryfall.collection(d.allNames());
     out.cards = found; // keyed by the name as it appears in the boards
     out.not_found = missing;
+    out.commander_art = deckArt(d, found);
+    out.color_identity = analysis.deckColors(d, found);
+    out.price_usd = analysis.deckPrice(d, found);
   }
   return out;
 }

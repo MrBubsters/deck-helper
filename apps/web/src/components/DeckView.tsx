@@ -158,16 +158,10 @@ export default function DeckView({ slug, onChanged, onDeleted, onOpen, onRenamed
   const size = fmt.size.min;
   const legalSize = fmt.size.exact ? deck.card_count === size : deck.card_count >= size;
   const commanderCards = deck.commanders.map((c) => deck.cards?.[c]);
-  // Cover: a linked/uploaded image, a chosen card's art, else the commander's (or the most-played nonland card's) art.
-  const defaultArt = commanderCards[0]?.images?.art_crop
-    || Object.entries(deck.boards.mainboard).filter(([n]) => !(deck.cards?.[n]?.type_line || "").includes("Land")).sort((a, b) => b[1] - a[1]).map(([n]) => deck.cards?.[n]?.images?.art_crop).find(Boolean);
-  const banner = coverImage(deck, deck.cover && "card" in deck.cover ? deck.cards?.[deck.cover.card]?.images?.art_crop || defaultArt : defaultArt);
-  const price =
-    Object.entries(deck.boards.mainboard).reduce((s, [n, q]) => s + (deck.cards?.[n]?.usd || 0) * q, 0) +
-    commanderCards.reduce((s, c) => s + (c?.usd || 0), 0);
-  // Commander formats: the commanders' identity. Others: every color in the main deck (colorless only if none).
-  const ciSet = new Set((fmt.commander ? deck.commanders : [...deck.commanders, ...Object.keys(deck.boards.mainboard)]).flatMap((n) => deck.cards?.[n]?.color_identity || []));
-  const ci = [..."WUBRG"].filter((x) => ciSet.has(x)).join("");
+  // Art, colors and price come from the server, worked out the same way as in the deck list and the analysis.
+  const banner = coverImage(deck, deck.commander_art);
+  const price = deck.price_usd ?? 0;
+  const ci = deck.color_identity ?? "";
 
   const changeFormat = async (next: string) => {
     if (next === deck.format) return;

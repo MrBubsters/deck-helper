@@ -56,6 +56,15 @@ describe("dh end to end", () => {
     assert.equal(dh(["deck", "export", "krenko-goblins", "--tags"]).out, "Commander\n1 Krenko, Mob Boss #Engine\n\nDeck\n10 Mountain\n1 Skullclamp #Draw\n");
   });
 
+  test("card: one name gives the card, several give the list with unknown names", () => {
+    const one = dh(["card", "Sol Ring"]);
+    assert.equal(one.code, 0, one.err);
+    assert.equal(one.json().name, "Sol Ring");
+    const many = dh(["card", "Sol Ring; Not a card", "Mountain"]).json();
+    assert.deepEqual(many.cards.map((c: { name: string }) => c.name).sort(), ["Mountain", "Sol Ring"]);
+    assert.deepEqual(many.not_found, ["Not a card"]);
+  });
+
   test("import from a file path relative to the caller's directory", () => {
     const file = join(root, "list.txt");
     writeFileSync(file, "1 Sol Ring\n");

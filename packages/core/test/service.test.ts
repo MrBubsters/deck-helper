@@ -139,6 +139,19 @@ describe("deck operations", () => {
     assert.equal(list[0].color_identity, "");
   });
 
+  test("a deck with cards carries the same art, colors and price as the deck list and analysis", async () => {
+    await svc.addCards("svc-test", ["Skullclamp", "Sol Ring"]);
+    const deck = await svc.getDeck("svc-test", { with_cards: true });
+    const [listed] = await svc.listDecks();
+    assert.equal(deck.commander_art, listed.commander_art);
+    assert.equal(deck.color_identity, listed.color_identity);
+    assert.equal(deck.price_usd, (await svc.analyze("svc-test")).est_price_usd);
+    assert.equal(deck.price_usd, 3);
+    await svc.setCover("svc-test", { card: "Skullclamp" });
+    assert.equal((await svc.getDeck("svc-test", { with_cards: true })).commander_art, "art:Skullclamp");
+    assert.equal((await svc.getDeck("svc-test")).price_usd, undefined); // card-derived values come only with cards
+  });
+
   test("deck oracle lines", async () => {
     await svc.addCards("svc-test", ["Skullclamp"]);
     const o = await svc.deckOracle("svc-test");
@@ -247,7 +260,7 @@ describe("analysis + scoring", () => {
     assert.ok(a.issues.some((i) => i.startsWith("Deck has 14 cards")));
     assert.deepEqual(a.role_cards?.draw, ["Skullclamp"]);
     assert.equal(a.role_gaps.land, "10 (want 35-38)");
-    assert.equal(a.est_price_usd, 13);
+    assert.equal(a.est_price_usd, 14); // the commander counts too, as in the deck header (13 cards in the 99 + Krenko, $1 each)
   });
 
   test("formats: aliases and copy limits", () => {
