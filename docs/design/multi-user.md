@@ -217,6 +217,9 @@ These run as the `deckhelper` user, like the CLI example in the deploy guide. Th
   member's code.)
 - **The session cookie is `__Host-deck-helper.session_token`,** not better-auth's default `__Secure-` name.
 - **Total email cap:** 80 login emails a day, everyone together (`DECKHELPER_MAIL_DAILY_LIMIT`).
+- **Still no per-user agent limit, on purpose.** The security review pointed out that one member can use up the shared
+  monthly budget. The owner kept it that way (2026-12-10): the Anthropic spend limit is the only cap, and the owner raises
+  it if it's reached. `dh-web usage` shows who spent what.
 - **better-auth's HTTP endpoints aren't mounted.** The server-rendered login pages call it directly, so its other
   endpoints (password reset, change email, update user and so on) can't be reached. Its own rate limiter only applies
   to those endpoints, so the limits are deck-helper's (per client, per email, wrong codes overall), kept in memory:
