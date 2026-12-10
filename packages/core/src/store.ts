@@ -151,6 +151,45 @@ export class FileDeckStore implements DeckStore {
   }
 }
 
+// ---------------- moving decks between stores ----------------
+
+export interface TransferResult {
+  copied: string[];
+  /** Already in the target store (kept as they were, unless overwrite). */
+  skipped: string[];
+  /** Couldn't be read or written; the reason is given. */
+  failed: { slug: string; error: string }[];
+}
+
+/**
+ * Copies every deck, with its uploaded cover, from one store to another: files into the database for a user, or a
+ * user's decks out to files. Slugs, history, blocks and notes come across unchanged. A deck the target already has
+ * is skipped unless overwrite is set, so running it twice is safe.
+ */
+export function transferDecks(from: DeckStore, to: DeckStore, options: { overwrite?: boolean } = {}): TransferResult {
+  const result: TransferResult = { copied: [], skipped: [], failed: [] };
+  for (const { slug } of from.list()) {
+    try {
+      if (to.exists(slug) && !options.overwrite) {
+        result.skipped.push(slug);
+        continue;
+      }
+      const deck = from.load(slug);
+      if (deck.slug !== slug) throw new Error(`loading '${slug}' found '${deck.slug}' instead`);
+      if (deck.cover && "upload" in deck.cover) {
+        const bytes = /^[\w.-]+$/.test(deck.cover.upload) ? from.readCover(deck.cover.upload) : null;
+        if (bytes) to.writeCover(deck.cover.upload, bytes);
+        else deck.cover = null; // the image is missing: fall back to the default cover rather than a broken one
+      }
+      to.save(deck);
+      result.copied.push(slug);
+    } catch (error) {
+      result.failed.push({ slug, error: (error as Error).message });
+    }
+  }
+  return result;
+}
+
 // ---------------- the current store ----------------
 
 const requestStore = new AsyncLocalStorage<DeckStore>();

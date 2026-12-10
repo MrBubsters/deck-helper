@@ -122,8 +122,8 @@ The Resend key is a second secret. Whoever holds it can send email as your domai
   spending it.
 - **Safeguards that aren't budgets:** one running agent conversation per user at a time, and agent sessions tied to
   the user who opened them. Today a session ID is all you need; afterwards another user's session ID is a 404.
-- **Open question:** should members be limited to Sonnet and Haiku? Opus costs more per token and could use up the
-  shared $20 faster.
+- **Models:** every user can pick any of the three models (decided). Opus costs more per token, so heavy Opus use
+  reaches the shared $20 sooner; `dh-web usage` shows it.
 
 ### What else changes per user
 
@@ -154,7 +154,7 @@ These run as the `deckhelper` user, like the CLI example in the deploy guide. Th
 ## Migration
 
 1. Deploy, then create your own account: `dh-web users add you@example.com --admin`.
-2. `dh-web import-decks <your 18 deck files> --owner you@example.com`. Each deck keeps its slug, history, blocks, notes
+2. `dh-web import-decks <your deck folder> --owner you@example.com` (17 decks and the `covers/` folder today). Each deck keeps its slug, history, blocks, notes
    and cover. The command prints a count, and refuses to overwrite a deck that's already there.
 3. Check them in the browser, then keep the JSON files as a backup.
 
@@ -196,9 +196,11 @@ These run as the `deckhelper` user, like the CLI example in the deploy guide. Th
 ## Answers from the owner
 
 1. **Email provider:** a free option: Resend's free tier.
-2. **Models for members:** to be confirmed (see the conversation): Opus allowed or Opus only.
+2. **Models for members:** every user can pick any of the three models (no restriction), as the agent panel does today.
 3. **Invitation email:** no. The owner tells people when they've been added.
 
 ## Progress
 
 - [x] Step 1: deck storage behind `DeckStore` (`packages/core/src/store.ts`), no change in behaviour.
+- [x] Step 2: `SqliteDeckStore` (`packages/core/src/sqliteStore.ts`) and `transferDecks`. Checked by importing a copy
+      of the owner's 17 decks into a test database and exporting them again: all 17 come back byte for byte identical.
