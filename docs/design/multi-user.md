@@ -1,6 +1,6 @@
 # Design: invite-only accounts for deck-helper
 
-Status: **proposal, for review before implementation**. Branch `feat/web-auth` (PR #43, which this extends).
+Status: **implemented** (see Progress and "Where the build differs" at the end). Branch `feat/web-auth` (PR #43, which this extends).
 
 ## Goal
 
@@ -204,3 +204,23 @@ These run as the `deckhelper` user, like the CLI example in the deploy guide. Th
 - [x] Step 1: deck storage behind `DeckStore` (`packages/core/src/store.ts`), no change in behaviour.
 - [x] Step 2: `SqliteDeckStore` (`packages/core/src/sqliteStore.ts`) and `transferDecks`. Checked by importing a copy
       of the owner's 17 decks into a test database and exporting them again: all 17 come back byte for byte identical.
+- [x] Steps 3-6: accounts (`apps/web/server/accounts.ts`, `auth.ts`, `mail.ts`), per-user scoping, agent chat ownership,
+      usage (`usage.ts`), the budget message, the admin commands (`admin.ts`) and the sidebar account display.
+- [x] Step 7: deploy kit and `docs/DEPLOYMENT.md`.
+
+## Where the build differs from this proposal
+
+- **3 tries per code, not 5,** plus a cap of 3 codes per email per 15 minutes: about 9 guesses per 15 minutes per
+  address, from anywhere.
+- **better-auth's HTTP endpoints aren't mounted.** The server-rendered login pages call it directly, so its other
+  endpoints (password reset, change email, update user and so on) can't be reached. Its own rate limiter only applies
+  to those endpoints, so the limits are deck-helper's (per client, per email, overall), kept in memory: a restart
+  clears them.
+- **`deck_cover` is keyed by owner and file name** (not a deck id), and decks by `(owner_id, slug)`. Every query
+  filters on the owner.
+- **`dh-web users remove` refuses while the person has decks**, unless `--delete-decks`. Decks belong to the account
+  id, which a re-added email doesn't get back, so keeping them would orphan them. Export first to keep them.
+- **The `dh` CLI has no database mode yet.** On the server, decks are reached through the web app (and its agent),
+  or exported and imported with `dh-web export-decks` / `import-decks`.
+- **Usage is recorded per API call** with a cost estimated at that moment from list prices (Haiku 5.5's long-prompt
+  tier is priced per call), and photo scans count too.

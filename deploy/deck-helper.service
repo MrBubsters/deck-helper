@@ -3,10 +3,11 @@
 # Install:  sudo cp deploy/deck-helper.service /etc/systemd/system/
 #           sudo systemctl daemon-reload && sudo systemctl enable --now deck-helper
 #
-# The service runs as the unprivileged `deckhelper` user. It can write only its decks (/var/lib/deck-helper)
-# and cache (/var/cache/deck-helper). It listens only on 127.0.0.1, so the reverse proxy is the only way in.
-# Secrets (the API key and the password hash) are in /etc/deck-helper/deck-helper.env, which is root-only:
-# systemd reads it before dropping privileges, so the service user cannot read the file itself.
+# The service runs as the unprivileged `deckhelper` user. It can write only its database (/var/lib/deck-helper:
+# accounts, sessions, everyone's decks, agent usage) and cache (/var/cache/deck-helper). It listens only on
+# 127.0.0.1, so the reverse proxy is the only way in. Secrets (the Anthropic and Resend keys, the session-signing
+# secret) are in /etc/deck-helper/deck-helper.env, which is root-only: systemd reads it before dropping
+# privileges, so the service user cannot read the file itself.
 
 [Unit]
 Description=deck-helper web app
@@ -21,13 +22,12 @@ WorkingDirectory=/opt/deck-helper
 EnvironmentFile=/etc/deck-helper/deck-helper.env
 Environment=NODE_ENV=production
 Environment=HOME=/var/lib/deck-helper
-Environment=DECKHELPER_DECKS_DIR=/var/lib/deck-helper/decks
 Environment=DECKHELPER_CACHE_DIR=/var/cache/deck-helper
 # The app also reads <config dir>/.env. Point it at a path the service can't write (or even see), so code that
 # broke in once can't plant settings there, such as ANTHROPIC_BASE_URL to capture a rotated key.
 Environment=DECKHELPER_CONFIG_DIR=/etc/deck-helper/no-config
-# Login sessions (token digests only) survive restarts here.
-Environment=DECKHELPER_SESSIONS_FILE=/var/lib/deck-helper/sessions.json
+# Accounts, sessions, decks and agent usage. Setting it turns on accounts (invite-only email-code login).
+Environment=DECKHELPER_DATABASE=/var/lib/deck-helper/deck-helper.db
 # Change /usr/bin/node if `command -v node` says otherwise. It must not be under /home (ProtectHome below).
 ExecStart=/usr/bin/node /opt/deck-helper/apps/web/server/main.ts --host 127.0.0.1 --port 8787 --no-browser --require-auth --trust-proxy
 Restart=on-failure

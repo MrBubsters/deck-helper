@@ -1,8 +1,10 @@
 # Deploying deck-helper as a public website
 
 This guide moves deck-helper and your decks from your computer to a Linux server and puts them at an HTTPS
-address you can open from anywhere. Only you can log in. The Anthropic API key stays on the server, out of
-reach of the browser, of anyone without your password, and of the other programs on the machine.
+address you and the people you invite can open from anywhere. Everyone logs in with a code emailed to an address
+you have allowlisted, and sees only their own decks. The in-app agent runs on one Anthropic API key, capped at a
+monthly amount you choose. The key stays on the server, out of reach of the browser, of the people using the site,
+and of the other programs on the machine.
 
 It assumes a Debian or Ubuntu server with systemd that you reach over SSH and can `sudo` on, and a domain
 name you control. Commands marked **(laptop)** run on your computer; all others run on the server.
@@ -14,23 +16,25 @@ Each layer works on its own, so one mistake doesn't expose everything.
 
 | Layer | What it does |
 |---|---|
-| **Login** (`apps/web/server/auth.ts`) | Every page and API call needs a session, except the login page. The password is stored only as a scrypt hash. Sessions are random 256-bit tokens sent in an `HttpOnly`, `Secure`, `SameSite=Strict`, `__Host-` cookie, valid for 14 days. The server keeps only their SHA-256 digests (in a 0600 file, so restarts don't log you out); a new password ends every session. |
-| **Brute-force limits** | 5 failed logins per client address (an IPv6 /64 counts as one) per 15 minutes, 100 failures per hour from everyone together. Password checks run one at a time, so a flood of logins can't exhaust memory or CPU. Failures are logged with the client's address. |
-| **Cross-site protection** | Every request that changes something must come from the app's own pages (`Sec-Fetch-Site` and `Origin` checks), so another website can't edit decks through your logged-in browser. |
+| **Invite-only login** (`apps/web/server/accounts.ts`, `auth.ts`) | Every page and API call needs a session, except the login pages. Only emails you add with `dh-web users add` can log in; there is no sign-up. Someone types their email and gets a 6-digit code (stored hashed, valid 10 minutes, 3 tries). An address that isn't allowlisted gets the same page, but no email is sent, so the page never tells anyone who has access. Sessions are [better-auth](https://www.better-auth.com)'s signed cookies (`HttpOnly`, `Secure`, `SameSite=Strict`), checked against the database on every request, valid 14 days. Removing someone ends their sessions at once. |
+| **Guessing limits** | Per client address (an IPv6 /64 counts as one): 10 code requests or checks per 15 minutes. Per email: 3 codes per 15 minutes. Overall: 200 per hour. With 3 tries per code, a guesser gets about 9 tries per 15 minutes at a million possible codes. Failed codes are logged with the address. |
+| **Each user sees only their own decks** | Every request runs against the signed-in user's decks only; every database query is limited to their account. Deck code that runs outside a signed-in request fails instead of falling back to some default. A test drives every API route and every agent tool as one user against another user's deck. Agent chats belong to the user who opened them, and server paths are shown to admins only. |
+| **Cross-site protection** | Every request that changes something must come from the app's own pages (`Sec-Fetch-Site` and `Origin` checks), so another website can't edit decks through a logged-in browser. |
 | **Security headers** | A strict Content-Security-Policy (scripts, styles and API calls only from the site itself), no framing, HSTS, `nosniff`, `noindex`, and `no-store` caching for deck data. |
-| **Startup refuses unsafe setups** | `--require-auth` stops the server if the password hash is missing. Without a hash, the server refuses any address but `127.0.0.1` unless you pass `--no-auth`. |
+| **Startup refuses unsafe setups** | `--require-auth` stops the server unless the database, the session secret, the public address and email are all configured. Without accounts, the server refuses any address but `127.0.0.1` unless you pass `--no-auth`. |
 | **HTTPS reverse proxy** (Caddy or nginx) | The only way in. The app listens on `127.0.0.1:8787`, which the internet can't reach. |
-| **systemd sandbox** (`deploy/deck-helper.service`) | The app runs as an unprivileged `deckhelper` user that can write only its decks, sessions and cache. The rest of the system is read-only; `/home`, `/root`, `/srv`, `/var/www`, `/var/backups`, `/etc/deck-helper` and other users' processes are invisible. There are no Linux capabilities, a system-call filter applies, the cloud metadata address is blocked, and memory is capped. |
-| **Secrets file** | The API key and password hash are in `/etc/deck-helper/deck-helper.env`, readable only by root. systemd reads it before dropping privileges, so even the app's own user can't read the file. Nothing the app can write is read back as configuration, so code that once broke in can't plant settings (such as a different API address) that would capture a rotated key. The key is never sent to the browser: no API route returns it, and the in-app agent has no tool that reads files or the environment. |
-| **Anthropic-side limits** | A dedicated workspace with a monthly spend limit and an expiring key, so a leaked key has bounded value (step 1). |
+| **systemd sandbox** (`deploy/deck-helper.service`) | The app runs as an unprivileged `deckhelper` user that can write only its database and cache. The rest of the system is read-only; `/home`, `/root`, `/srv`, `/var/www`, `/var/backups`, `/etc/deck-helper` and other users' processes are invisible. There are no Linux capabilities, a system-call filter applies, the cloud metadata address is blocked, and memory is capped. |
+| **Secrets file** | The Anthropic key, the Resend key and the session-signing secret are in `/etc/deck-helper/deck-helper.env`, readable only by root. systemd reads it before dropping privileges, so even the app's own user can't read the file. Nothing the app can write is read back as configuration, so code that once broke in can't plant settings (such as a different API address) that would capture a rotated key. The keys are never sent to the browser: no API route returns them, and the in-app agent has no tool that reads files or the environment. |
+| **Anthropic-side limits** | A dedicated workspace with a monthly spend limit and an expiring key (step 1). The spend limit is the shared agent budget: when it's reached, everyone sees "the shared agent budget for this month is used up" until it resets, and deck editing keeps working. |
 
 ## 1. Protect the API key at Anthropic (do this first)
 
-The goal is that a leaked key can't do much damage. In the [Claude Console](https://platform.claude.com):
+The goal is that a leaked key can't do much damage, and that the agent can't spend more than you choose. In the
+[Claude Console](https://platform.claude.com):
 
 1. **Create a workspace just for this app** (Settings → Workspaces → Create), for example `deck-helper`.
 2. **Set a monthly spend limit on it**: [Spend limits](https://platform.claude.com/spending/spend-limits) → Workspace limits →
-   choose `deck-helper` → Set limit. Pick an amount you're willing to lose, such as $20, and add an email
+   choose `deck-helper` → Set limit. This is the **shared budget for everyone's agent use**, for example $20. Add an email
    notification at about half of it.
 3. **Optional: lower its rate limits**: [Rate limits](https://platform.claude.com/spending/rate-limits) → Workspace `deck-helper`.
 4. **Create a key scoped to that workspace only**: [API keys](https://platform.claude.com/keys/api-keys) → Create key, Scope =
@@ -43,7 +47,21 @@ The goal is that a leaked key can't do much damage. In the [Claude Console](http
 
 Keep the key somewhere safe (a password manager) until step 5. Don't paste it into chat, tickets or shell commands.
 
-## 2. Prepare the server
+## 2. Set up email for login codes (Resend)
+
+Login codes go out through [Resend](https://resend.com). Its free plan allows 100 emails a day and 3,000 a month,
+far more than a group of friends logging in every two weeks needs.
+
+1. Create a Resend account and **add a sending domain**. Resend recommends a subdomain, such as `mail.example.com`,
+   so this app's sending reputation is kept apart from your main domain's.
+2. **Add the DNS records Resend shows** (they make your codes pass SPF and DKIM checks instead of landing in spam),
+   then wait for the domain to show as verified.
+3. **Create an API key** with the narrowest permission that can send email, **restricted to that domain**.
+   Whoever has this key can send email as that domain, so treat it like the Anthropic key.
+
+Keep the key for step 5. The sender address will be something like `deck-helper <login@mail.example.com>`.
+
+## 3. Prepare the server
 
 Keep the system patched, and allow SSH by key only:
 
@@ -86,20 +104,18 @@ sudo bash /tmp/nodesource_setup.sh && sudo apt install -y nodejs
 node -v && command -v node               # expect v22.18+ and /usr/bin/node
 ```
 
-## 3. Create the service user and folders
+## 4. Create the service user and folders, get the code and build it
 
 ```bash
 sudo useradd --system --home-dir /var/lib/deck-helper --shell /usr/sbin/nologin deckhelper
-sudo install -d -o deckhelper -g deckhelper -m 0700 /var/lib/deck-helper /var/lib/deck-helper/decks
+sudo install -d -o deckhelper -g deckhelper -m 0700 /var/lib/deck-helper /var/lib/deck-helper/backups
 sudo install -d -o root -g root -m 0700 /etc/deck-helper
 sudo install -d -o "$USER" -g "$USER" -m 0755 /opt/deck-helper
 ```
 
 - `/opt/deck-helper` holds the code. It is owned by **you**, not by `deckhelper`, so a compromised app can't modify its own code.
-- `/var/lib/deck-helper/decks` holds the decks. Only `deckhelper` can read it.
+- `/var/lib/deck-helper` holds the database: accounts, sessions, everyone's decks and agent usage. Only `deckhelper` can read it.
 - `/etc/deck-helper` holds the secrets. Only root can read it.
-
-## 4. Get the code and build it
 
 The repository is private, so give the server a **read-only deploy key**:
 
@@ -126,40 +142,47 @@ cd /opt/deck-helper && npm ci && npm run build
 There must be **no `.env` file in `/opt/deck-helper`**: secrets go only in `/etc/deck-helper` (next step).
 `deploy/update.sh` refuses to run if one appears.
 
-## 5. Set the password and secrets
+## 5. Set the secrets
 
-Generate a long random password and save it in your password manager. That is all you will ever type:
-
-```bash
-openssl rand -base64 24
-```
-
-Hash it. The command asks twice and doesn't echo what you type, and the password never reaches your shell history:
+Create the secrets file, readable only by root, and edit it with `sudoedit` (so the keys don't land in shell history):
 
 ```bash
-node /opt/deck-helper/apps/web/server/main.ts --hash-password
-# prints something like scrypt:17:8:1:Zb3...:Qk9...
-```
-
-Create the secrets file, readable only by root, and edit it with `sudoedit` (so the key doesn't land in shell history either):
-
-```bash
+openssl rand -base64 32                 # the session-signing secret, for the file below
 sudo install -o root -g root -m 0600 /dev/null /etc/deck-helper/deck-helper.env
 sudoedit /etc/deck-helper/deck-helper.env
 ```
 
 ```ini
 ANTHROPIC_API_KEY=sk-ant-...the key from step 1...
-DECKHELPER_PASSWORD_HASH=scrypt:17:8:1:...the line printed above...
+RESEND_API_KEY=re_...the key from step 2...
+DECKHELPER_MAIL_FROM=deck-helper <login@mail.example.com>
+DECKHELPER_AUTH_SECRET=...the line openssl printed...
+DECKHELPER_PUBLIC_URL=https://deck.example.com
 DECKHELPER_USER_AGENT=deck-helper/0.3 (personal deckbuilding tool)
 # Optional:
-# DECKHELPER_MODEL=claude-sonnet-5-5
+# DECKHELPER_MODEL=claude-sonnet-5-5     the agent's default model (everyone can pick any of the three)
 # DECKHELPER_SESSION_DAYS=14
 ```
 
 Check: `sudo ls -l /etc/deck-helper/` shows `-rw------- root root`.
 
-## 6. Move your decks
+The server commands below run as the service user against the database. Save typing with an alias in your
+`~/.bashrc` on the server:
+
+```bash
+alias dh-web='sudo -u deckhelper env DECKHELPER_DATABASE=/var/lib/deck-helper/deck-helper.db DECKHELPER_CONFIG_DIR=/etc/deck-helper/no-config node /opt/deck-helper/apps/web/server/main.ts'
+```
+
+They never need the secrets file. (Running them as root instead would leave root-owned database files the service
+can't write.)
+
+## 6. Create your account and move your decks
+
+Allowlist yourself as the admin:
+
+```bash
+dh-web users add you@example.com --admin
+```
 
 **(laptop)** Stop the local web app (and anything else editing decks) so nothing changes mid-copy, then send the decks to
 a staging folder in your server home:
@@ -169,16 +192,18 @@ dh paths                                                    # shows decks_dir; n
 rsync -a ~/.local/share/deck-helper/decks/ server:deck-import/
 ```
 
-On the server, move them into place, owned by the service user, and remove the staging copy:
+On the server, hand the staging copy to the service user, import it into your account, and remove the copies:
 
 ```bash
-sudo rsync -a --chown=deckhelper:deckhelper --chmod=D0700,F0600 ~/deck-import/ /var/lib/deck-helper/decks/
-rm -rf ~/deck-import
-sudo ls /var/lib/deck-helper/decks | wc -l                  # same count as on the laptop (decks + covers/)
+sudo install -d -o deckhelper -g deckhelper -m 0700 /var/lib/deck-helper/import
+sudo rsync -a --chown=deckhelper:deckhelper ~/deck-import/ /var/lib/deck-helper/import/
+dh-web import-decks /var/lib/deck-helper/import --owner you@example.com    # "17 copied, 0 already there, 0 failed"
+sudo rm -rf /var/lib/deck-helper/import ~/deck-import
+dh-web users list                                           # your account, with the right deck count
 ```
 
-This copies everything: each deck's JSON includes its cards, notes, blocks and history; `covers/` holds uploaded cover
-images. The cache (`~/.cache/deck-helper`) doesn't need to move.
+Each deck keeps its slug, cards, notes, blocks, history and uploaded cover. Running the import again skips decks that are
+already there. The cache (`~/.cache/deck-helper`) doesn't need to move.
 
 **(laptop)** Once the site works (step 9), stop using the laptop copy so the two don't drift apart. Rename it and keep it as a
 backup: `mv ~/.local/share/deck-helper/decks ~/.local/share/deck-helper/decks.moved-to-server`.
@@ -192,8 +217,8 @@ sudo systemctl enable --now deck-helper
 journalctl -u deck-helper -n 20 --no-pager
 ```
 
-The log must say `login: required (client address from X-Forwarded-For)`. If it says
-`--require-auth is set but DECKHELPER_PASSWORD_HASH is not`, fix the secrets file and run `sudo systemctl restart deck-helper`.
+The log must say `accounts: on, decks in /var/lib/deck-helper/deck-helper.db (client address from X-Forwarded-For)`.
+If it names a missing setting instead, fix the secrets file and run `sudo systemctl restart deck-helper`.
 If `command -v node` isn't `/usr/bin/node`, change the `ExecStart=` line in the unit to match first.
 
 Check the sandbox: `systemd-analyze security deck-helper` should end with an overall exposure level of about
@@ -239,64 +264,77 @@ curl -sI http://deck.example.com/ | head -2             # redirect to https://
 curl -sI https://deck.example.com/login | grep -iE "content-security-policy|strict-transport|x-frame"
 ```
 
-Then in a browser: open the site, log in, open a deck, make an edit, and log out with the button at the bottom of the
-sidebar. After logging out, refreshing must show the login page again. After five wrong passwords, the next try must
-say "Too many tries" (wait 15 minutes to try again).
+Then in a browser: open the site, type your email, enter the code from your inbox, open a deck, make an edit, and log
+out with the button at the bottom of the sidebar. After logging out, refreshing must show the login page again. Try an
+address you haven't added: the page looks the same, and no email arrives.
 
 ## Everyday use
 
+- **Inviting someone:** `dh-web users add friend@example.com`, then tell them the site's address. They type their email and
+  get a code; their deck list starts empty. `dh-web users list` shows everyone, their deck counts and when they were last seen.
+- **Removing someone:** `dh-web users remove friend@example.com` ends their sessions at once. While they still have decks it
+  refuses and tells you how to save them first (`dh-web export-decks friend@example.com <dir>`); then add `--delete-decks`.
+- **Making someone an admin** (sees server paths in the app): `dh-web users role friend@example.com admin`.
+- **Who is using the agent budget:** `dh-web usage` (this month) or `dh-web usage --month 2026-12`: API calls, tokens and an
+  estimated cost per user. The Console has the exact figure; the workspace spend limit is what stops spending.
 - **Logging in:** sessions last 14 days (`DECKHELPER_SESSION_DAYS`) and survive restarts and updates. To log out
-  every browser at once: `sudo rm /var/lib/deck-helper/sessions.json && sudo systemctl restart deck-helper`.
+  **everyone** at once, put a new `DECKHELPER_AUTH_SECRET` in the secrets file and restart.
 - **Updating:** `cd /opt/deck-helper && ./deploy/update.sh` (fast-forwards to `main`, installs, builds, restarts).
-- **Logs:** `journalctl -u deck-helper -f`. Failed logins show as `deck-helper: failed login from <address>`:
-  `journalctl -u deck-helper | grep "failed login"`.
-- **The `dh` CLI on the server:** run it as the service user so files keep the right owner:
-
-  ```bash
-  cd /opt/deck-helper && sudo -u deckhelper env DECKHELPER_DECKS_DIR=/var/lib/deck-helper/decks DECKHELPER_CACHE_DIR=/var/cache/deck-helper \
-    DECKHELPER_CONFIG_DIR=/etc/deck-helper/no-config node /opt/deck-helper/packages/cli/src/main.ts deck list
-  ```
-
-  The web app's Agent panel uses the same tools as the MCP server, so it covers most agent work. Connecting Claude Code
-  on your laptop to the server's decks (MCP over SSH) would need a passwordless `sudo` rule. It is left out on purpose,
-  to keep the server's attack surface small.
+- **Logs:** `journalctl -u deck-helper -f`. Failed codes show as `deck-helper: failed login code for "<email>" from "<address>"`:
+  `journalctl -u deck-helper | grep "failed login"`. Email delivery problems show as `Resend refused a login email`.
+- **The `dh` CLI and Claude Code's MCP server** work on deck *files*, so on the server they don't see the database. Use the
+  web app's Agent panel, which has the same tools. To work on your decks locally for a while, export them
+  (`dh-web export-decks you@example.com <dir>`), copy them down, and import them back with `--overwrite` when done.
 
 ### Backups
 
-The decks now exist only on the server. Back them up nightly with root's crontab (`sudo crontab -e`), keeping 30 days.
-`umask 077` makes the archives readable by root only, so other users and apps on the server can't read your decks:
+Everything now lives in one database file. Back it up nightly with root's crontab (`sudo crontab -e`), keeping 30 days.
+`dh-web backup` takes a consistent copy even while the app is running (copying the file itself with `cp` or `tar` can
+catch it mid-write), and writes it readable by the service user only:
 
 ```cron
-15 3 * * * umask 077; tar -czf /var/backups/deck-helper-$(date +\%F).tar.gz -C /var/lib/deck-helper decks && find /var/backups -name 'deck-helper-*.tar.gz' -mtime +30 -delete
+15 3 * * * runuser -u deckhelper -- env DECKHELPER_DATABASE=/var/lib/deck-helper/deck-helper.db DECKHELPER_CONFIG_DIR=/etc/deck-helper/no-config node /opt/deck-helper/apps/web/server/main.ts backup /var/lib/deck-helper/backups/deck-helper-$(date +\%F).db && find /var/lib/deck-helper/backups -name 'deck-helper-*.db' -mtime +30 -delete
 ```
 
-Copy one off the server now and then. On the server, hand yourself a copy:
-`sudo install -m 0600 -o "$USER" /var/backups/deck-helper-<date>.tar.gz ~/decks-backup.tar.gz`. Then **(laptop)**
-`scp server:decks-backup.tar.gz . && ssh server rm decks-backup.tar.gz`.
-To restore, stop the service, extract into `/var/lib/deck-helper`, `chown -R deckhelper:deckhelper` it, and start the service.
+The backups sit on the same disk, so copy one off the server now and then. On the server, hand yourself a copy:
+`sudo install -m 0600 -o "$USER" /var/lib/deck-helper/backups/deck-helper-<date>.db ~/deck-helper-backup.db`. Then **(laptop)**
+`scp server:deck-helper-backup.db . && ssh server rm deck-helper-backup.db`. It holds everyone's decks and sessions, so
+keep it as private as the server.
+
+To restore: `sudo systemctl stop deck-helper`, move the current `deck-helper.db` (and any `-wal`/`-shm` files) aside, copy
+the backup to `/var/lib/deck-helper/deck-helper.db`, `sudo chown deckhelper:deckhelper` and `chmod 0600` it, and start the service.
 
 ## If something goes wrong
 
-- **You think the API key leaked:** in the Console, **Disable** the key on the API keys page, create a new one
+- **You think the Anthropic key leaked:** in the Console, **Disable** the key on the API keys page, create a new one
   scoped to the `deck-helper` workspace, put it in `/etc/deck-helper/deck-helper.env` with `sudoedit`, and
   `sudo systemctl restart deck-helper`. Check the workspace's usage page for spending you don't recognize.
-- **You think the password leaked:** pick a new one, run `--hash-password` again, replace `DECKHELPER_PASSWORD_HASH`, and
-  restart. A new password hash ends every session, including any an attacker had.
-- **"Too many tries" locks you out:** wait it out: at most 15 minutes for your address, up to an hour if someone is
-  hammering the login from many addresses. Browsers that are already logged in keep working meanwhile, which is why
-  sessions survive restarts. Restarting the service also clears the counters. If someone keeps it up, see the
-  identity-aware proxies at the end of this guide.
+- **You think the Resend key leaked:** delete it in Resend (someone could send email as your sending domain), create a new
+  one, put it in the secrets file and restart.
+- **You think the session secret leaked:** put a new `DECKHELPER_AUTH_SECRET` in the secrets file and restart. Everyone is
+  logged out and logs in again with a code.
+- **Someone's email account was taken over:** whoever reads their inbox can log in as them. `dh-web users remove` them
+  (export their decks first) until they have their email back.
+- **No login codes arrive:** check `journalctl -u deck-helper | grep -i resend`. Usual causes: the domain isn't verified in
+  Resend, `DECKHELPER_MAIL_FROM` uses a different domain than the verified one, or the free plan's 100 emails a day ran out.
+  Codes also land in spam if the DNS records are missing. People who are already logged in keep working meanwhile.
+- **"Too many tries":** wait it out: at most 15 minutes for one address or one email, up to an hour if someone is
+  hammering the login from many addresses. Browsers that are already logged in keep working meanwhile. Restarting the
+  service also clears the counters.
+- **"The shared agent budget for this month is used up":** the workspace spend limit was reached. Raise it in the Console,
+  or wait for the next month. `dh-web usage` shows who used it.
 - **Login works but every page bounces back to the login page:** the site isn't on HTTPS (the cookie is HTTPS-only), or
   the proxy doesn't pass the `Host` header.
 - **Edits fail with "Cross-site request refused":** the proxy changes the `Host` header. Pass it through unchanged (step 8).
 
 ## What this does and doesn't protect against
 
-It protects against people on the internet who find the site: they can't read or change your decks, can't reach the
-agent, and can't get the API key, whose spending a leak would be capped by in any case. It also protects against
-malicious websites you visit while logged in. If a bug in deck-helper were ever used to run code in it, the sandbox
-keeps that code from modifying deck-helper's own code, writing anywhere but deck-helper's data, reading the secrets
-file or home folders, seeing other processes, gaining privileges, or reaching the cloud metadata service.
+It protects against people on the internet who find the site: they can't log in without an allowlisted inbox, can't read
+or change anyone's decks, can't reach the agent, and can't get the API key, whose spending is capped by the workspace
+limit in any case. People you invite see and change only their own decks. It also protects against malicious websites
+visited while logged in. If a bug in deck-helper were ever used to run code in it, the sandbox keeps that code from
+modifying deck-helper's own code, writing anywhere but deck-helper's data, reading the secrets file or home folders,
+seeing other processes, gaining privileges, or reaching the cloud metadata service.
 
 The sandbox has limits you should know about:
 - **Files:** the system is read-only to deck-helper but still *readable* where normal permissions allow. Keep your other
@@ -304,11 +342,14 @@ The sandbox has limits you should know about:
 - **Network:** deck-helper must reach the internet and accept connections on `127.0.0.1`, so it can also connect to
   other services on this machine. Make sure your databases and admin ports require a password, as they should anyway.
 
+Things the people you invite should know:
+- **You can read their decks.** You run the server and hold the database.
+- **Their email is their login.** Anyone who can read their inbox can log in as them.
+
 It can't protect against:
 - **Someone who gets root on the server**, for example through another app running as root. Root can read any file and
-  any process's memory, including the key. Run your other apps as their own unprivileged users too. The spend limit,
+  any process's memory, including the keys. Run your other apps as their own unprivileged users too. The spend limit,
   key expiration and optional IP allowlist (step 1) cap the damage.
-- **A compromised laptop or browser** (malware, a stolen password manager). Use a strong password manager password.
-- **Someone who learns your password.** For a second factor, put an identity-aware proxy in front of the site, such as
-  Cloudflare Access (with Cloudflare Tunnel, so the server needs no open ports at all) or Tailscale (private access only).
-  The app's own login stays on behind either.
+- **A compromised laptop, browser or email account.** For a second factor, put an identity-aware proxy in front of the
+  site, such as Cloudflare Access (with Cloudflare Tunnel, so the server needs no open ports at all) or Tailscale (private
+  access only). The app's own login stays on behind either.
