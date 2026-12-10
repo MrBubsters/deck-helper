@@ -907,6 +907,18 @@ input.pt-pt.edit { width: 4.2em; outline: none; border-color: var(--accent); use
 .pt-menu button:hover { background: var(--bg-4); }
 .pt-menu button.sep { margin-top: 0.3rem; position: relative; }
 .pt-menu button.sep::before { content: ""; position: absolute; left: 0.4rem; right: 0.4rem; top: -0.17rem; border-top: 1px solid var(--line-2); }
+/* Right-click menu for deck cards (Cards and Blocks tabs); same look as the playtester's menu. */
+.ctx-menu { position: fixed; z-index: 50; min-width: 210px; max-height: calc(100vh - 16px); overflow-y: auto; padding: 0.3rem; background: var(--bg-3); border: 1px solid var(--line-2); border-radius: var(--radius-sm); box-shadow: var(--shadow-2); }
+.ctx-menu > button { display: flex; align-items: center; gap: 0.4rem; width: 100%; padding: 0.42rem 0.65rem; border: 0; border-radius: 6px; background: none; color: var(--text); font: inherit; font-size: 0.84rem; text-align: left; cursor: pointer; }
+.ctx-menu > button:hover, .ctx-menu > button:focus-visible, .ctx-menu > button.open { background: var(--bg-4); outline: none; }
+.ctx-menu > button.danger { color: var(--bad); }
+.ctx-menu > .sep { margin-top: 0.3rem; position: relative; }
+.ctx-menu > .sep::before { content: ""; position: absolute; left: 0.4rem; right: 0.4rem; top: -0.17rem; border-top: 1px solid var(--line-2); }
+.ctx-menu .ctx-check { width: 1em; color: var(--accent-2); }
+.ctx-menu .ctx-label { flex: 1; }
+.ctx-menu .ctx-arrow { color: var(--text-2); }
+.ctx-menu form { padding: 0.25rem 0.3rem; }
+.ctx-menu input { width: 100%; font-size: 0.84rem; }
 @media (max-width: 900px) {
   .pt-table { flex-direction: column; }
   .pt-side { --pt-w: 58px; width: auto; flex-direction: row; overflow: auto hidden; }

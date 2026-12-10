@@ -55,7 +55,7 @@ export interface DeckOps {
   add: (names: string[], board: Board, reason?: string) => Promise<void>;
   remove: (names: string[], board: Board, reason?: string) => Promise<void>;
   move: (names: string[], src: Board, dst: Board, reason?: string) => Promise<void>;
-  setQty: (name: string, qty: number, board: Board) => Promise<void>;
+  setQty: (name: string, qty: number, board: Board, reason?: string) => Promise<void>;
   setCommanders: (names: string[]) => Promise<void>;
   setCover: (cover: { card?: string; url?: string } | null) => Promise<void>;
   refresh: () => Promise<void>;
@@ -66,6 +66,8 @@ export interface DeckOps {
    * there); maybe/sideboard cards move to the mainboard. `fromBlock` (a Shift-drop) also takes it out of that block.
    */
   toBlock: (block: string, name: string, from: DragSource | "external", fromBlock?: string) => Promise<void>;
+  /** Tag a card in the deck with a block (creating the block if it is new), or untag it. */
+  setBlock: (block: string, name: string, on: boolean) => Promise<void>;
 }
 
 export default function DeckView({ slug, onChanged, onDeleted, onOpen, onRenamed }: {
@@ -123,11 +125,12 @@ export default function DeckView({ slug, onChanged, onDeleted, onOpen, onRenamed
     add: (names, board, reason = "added in web editor") => run(api.addCards(slug, names, board, reason)),
     remove: (names, board, reason = "removed in web editor") => run(api.removeCards(slug, names, board, reason)),
     move: (names, src, dst, reason = "moved in web editor") => run(api.moveCards(slug, names, src, dst, reason)),
-    setQty: (name, qty, board) => run(api.setQty(slug, name, qty, board, "quantity changed in web editor")),
+    setQty: (name, qty, board, reason = "quantity changed in web editor") => run(api.setQty(slug, name, qty, board, reason)),
     setCommanders: (names) => run(api.patchDeck(slug, { commanders: names }) as Promise<object>),
     setCover: (cover) => run(api.setCover(slug, cover) as Promise<object>),
     refresh,
     renamed: onRenamed,
+    setBlock: (block, name, on) => run(api.editBlock(slug, on ? { name: block, add: [name] } : { name: block, remove: [name] }) as Promise<object>),
     toBlock: async (block, name, from, fromBlock) => {
       if (!deck) return;
       const same = (k: string) => k.toLowerCase() === name.toLowerCase();
