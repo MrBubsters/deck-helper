@@ -210,12 +210,17 @@ These run as the `deckhelper` user, like the CLI example in the deploy guide. Th
 
 ## Where the build differs from this proposal
 
-- **3 tries per code, not 5,** plus a cap of 3 codes per email per 15 minutes: about 9 guesses per 15 minutes per
-  address, from anywhere.
+- **8-digit codes, 3 tries per code (not 6 digits and 5 tries),** with per-email limits: 3 codes per 15 minutes,
+  10 codes per day, and 10 wrong codes per day before that email's logins pause for up to 24 hours. A successful
+  login clears its wrong-code count. Every limit applies the same to emails without access. (The first build had
+  6 digits and no daily limits; the security review on PR #43 showed that left about a 27% chance a year of guessing one
+  member's code.)
+- **The session cookie is `__Host-deck-helper.session_token`,** not better-auth's default `__Secure-` name.
+- **Total email cap:** 80 login emails a day, everyone together (`DECKHELPER_MAIL_DAILY_LIMIT`).
 - **better-auth's HTTP endpoints aren't mounted.** The server-rendered login pages call it directly, so its other
   endpoints (password reset, change email, update user and so on) can't be reached. Its own rate limiter only applies
-  to those endpoints, so the limits are deck-helper's (per client, per email, overall), kept in memory: a restart
-  clears them.
+  to those endpoints, so the limits are deck-helper's (per client, per email, wrong codes overall), kept in memory:
+  a restart clears them.
 - **`deck_cover` is keyed by owner and file name** (not a deck id), and decks by `(owner_id, slug)`. Every query
   filters on the owner.
 - **`dh-web users remove` refuses while the person has decks**, unless `--delete-decks`. Decks belong to the account

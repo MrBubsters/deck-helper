@@ -131,6 +131,7 @@ export async function runAdmin(argv: string[]): Promise<number> {
         const [email, dir] = args;
         if (!dir) throw new UsageError("give an email and a folder: dh-web export-decks <email> <dir>");
         const user = await owner(await adminAccounts(db), email);
+        process.umask(0o077); // someone's private decks: the files, like the folder, readable only by this account
         mkdirSync(dir, { recursive: true, mode: 0o700 });
         const result = transferDecks(new SqliteDeckStore(db, user.id), new FileDeckStore(resolve(dir)), { overwrite: values.overwrite });
         printTransfer(result, `${user.email}'s decks out to ${dir}`);

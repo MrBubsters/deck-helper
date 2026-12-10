@@ -5,9 +5,11 @@
  * - **The allowlist is the user table.** Only `dh-web users add` creates accounts. better-auth's email-OTP plugin
  *   runs with disableSignUp, so an unknown email gets the same answer as a known one, no email is sent, and no
  *   account is made.
- * - **Codes:** 6 digits, stored hashed, valid for 10 minutes, 3 tries per code.
- * - **Sessions:** better-auth's signed session cookie (`__Secure-better-auth.session_token`: HttpOnly, Secure,
- *   SameSite=Strict), checked against the database on every request. Removing a user ends their sessions at once.
+ * - **Codes:** 8 digits, stored hashed, valid for 10 minutes, 3 tries per code (auth.ts adds limits per email).
+ * - **Sessions:** better-auth's signed session cookie, named `__Host-deck-helper.session_token` (HttpOnly, Secure,
+ *   SameSite=Strict, Path=/, no Domain): the `__Host-` prefix makes browsers refuse such a cookie from a sibling
+ *   subdomain. It is checked against the database on every request. Removing a user ends their sessions at once.
+ * - **Secret:** passed explicitly (as `secrets`), so no BETTER_AUTH_SECRET(S) environment variable can replace it.
  * - **None of better-auth's HTTP endpoints is mounted.** The server-rendered login page (auth.ts) calls these
  *   functions directly, so password reset, change email, update user and the like are simply unreachable.
  */
@@ -38,11 +40,15 @@ export interface AccountsOptions {
 
 export const CODE_TTL_SECONDS = 600;
 export const CODE_TRIES = 3;
+/** 8 digits: 100 million codes, so the per-email limits in auth.ts leave a guesser no real chance. */
+export const CODE_LENGTH = 8;
+export const SESSION_COOKIE = "__Host-deck-helper.session_token";
 
 function authOptions(options: AccountsOptions) {
   return {
     database: options.db,
-    secret: options.secret,
+    // `secrets` (not `secret`) so a BETTER_AUTH_SECRETS environment variable can't take its place
+    secrets: [{ version: 1, value: options.secret }],
     baseURL: options.baseURL,
     trustedOrigins: [options.baseURL],
     telemetry: { enabled: false },
@@ -51,8 +57,11 @@ function authOptions(options: AccountsOptions) {
       updateAge: 24 * 3600, // extend an active session at most once a day
     },
     advanced: {
-      useSecureCookies: true,
-      defaultCookieAttributes: { sameSite: "strict" as const, httpOnly: true, secure: true },
+      // better-auth's automatic prefix is "__Secure-"; the name below carries the stricter "__Host-" instead, and the
+      // attributes keep the cookie Secure, on Path=/ and without a Domain, as browsers require for that prefix.
+      useSecureCookies: false,
+      cookies: { session_token: { name: SESSION_COOKIE } },
+      defaultCookieAttributes: { sameSite: "strict" as const, httpOnly: true, secure: true, path: "/" },
     },
     user: {
       additionalFields: {
@@ -66,7 +75,7 @@ function authOptions(options: AccountsOptions) {
         storeOTP: "hashed",
         expiresIn: CODE_TTL_SECONDS,
         allowedAttempts: CODE_TRIES,
-        otpLength: 6,
+        otpLength: CODE_LENGTH,
         async sendVerificationOTP({ email, otp, type }) {
           if (type === "sign-in") options.deliverCode(email, otp);
         },
@@ -82,11 +91,15 @@ export class AccountError extends Error {
   override name = "AccountError";
 }
 
-export type SignInResult = { ok: true; setCookies: string[]; user: AccountUser } | { ok: false; reason: "invalid" | "too_many_tries" };
+/**
+ * A failed sign-in has one outcome only. better-auth says "too many attempts" after the 3rd wrong code, but only for
+ * an email that has a code, which would tell an observer the email is allowlisted.
+ */
+export type SignInResult = { ok: true; setCookies: string[]; user: AccountUser } | { ok: false };
 
 /** Creates the account tables if needed and returns the accounts API. */
 export async function openAccounts(options: AccountsOptions) {
-  if (options.secret.length < 32) throw new AccountError("BETTER_AUTH_SECRET must be at least 32 characters (use `openssl rand -base64 32`)");
+  if (options.secret.length < 32) throw new AccountError("DECKHELPER_AUTH_SECRET must be at least 32 characters (use `openssl rand -base64 32`)");
   const config = authOptions(options);
   const { runMigrations } = await getMigrations(config);
   await runMigrations();
@@ -121,13 +134,12 @@ export async function openAccounts(options: AccountsOptions) {
 
     async signIn(email: string, code: string): Promise<SignInResult> {
       const normalized = normalizeEmail(email);
-      if (!EMAIL.test(normalized) || !/^\d{6}$/.test(code)) return { ok: false, reason: "invalid" };
+      if (!EMAIL.test(normalized) || code.length !== CODE_LENGTH || !/^\d+$/.test(code)) return { ok: false };
       try {
         const result = await auth.api.signInEmailOTP({ body: { email: normalized, otp: code }, returnHeaders: true });
         return { ok: true, setCookies: result.headers.getSetCookie(), user: toUser(result.response.user) };
-      } catch (error) {
-        const code = (error as { body?: { code?: string } }).body?.code;
-        return { ok: false, reason: code === "TOO_MANY_ATTEMPTS" ? "too_many_tries" : "invalid" };
+      } catch {
+        return { ok: false };
       }
     },
 

@@ -4,9 +4,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, mock, test } from "node:test";
 import { FileDeckStore, setDefaultStore } from "@deck-helper/core";
-import { MAX_BODY_BYTES, createApp } from "../app.ts";
-import { LoginLimiter, limitKey, safeNextPath } from "../auth.ts";
-import { SESSION_COOKIE, askCode, form, formHeaders, hostedApp, logIn, noClaude, request, sendCode, sessionCookie } from "./hosted.ts";
+import { CODE_LENGTH } from "../accounts.ts";
+import { MAX_BODY_BYTES, createApp, hostAllowed } from "../app.ts";
+import { EMAIL_LIMITS, LoginLimiter, WRONG_CODES_OVERALL, limitKey, safeNextPath } from "../auth.ts";
+import { withDailyLimit } from "../mail.ts";
+import { SESSION_COOKIE, askCode, form, formHeaders, hostedApp, localRequest, logIn, noClaude, request, sendCode, sessionCookie } from "./hosted.ts";
 
 let restoreFetch: { mock: { restore(): void } };
 before(() => {
@@ -21,7 +23,21 @@ after(() => {
   setDefaultStore(new FileDeckStore());
 });
 
-const wrongCode = (code: string) => String((Number(code) + 1) % 1_000_000).padStart(6, "0");
+const wrongCode = (code: string) => String((Number(code) + 1) % 10 ** CODE_LENGTH).padStart(CODE_LENGTH, "0");
+const ZEROS = "0".repeat(CODE_LENGTH);
+
+/** Runs fn with console.warn and console.error captured (failed logins are logged); returns what error got. */
+async function quietly(fn: () => Promise<void>): Promise<string[]> {
+  const warn = mock.method(console, "warn", () => {});
+  const error = mock.method(console, "error", () => {});
+  try {
+    await fn();
+    return error.mock.calls.map((call) => String(call.arguments[0]));
+  } finally {
+    warn.mock.restore();
+    error.mock.restore();
+  }
+}
 
 describe("next path after login", () => {
   test("only paths on this site", () => {
@@ -121,7 +137,7 @@ describe("hosted app: login", () => {
     assert.equal((await known.text()).replaceAll("bob@example.com", "X"), (await unknown.text()).replaceAll("mallory@example.com", "X"));
     assert.ok(codes.has("bob@example.com"));
     assert.ok(!codes.has("mallory@example.com"), "no code goes to an address without access");
-    const guess = await sendCode(app, "mallory@example.com", "123456");
+    const guess = await sendCode(app, "mallory@example.com", "12345678");
     assert.equal(guess.status, 401);
     assert.equal(sessionCookie(guess), undefined);
     assert.equal(await accounts.findUser("mallory@example.com"), null, "logging in never creates an account");
@@ -140,8 +156,9 @@ describe("hosted app: login", () => {
     assert.equal(right.status, 303);
     assert.equal(right.headers.get("location"), "/#/deck/a");
     const cookie = sessionCookie(right) ?? "";
+    assert.ok(cookie.startsWith("__Host-"), "__Host- cookies can't be set or overwritten by a sibling subdomain");
     for (const attribute of [`${SESSION_COOKIE}=`, "HttpOnly", "Secure", "SameSite=Strict", "Path=/"]) assert.ok(cookie.includes(attribute), `${attribute} in ${cookie}`);
-    assert.ok(!/Domain=/i.test(cookie));
+    assert.ok(!/Domain=/i.test(cookie), "a __Host- cookie must have no Domain");
     assert.equal((await sendCode(app, "bob@example.com", code)).status, 401, "a code works once");
   });
 
@@ -153,6 +170,75 @@ describe("hosted app: login", () => {
     const late = await sendCode(app, "bob@example.com", code);
     assert.equal(late.status, 401);
     assert.equal(sessionCookie(late), undefined);
+  });
+
+  test("a used-up code looks exactly like a wrong code for an email without access", async () => {
+    const { app, codes } = await hostedApp();
+    await askCode(app, "bob@example.com");
+    await askCode(app, "mallory@example.com");
+    const code = codes.get("bob@example.com")!;
+    for (let i = 0; i < 4; i++) {
+      const known = await sendCode(app, "bob@example.com", wrongCode(code));
+      const unknown = await sendCode(app, "mallory@example.com", wrongCode(code));
+      assert.equal(known.status, unknown.status, `try ${i + 1}`);
+      assert.equal((await known.text()).replaceAll("bob@example.com", "X"), (await unknown.text()).replaceAll("mallory@example.com", "X"), `try ${i + 1}`);
+    }
+  });
+
+  test("10 wrong codes in a day pause logins for that email, known or not, and say so in the log", async () => {
+    let now = Date.parse("2026-12-10T12:00:00Z");
+    const hosted = await hostedApp({ trustProxy: true, now: () => now });
+    const from = (i: number) => ({ "x-forwarded-for": `198.51.100.${i}` }); // a different client each time
+    const errors = await quietly(async () => {
+      for (const email of ["bob@example.com", "mallory@example.com"]) {
+        for (let i = 0; i < EMAIL_LIMITS.wrongCodesPerDay.perClient; i++) {
+          assert.equal((await sendCode(hosted.app, email, ZEROS, from(i))).status, 401);
+          now += 60_000;
+        }
+        assert.equal((await askCode(hosted.app, email, from(50))).status, 429, `no new code for ${email}`);
+        assert.equal((await sendCode(hosted.app, email, ZEROS, from(51))).status, 429);
+      }
+    });
+    assert.ok(errors.some((line) => /SECURITY: 10 wrong codes for "bob@example.com"/.test(line)), errors.join("\n"));
+    now += 24 * 3600_000;
+    await logIn(hosted, "bob@example.com", from(60)); // a day later it works again
+  });
+
+  test("a successful login forgives that email's earlier wrong codes", async () => {
+    const hosted = await hostedApp({ trustProxy: true });
+    await quietly(async () => {
+      for (let round = 0; round < 3; round++) {
+        for (let i = 0; i < EMAIL_LIMITS.wrongCodesPerDay.perClient - 1; i++) await sendCode(hosted.app, "bob@example.com", ZEROS, { "x-forwarded-for": `198.51.100.${round * 10 + i}` });
+        await logIn(hosted, "bob@example.com", { "x-forwarded-for": `203.0.113.${round}` });
+      }
+    });
+  });
+
+  test("one address gets at most 10 codes a day, however slowly they're asked for", async () => {
+    let now = Date.parse("2026-12-10T12:00:00Z");
+    const { app, codes } = await hostedApp({ trustProxy: true, now: () => now });
+    for (let i = 0; i < EMAIL_LIMITS.codesPerDay.perClient; i++) {
+      codes.clear();
+      assert.equal((await askCode(app, "bob@example.com", { "x-forwarded-for": `198.51.100.${i}` })).status, 200);
+      assert.ok(codes.has("bob@example.com"));
+      now += 16 * 60_000; // past the 15-minute limit each time
+    }
+    codes.clear();
+    assert.equal((await askCode(app, "bob@example.com", { "x-forwarded-for": "198.51.100.99" })).status, 429);
+    assert.ok(!codes.has("bob@example.com"));
+  });
+
+  test("200 wrong codes in an hour, from anyone, pause code checks; asking for codes still works", async () => {
+    const hosted = await hostedApp({ trustProxy: true });
+    await quietly(async () => {
+      // 20 clients x 10 tries, each guessing a different email: no per-client or per-email limit is hit
+      for (let i = 0; i < WRONG_CODES_OVERALL.perClient; i++)
+        assert.equal((await sendCode(hosted.app, `guess${i}@example.com`, ZEROS, { "x-forwarded-for": `198.51.100.${Math.floor(i / 10)}` })).status, 401);
+      const blocked = await sendCode(hosted.app, "bob@example.com", ZEROS, { "x-forwarded-for": "203.0.113.1" });
+      assert.equal(blocked.status, 429);
+      assert.match(await blocked.text(), /from everyone/);
+      assert.equal((await askCode(hosted.app, "bob@example.com", { "x-forwarded-for": "203.0.113.2" })).status, 200);
+    });
   });
 
   test("an expired code is refused, and codes are stored hashed", async () => {
@@ -253,7 +339,7 @@ describe("hosted app: login", () => {
     const { app, codes } = await hostedApp();
     await askCode(app, "bob@example.com");
     const code = codes.get("bob@example.com")!;
-    for (let i = 0; i < 9; i++) await sendCode(app, "alice@example.com", "000000");
+    for (let i = 0; i < 9; i++) await sendCode(app, "alice@example.com", ZEROS);
     const res = await sendCode(app, "bob@example.com", code);
     assert.equal(res.status, 429);
     assert.ok(Number(res.headers.get("retry-after")) > 0);
@@ -263,16 +349,17 @@ describe("hosted app: login", () => {
   test("behind a proxy, limits follow the address the proxy saw, not one the client wrote", async () => {
     const hosted = await hostedApp({ trustProxy: true });
     const from = (forwarded: string) => ({ "x-forwarded-for": forwarded });
-    // the attacker rotates a fake first entry; the proxy appends the real address last
-    for (let i = 0; i < 10; i++) await sendCode(hosted.app, "bob@example.com", "000000", from(`10.0.0.${i}, 203.0.113.9`));
-    assert.equal((await sendCode(hosted.app, "bob@example.com", "000000", from("10.0.0.99, 203.0.113.9"))).status, 429);
+    // the attacker rotates a fake first entry; the proxy appends the real address last. Each try names a different
+    // email, so only the per-client limit can be what stops the 11th.
+    for (let i = 0; i < 10; i++) await sendCode(hosted.app, `guess${i}@example.com`, ZEROS, from(`10.0.0.${i}, 203.0.113.9`));
+    assert.equal((await sendCode(hosted.app, "guess99@example.com", ZEROS, from("10.0.0.99, 203.0.113.9"))).status, 429);
     await logIn(hosted, "alice@example.com", from("198.51.100.7")); // someone else is unaffected
   });
 
   test("rotating addresses inside one IPv6 /64 doesn't reset the limit", async () => {
     const { app } = await hostedApp({ trustProxy: true });
-    for (let i = 1; i <= 10; i++) await sendCode(app, "bob@example.com", "000000", { "x-forwarded-for": `2001:db8:5:6::${i}` });
-    assert.equal((await sendCode(app, "bob@example.com", "000000", { "x-forwarded-for": "2001:db8:5:6::99" })).status, 429);
+    for (let i = 1; i <= 10; i++) await sendCode(app, `guess${i}@example.com`, ZEROS, { "x-forwarded-for": `2001:db8:5:6::${i}` });
+    assert.equal((await sendCode(app, "guess99@example.com", ZEROS, { "x-forwarded-for": "2001:db8:5:6::99" })).status, 429);
   });
 
   test("oversized bodies are refused", async () => {
@@ -298,13 +385,37 @@ describe("hosted app: login", () => {
 describe("app without accounts (local use)", () => {
   test("says so, and still refuses cross-site writes", async () => {
     const app = createApp(noClaude());
-    assert.deepEqual(await (await app.request(request("/api/session"))).json(), { auth: false, user: null });
-    const res = await app.request(request("/api/decks", { method: "POST", headers: { "content-type": "text/plain", origin: "https://evil.example", "sec-fetch-site": "cross-site" }, body: JSON.stringify({ name: "x" }) }));
+    assert.deepEqual(await (await app.request(localRequest("/api/session"))).json(), { auth: false, user: null });
+    const res = await app.request(localRequest("/api/decks", { method: "POST", headers: { "content-type": "text/plain", origin: "https://evil.example", "sec-fetch-site": "cross-site" }, body: JSON.stringify({ name: "x" }) }));
     assert.equal(res.status, 403);
   });
 
+  test("DNS rebinding: a host name the server doesn't know is refused, even with a matching Origin", async () => {
+    const app = createApp(noClaude());
+    // evil.example resolves to 127.0.0.1, so the browser sends its name as both Host and Origin
+    const rebound = { host: "evil.example:8787", origin: "http://evil.example:8787" };
+    assert.equal((await app.request(localRequest("/api/decks", { headers: rebound }))).status, 421);
+    assert.equal((await app.request(localRequest("/api/decks", { method: "POST", headers: { ...rebound, "content-type": "application/json" }, body: "{}" }))).status, 421);
+    for (const host of ["localhost:8787", "127.0.0.1:8787", "[::1]:8787", "192.168.1.20:8787", "app.localhost"])
+      assert.equal((await app.request(localRequest("/api/formats", { headers: { host } }))).status, 200, host);
+    const lan = createApp(noClaude(), { allowedHosts: ["MyPC.local"] });
+    assert.equal((await lan.request(localRequest("/api/formats", { headers: { host: "mypc.local:8787" } }))).status, 200, "listed names work");
+    assert.equal((await lan.request(localRequest("/api/formats", { headers: { host: "mypc.local.evil.example" } }))).status, 421);
+  });
+
+  test("hostAllowed", () => {
+    assert.equal(hostAllowed(undefined), false);
+    assert.equal(hostAllowed(""), false);
+    assert.equal(hostAllowed("a b"), false);
+    assert.equal(hostAllowed("deck.example", ["deck.example"]), true);
+    assert.equal(hostAllowed("deck.example:443", ["deck.example"]), true);
+    assert.equal(hostAllowed("sub.deck.example", ["deck.example"]), false);
+    assert.equal(hostAllowed("localhost.evil.example"), false);
+    assert.equal(hostAllowed("127.0.0.1.nip.io"), false);
+  });
+
   test("sends security headers", async () => {
-    const res = await createApp(noClaude()).request(request("/api/formats"));
+    const res = await createApp(noClaude()).request(localRequest("/api/formats"));
     const csp = res.headers.get("content-security-policy") ?? "";
     for (const directive of ["default-src 'self'", "script-src 'self'", "frame-ancestors 'none'", "object-src 'none'", "base-uri 'none'"])
       assert.ok(csp.includes(directive), `${directive} in ${csp}`);
@@ -313,5 +424,24 @@ describe("app without accounts (local use)", () => {
     assert.equal(res.headers.get("referrer-policy"), "same-origin"); // "no-referrer" would turn form posts' Origin into "null"
     assert.equal(res.headers.get("cache-control"), "no-store");
     assert.match(res.headers.get("x-robots-tag") ?? "", /noindex/);
+  });
+});
+
+describe("login emails", () => {
+  test("at most N a day, everyone together; then nothing is sent and the log says why", () => {
+    let now = 0;
+    const sent: string[] = [];
+    const errors = mock.method(console, "error", () => {});
+    try {
+      const send = withDailyLimit((email) => sent.push(email), 3, () => now);
+      for (let i = 0; i < 5; i++) send(`p${i}@example.com`, "12345678");
+      assert.deepEqual(sent, ["p0@example.com", "p1@example.com", "p2@example.com"]);
+      assert.equal(errors.mock.callCount(), 1, "one warning, not one per refused email");
+      now += 24 * 3600_000;
+      send("later@example.com", "12345678");
+      assert.equal(sent.at(-1), "later@example.com");
+    } finally {
+      errors.mock.restore();
+    }
   });
 });

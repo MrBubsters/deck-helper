@@ -1,13 +1,15 @@
 /**
  * Login for a deck-helper server that is reachable from the internet (see docs/DEPLOYMENT.md).
  *
- * Invite-only email codes (accounts.ts): someone types their email, gets a 6-digit code if the email is
- * allowlisted, and types it in. The page looks the same either way, so it never says who has access. The session is
- * better-auth's signed, HttpOnly, Secure, SameSite=Strict cookie, checked against the database on every request.
+ * Invite-only email codes (accounts.ts): someone types their email, gets an 8-digit code if the email is
+ * allowlisted, and types it in. Every page and limit behaves the same either way, so nothing says who has access.
+ * The session is better-auth's signed `__Host-` cookie (HttpOnly, Secure, SameSite=Strict), checked against the
+ * database on every request.
  *
  * Every request after the gate runs inside the signed-in user's deck store (withStore), so deck code can only see
  * that user's decks. Requests for a code and code checks are limited per client (an IPv6 /64 counts as one client),
- * per email address, and overall.
+ * per email address (codes asked for, and wrong codes, per 15 minutes and per day), and wrong codes overall. With
+ * 100 million possible codes and 10 wrong codes per email per day, guessing a member's code is hopeless.
  *
  * Every state-changing request, with or without auth, must come from the app's own origin (isSameOriginRequest).
  * That stops other websites from editing decks through the user's browser.
@@ -17,7 +19,7 @@ import { getConnInfo } from "@hono/node-server/conninfo";
 import type { Context, Hono, MiddlewareHandler } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { withStore, type DeckStore } from "@deck-helper/core";
-import { CODE_TTL_SECONDS, type AccountUser, type Accounts } from "./accounts.ts";
+import { CODE_LENGTH, CODE_TTL_SECONDS, type AccountUser, type Accounts } from "./accounts.ts";
 
 const MAX_TRACKED_CLIENTS = 10_000;
 const MAX_EMAIL_LENGTH = 254;
@@ -32,12 +34,26 @@ export interface LoginLimits {
   overallWindowMs: number;
 }
 
+const MINUTE = 60_000;
+const DAY = 24 * 60 * MINUTE;
+const NO_OVERALL = { overall: Number.POSITIVE_INFINITY, overallWindowMs: 1 };
+
+/** Per client (an IPv6 /64 is one client): 10 requests, asking for a code or checking one, per 15 minutes. */
+export const DEFAULT_LIMITS: LoginLimits = { perClient: 10, perClientWindowMs: 15 * MINUTE, ...NO_OVERALL };
+/** Per email, whether or not it is allowlisted (so the limits say nothing about who has access): */
+export const EMAIL_LIMITS = {
+  /** codes asked for: 3 per 15 minutes... */
+  codes: { perClient: 3, perClientWindowMs: 15 * MINUTE, ...NO_OVERALL },
+  /** ...and 10 per day, so nobody can flood a member's inbox or use up the email quota through one address */
+  codesPerDay: { perClient: 10, perClientWindowMs: DAY, ...NO_OVERALL },
+  /** wrong codes: 10 per day, then that email can't log in until the oldest leaves the window (logged loudly) */
+  wrongCodesPerDay: { perClient: 10, perClientWindowMs: DAY, ...NO_OVERALL },
+};
 /**
- * Per client: 10 requests (asking for a code or checking one) per 15 minutes. Overall: 200 per hour from everyone
- * together, where a successful login gives its tries back. Per email: 3 codes per 15 minutes.
+ * Wrong codes from everyone together: 200 per hour. Only failures count, so someone flooding the code form with
+ * requests can't lock others out, and successful logins never use it up.
  */
-export const DEFAULT_LIMITS: LoginLimits = { perClient: 10, perClientWindowMs: 15 * 60_000, overall: 200, overallWindowMs: 60 * 60_000 };
-export const CODES_PER_EMAIL = { perClient: 3, perClientWindowMs: 15 * 60_000, overall: Number.POSITIVE_INFINITY, overallWindowMs: 1 };
+export const WRONG_CODES_OVERALL = { perClient: 200, perClientWindowMs: 60 * MINUTE, ...NO_OVERALL };
 
 export class LoginLimiter {
   private readonly byClient = new Map<string, number[]>();
@@ -197,9 +213,9 @@ function codePage(next: string, email: string, message = ""): string {
   return page(`<form method="post" action="/login/verify">
 <input type="hidden" name="next" value="${escapeHtml(next)}">
 <input type="hidden" name="email" value="${escapeHtml(email)}">
-<p class="note">If <strong>${escapeHtml(email)}</strong> has access, a 6-digit code is on its way. It expires in ${minutes(CODE_TTL_SECONDS)}.</p>
+<p class="note">If <strong>${escapeHtml(email)}</strong> has access, a ${CODE_LENGTH}-digit code is on its way. It expires in ${minutes(CODE_TTL_SECONDS)}.</p>
 <label for="code">Code</label>
-<input id="code" name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required autofocus>
+<input id="code" name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{${CODE_LENGTH}}" maxlength="${CODE_LENGTH}" required autofocus>
 ${alert(message)}
 <button type="submit">Log in</button>
 </form>
@@ -258,7 +274,13 @@ export function installAuth(app: Hono<any>, options: AuthOptions): void {
   const { accounts } = options;
   const now = options.now ?? Date.now;
   const clients = new LoginLimiter(options.limits ?? DEFAULT_LIMITS, now);
-  const codesPerEmail = new LoginLimiter(CODES_PER_EMAIL, now);
+  const codesPerEmail = new LoginLimiter(EMAIL_LIMITS.codes, now);
+  const codesPerEmailPerDay = new LoginLimiter(EMAIL_LIMITS.codesPerDay, now);
+  const wrongCodesPerEmail = new LoginLimiter(EMAIL_LIMITS.wrongCodesPerDay, now);
+  const wrongCodesOverall = new LoginLimiter(WRONG_CODES_OVERALL, now);
+  const EVERYONE = "everyone";
+  const hoursOrMinutes = (seconds: number) => (seconds > 3600 ? plural(Math.ceil(seconds / 3600), "hour") : minutes(seconds));
+  const pausedForEmail = (wait: number) => `Too many wrong codes for this address today. Try again in ${hoursOrMinutes(wait)}.`;
   const noStore = { "Cache-Control": "no-store" };
   const appendCookies = (c: Context, cookies: string[]) => cookies.forEach((cookie) => c.header("Set-Cookie", cookie, { append: true }));
 
@@ -306,12 +328,15 @@ export function installAuth(app: Hono<any>, options: AuthOptions): void {
     const { wait } = limited(c);
     if (wait) return c.html(emailPage(next, `Too many tries. Wait ${minutes(wait)} and try again.`, email), 429, { ...noStore, "Retry-After": String(wait) });
     if (!email) return c.html(emailPage(next, "Type your email address."), 400, noStore);
-    const emailWait = codesPerEmail.retryAfter(email);
+    const lockedWait = wrongCodesPerEmail.retryAfter(email);
+    if (lockedWait) return c.html(emailPage(next, pausedForEmail(lockedWait), email), 429, { ...noStore, "Retry-After": String(lockedWait) });
+    const emailWait = Math.max(codesPerEmail.retryAfter(email), codesPerEmailPerDay.retryAfter(email));
     if (emailWait)
-      return c.html(codePage(next, email, `Several codes were asked for already. Use the newest one, or wait ${minutes(emailWait)} for another.`), 429, {
+      return c.html(codePage(next, email, `Several codes were asked for already. Use the newest one, or wait ${hoursOrMinutes(emailWait)} for another.`), 429, {
         ...noStore, "Retry-After": String(emailWait),
       });
     codesPerEmail.recordAttempt(email);
+    codesPerEmailPerDay.recordAttempt(email);
     await accounts.sendCode(email);
     return c.html(codePage(next, email), 200, noStore);
   });
@@ -321,13 +346,26 @@ export function installAuth(app: Hono<any>, options: AuthOptions): void {
     const { next, email, code } = await readForm(c);
     const { client, wait } = limited(c);
     if (wait) return c.html(codePage(next, email, `Too many tries. Wait ${minutes(wait)} and try again.`), 429, { ...noStore, "Retry-After": String(wait) });
+    const lockedWait = wrongCodesPerEmail.retryAfter(email);
+    if (lockedWait) return c.html(emailPage(next, pausedForEmail(lockedWait), email), 429, { ...noStore, "Retry-After": String(lockedWait) });
+    const busyWait = wrongCodesOverall.retryAfter(EVERYONE);
+    if (busyWait)
+      return c.html(codePage(next, email, `Too many wrong codes from everyone lately. Wait ${minutes(busyWait)} and try again.`), 429, { ...noStore, "Retry-After": String(busyWait) });
     const result = await accounts.signIn(email, code.replace(/\s/g, ""));
     if (!result.ok) {
-      console.warn(`deck-helper: failed login code for ${JSON.stringify(email)} from ${JSON.stringify(clientAddress(c, !!options.trustProxy))}`);
-      if (result.reason === "too_many_tries") return c.html(emailPage(next, "Too many wrong codes. Ask for a new one.", email), 401, noStore);
+      const from = JSON.stringify(clientAddress(c, !!options.trustProxy));
+      console.warn(`deck-helper: failed login code for ${JSON.stringify(email)} from ${from}`);
+      wrongCodesOverall.recordAttempt(EVERYONE);
+      if (email) {
+        wrongCodesPerEmail.recordAttempt(email);
+        if (wrongCodesPerEmail.retryAfter(email))
+          console.error(`deck-helper: SECURITY: ${EMAIL_LIMITS.wrongCodesPerDay.perClient} wrong codes for ${JSON.stringify(email)} in a day (last from ${from}); logins for it are paused for up to 24 hours. Someone may be guessing.`);
+      }
+      // one message for every failure (wrong, expired, used up, unknown email), so it tells nothing about the email
       return c.html(codePage(next, email, "That code is wrong or has expired."), 401, noStore);
     }
     clients.recordSuccess(client, 2); // the code request and this check
+    wrongCodesPerEmail.recordSuccess(email, Number.POSITIVE_INFINITY); // a typo or two earlier today doesn't count against them
     appendCookies(c, result.setCookies);
     return c.redirect(next, 303);
   });

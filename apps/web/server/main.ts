@@ -21,27 +21,31 @@ import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { serve } from "@hono/node-server";
-import { SqliteDeckStore, openDeckDatabase, setDefaultStore } from "@deck-helper/core";
+import { FileDeckStore, SqliteDeckStore, openDeckDatabase, setDefaultStore } from "@deck-helper/core";
 import { openAccounts } from "./accounts.ts";
 import { ADMIN_COMMANDS, ADMIN_USAGE, runAdmin } from "./admin.ts";
 import { Agent } from "./agent.ts";
 import { DIST, createApp } from "./app.ts";
 import type { AuthOptions } from "./auth.ts";
-import { consoleSender, resendSender, type CodeSender } from "./mail.ts";
+import { DEFAULT_DAILY_EMAILS, consoleSender, resendSender, withDailyLimit, type CodeSender } from "./mail.ts";
 import { migrateUsageTable, recordUsage } from "./usage.ts";
 
 const USAGE = `usage: dh-web [--host 127.0.0.1] [--port 8787] [--no-browser] [--require-auth] [--trust-proxy] [--no-auth]
+              [--allowed-host <name> ...]
 
   --require-auth   refuse to start unless accounts are fully set up (use on every public server)
   --trust-proxy    take the client address from X-Forwarded-For for login limits (only behind a reverse proxy
                    that is the sole way to reach this server)
   --no-auth        allow a non-loopback --host without accounts (trusted home network only)
+  --allowed-host   a host name the server may be reached by, e.g. mypc.local (repeatable). Loopback names, IP
+                   addresses and DECKHELPER_PUBLIC_URL's host always work; other names are refused (DNS rebinding).
 
 hosted mode (accounts) is on when DECKHELPER_DATABASE is set; it also needs
   DECKHELPER_AUTH_SECRET   32+ random characters that sign session cookies (openssl rand -base64 32)
   DECKHELPER_PUBLIC_URL    the site's address, e.g. https://decks.example.com
   RESEND_API_KEY and DECKHELPER_MAIL_FROM   to email login codes (or DECKHELPER_MAIL=console, local testing only)
   DECKHELPER_SESSION_DAYS  how long a login lasts (default 14)
+  DECKHELPER_MAIL_DAILY_LIMIT  most login emails per 24 hours, everyone together (default ${DEFAULT_DAILY_EMAILS})
 
 ${ADMIN_USAGE}`;
 
@@ -59,6 +63,7 @@ const { values } = parseArgs({
     "no-browser": { type: "boolean", default: false },
     "require-auth": { type: "boolean", default: false },
     "trust-proxy": { type: "boolean", default: false },
+    "allowed-host": { type: "string", multiple: true, default: [] },
     "no-auth": { type: "boolean", default: false },
     help: { type: "boolean", short: "h", default: false },
   },
@@ -83,7 +88,10 @@ function mailer(): CodeSender {
   const apiKey = env("RESEND_API_KEY");
   const from = env("DECKHELPER_MAIL_FROM");
   if (!apiKey || !from) fail("hosted mode needs RESEND_API_KEY and DECKHELPER_MAIL_FROM to email login codes.");
-  return resendSender({ apiKey, from });
+  const limit = env("DECKHELPER_MAIL_DAILY_LIMIT");
+  const daily = limit ? Number(limit) : DEFAULT_DAILY_EMAILS;
+  if (!(Number.isInteger(daily) && daily >= 1)) fail("DECKHELPER_MAIL_DAILY_LIMIT must be a whole number of emails, 1 or more");
+  return withDailyLimit(resendSender({ apiKey, from }), daily);
 }
 
 function publicUrl(): string {
@@ -100,7 +108,7 @@ function publicUrl(): string {
   return url.origin;
 }
 
-async function loadHosted(): Promise<{ auth: AuthOptions; agent: Agent; database: string } | undefined> {
+async function loadHosted(): Promise<{ auth: AuthOptions; agent: Agent; database: string; baseURL: string } | undefined> {
   const database = env("DECKHELPER_DATABASE");
   if (!database) return undefined;
   const secret = env("DECKHELPER_AUTH_SECRET");
@@ -119,6 +127,7 @@ async function loadHosted(): Promise<{ auth: AuthOptions; agent: Agent; database
   // Deck code outside a signed-in request now throws instead of falling back to the deck files.
   setDefaultStore(null);
   return {
+    baseURL,
     database: resolve(database),
     auth: { accounts, storeFor: (user) => new SqliteDeckStore(db, user.id), trustProxy: values["trust-proxy"] },
     agent: new Agent(undefined, { onUsage: (owner, entry) => recordUsage(db, owner, entry) }),
@@ -131,11 +140,15 @@ if (!hosted && !isLoopback(values.host) && !values["no-auth"])
   fail(`--host ${values.host} would let anyone on the network edit your decks without a login. Set up accounts ` +
     "(DECKHELPER_DATABASE, see `dh-web --help`), or add --no-auth if this is a trusted home network.");
 
+// Local mode: the deck folder, by slug only. The CLI may load a deck from any .json path; a web request may not.
+if (!hosted) setDefaultStore(new FileDeckStore(undefined, { filePaths: false }));
+
 const port = Number(values.port);
 const shown = values.host === "0.0.0.0" ? "localhost" : values.host;
 const url = `http://${shown}:${port}/`;
+const allowedHosts = [...(values["allowed-host"] ?? []), ...(hosted ? [new URL(hosted.baseURL).hostname] : [])];
 
-serve({ fetch: createApp(hosted?.agent ?? new Agent(), { auth: hosted?.auth }).fetch, hostname: values.host, port }, () => {
+serve({ fetch: createApp(hosted?.agent ?? new Agent(), { auth: hosted?.auth, allowedHosts }).fetch, hostname: values.host, port }, () => {
   console.log(`deck-helper web: ${url}`);
   if (hosted) {
     console.log(`  accounts: on, decks in ${hosted.database}${values["trust-proxy"] ? " (client address from X-Forwarded-For)" : ""}`);

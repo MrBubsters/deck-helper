@@ -91,6 +91,7 @@ describe("dh-web import-decks / export-decks / backup", () => {
     const out = join(mkdtempSync(join(tmpdir(), "dh-export-")), "decks");
     assert.equal((await admin(db, "export-decks", "owner@example.com", out)).code, 0);
     assert.equal(new FileDeckStore(out).load("krenko-goblins").notes, "go wide");
+    assert.equal(statSync(join(out, "krenko-goblins.json")).mode & 0o777, 0o600, "exported decks are private files");
 
     const backup = join(mkdtempSync(join(tmpdir(), "dh-backup-")), "copy.db");
     assert.equal((await admin(db, "backup", backup)).code, 0);

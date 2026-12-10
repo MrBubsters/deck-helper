@@ -7,14 +7,14 @@ import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import type Anthropic from "@anthropic-ai/sdk";
 import { SqliteDeckStore, openDeckDatabase } from "@deck-helper/core";
-import { openAccounts, type Accounts } from "../accounts.ts";
+import { SESSION_COOKIE, openAccounts, type Accounts } from "../accounts.ts";
 import { Agent } from "../agent.ts";
 import { createApp } from "../app.ts";
 import type { AuthOptions } from "../auth.ts";
 
 export const HOST = "deck.example";
 export const ORIGIN = `https://${HOST}`;
-export const SESSION_COOKIE = "__Secure-better-auth.session_token";
+export { SESSION_COOKIE };
 
 /** An agent whose Claude client never answers (no network, no key). */
 export const noClaude = () => new Agent(() => ({}) as unknown as Anthropic);
@@ -37,22 +37,29 @@ export async function hostedApp(extra: Partial<AuthOptions> = {}, agent = noClau
   });
   await accounts.addUser("alice@example.com", "admin");
   await accounts.addUser("bob@example.com");
-  const app = createApp(agent, { auth: { accounts, storeFor: (user) => new SqliteDeckStore(db, user.id), ...extra } });
+  // allowedHosts as main.ts sets it: the public URL's host
+  const app = createApp(agent, { auth: { accounts, storeFor: (user) => new SqliteDeckStore(db, user.id), ...extra }, allowedHosts: [HOST] });
   const storeOf = async (email: string) => new SqliteDeckStore(db, (await accounts.findUser(email))!.id);
   return { app, accounts, db, codes, storeOf };
 }
 
-/** A request as a browser on the app's own page sends it. */
-export function request(path: string, init: { method?: string; cookie?: string; headers?: Record<string, string>; body?: string | Uint8Array<ArrayBuffer> } = {}) {
-  const headers: Record<string, string> = { host: HOST, ...(init.headers ?? {}) };
+type RequestInit = { method?: string; cookie?: string; headers?: Record<string, string>; body?: string | Uint8Array<ArrayBuffer> };
+
+/** A request as a browser on the app's own page sends it (origin: the hosted site, or a local one). */
+export function request(path: string, init: RequestInit = {}, origin = ORIGIN) {
+  const headers: Record<string, string> = { host: new URL(origin).host, ...(init.headers ?? {}) };
   if (init.cookie) headers.cookie = init.cookie;
   const method = init.method ?? "GET";
   if (method !== "GET" && method !== "HEAD") {
-    headers.origin ??= ORIGIN;
+    headers.origin ??= origin;
     headers["sec-fetch-site"] ??= "same-origin";
   }
-  return new Request(`${ORIGIN}${path}`, { method, headers, body: init.body });
+  return new Request(`${origin}${path}`, { method, headers, body: init.body });
 }
+
+export const LOCAL_ORIGIN = "http://localhost:8787";
+/** A request to a local (no accounts) server, as its own page sends it. */
+export const localRequest = (path: string, init: RequestInit = {}) => request(path, init, LOCAL_ORIGIN);
 
 export const formHeaders = { "content-type": "application/x-www-form-urlencoded" };
 export const form = (fields: Record<string, string>) => new URLSearchParams(fields).toString();

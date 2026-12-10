@@ -25,6 +25,30 @@ export const MAX_BODY_BYTES = 10 * 1024 * 1024;
 export interface AppOptions {
   /** Require a login (see auth.ts). Without it the app is open to anyone who can reach it: local use only. */
   auth?: AuthOptions;
+  /**
+   * Host names this server answers to, besides loopback names and IP addresses: the public URL's host in hosted
+   * mode, or LAN names given with --allowed-host. Any other Host header gets a 421 (see hostAllowed).
+   */
+  allowedHosts?: string[];
+}
+
+/**
+ * True when a request's Host is one this server answers to. This stops DNS rebinding: a website that points its own
+ * name at 127.0.0.1 makes the browser send that name as Host (and as Origin, so the cross-site check passes). Then it
+ * could read and edit local decks and use the agent. Loopback names and IP addresses are always fine (rebinding needs
+ * a name the attacker controls); other names must be listed.
+ */
+export function hostAllowed(host: string | undefined, allowed: readonly string[] = []): boolean {
+  if (!host) return false;
+  let hostname: string;
+  try {
+    hostname = new URL(`http://${host}`).hostname.toLowerCase();
+  } catch {
+    return false;
+  }
+  if (hostname === "localhost" || hostname.endsWith(".localhost")) return true;
+  if (/^\d{1,3}(\.\d{1,3}){3}$/.test(hostname) || hostname.startsWith("[")) return true; // IPv4, or IPv6 in brackets
+  return allowed.some((name) => name.toLowerCase() === hostname);
 }
 
 /**
@@ -72,6 +96,14 @@ export function createApp(agent = new Agent(), options: AppOptions = {}) {
   const app = new Hono();
 
   // ---------------- security (order matters: these run before every route) ----------------
+  app.use("*", async (c, next) => {
+    const host = c.req.header("host") ?? new URL(c.req.url).host;
+    if (!hostAllowed(host, options.allowedHosts)) {
+      console.warn(`deck-helper: refused a request for host ${JSON.stringify(host.slice(0, 200))} (add it with --allowed-host if it is yours)`);
+      return c.text("This server doesn't answer to that host name.", 421);
+    }
+    await next();
+  });
   app.use(
     "*",
     secureHeaders({
@@ -113,7 +145,9 @@ export function createApp(agent = new Agent(), options: AppOptions = {}) {
 
   // ---------------- cards ----------------
   app.get("/api/cards", async (c) => c.json(await svc.cards(c.req.query("names") ?? "")));
-  app.get("/api/search", async (c) => c.json({ cards: await svc.search(c.req.query("q") ?? "", int(c.req.query("limit"), 60), c.req.query("order") ?? "edhrec") }));
+  // capped like the agent's card_search tool (175 = one Scryfall page): no paging through all of Scryfall in one request
+  app.get("/api/search", async (c) =>
+    c.json({ cards: await svc.search(c.req.query("q") ?? "", Math.max(1, Math.min(int(c.req.query("limit"), 60), 175)), c.req.query("order") ?? "edhrec") }));
   app.post("/api/resolve-drop", async (c) => {
     const b = await c.req.json<{ urls?: unknown }>().catch(() => ({ urls: [] }));
     const urls = Array.isArray(b.urls) ? b.urls.filter((u): u is string => typeof u === "string") : [];

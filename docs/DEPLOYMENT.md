@@ -16,8 +16,10 @@ Each layer works on its own, so one mistake doesn't expose everything.
 
 | Layer | What it does |
 |---|---|
-| **Invite-only login** (`apps/web/server/accounts.ts`, `auth.ts`) | Every page and API call needs a session, except the login pages. Only emails you add with `dh-web users add` can log in; there is no sign-up. Someone types their email and gets a 6-digit code (stored hashed, valid 10 minutes, 3 tries). An address that isn't allowlisted gets the same page, but no email is sent, so the page never tells anyone who has access. Sessions are [better-auth](https://www.better-auth.com)'s signed cookies (`HttpOnly`, `Secure`, `SameSite=Strict`), checked against the database on every request, valid 14 days. Removing someone ends their sessions at once. |
-| **Guessing limits** | Per client address (an IPv6 /64 counts as one): 10 code requests or checks per 15 minutes. Per email: 3 codes per 15 minutes. Overall: 200 per hour. With 3 tries per code, a guesser gets about 9 tries per 15 minutes at a million possible codes. Failed codes are logged with the address. |
+| **Invite-only login** (`apps/web/server/accounts.ts`, `auth.ts`) | Every page and API call needs a session, except the login pages. Only emails you add with `dh-web users add` can log in; there is no sign-up. Someone types their email and gets an 8-digit code (stored hashed, valid 10 minutes, 3 tries). An address that isn't allowlisted gets the same pages and the same limits, but no email is sent, so nothing tells anyone who has access. Sessions are [better-auth](https://www.better-auth.com)'s signed `__Host-` cookies (`HttpOnly`, `Secure`, `SameSite=Strict`, no `Domain`, so a sibling subdomain can't set or replace them), checked against the database on every request, valid 14 days. Removing someone ends their sessions at once. |
+| **Guessing and flooding limits** | Per client address (an IPv6 /64 counts as one): 10 code requests or checks per 15 minutes. Per email: 3 codes per 15 minutes and 10 per day; 10 wrong codes per day, after which that email can't log in for up to 24 hours and the log shows a `SECURITY:` line. A successful login clears that email's wrong-code count. Everyone together: 200 wrong codes per hour, and 80 login emails per day (`DECKHELPER_MAIL_DAILY_LIMIT`, under Resend's free 100). At 100 million possible codes and 10 guesses a day, guessing a code is hopeless (about 1 in 270,000 per year). Failed codes are logged with the address. The limits are kept in memory, so a restart clears them. |
+| **Host check** | The server answers only to its public host name (and loopback names and IP addresses); any other `Host` gets a 421. This stops DNS rebinding, where a website points its own name at the server's address. |
+| **Safe card text filter** | The recommendation `text` filter is plain words with `a\|b` and `a.*b`, matched in linear time; it is never run as a regular expression, so no request can tie up the server with a slow pattern. |
 | **Each user sees only their own decks** | Every request runs against the signed-in user's decks only; every database query is limited to their account. Deck code that runs outside a signed-in request fails instead of falling back to some default. A test drives every API route and every agent tool as one user against another user's deck. Agent chats belong to the user who opened them, and server paths are shown to admins only. |
 | **Cross-site protection** | Every request that changes something must come from the app's own pages (`Sec-Fetch-Site` and `Origin` checks), so another website can't edit decks through a logged-in browser. |
 | **Security headers** | A strict Content-Security-Policy (scripts, styles and API calls only from the site itself), no framing, HSTS, `nosniff`, `noindex`, and `no-store` caching for deck data. |
@@ -315,12 +317,17 @@ the backup to `/var/lib/deck-helper/deck-helper.db`, `sudo chown deckhelper:deck
   logged out and logs in again with a code.
 - **Someone's email account was taken over:** whoever reads their inbox can log in as them. `dh-web users remove` them
   (export their decks first) until they have their email back.
-- **No login codes arrive:** check `journalctl -u deck-helper | grep -i resend`. Usual causes: the domain isn't verified in
-  Resend, `DECKHELPER_MAIL_FROM` uses a different domain than the verified one, or the free plan's 100 emails a day ran out.
-  Codes also land in spam if the DNS records are missing. People who are already logged in keep working meanwhile.
-- **"Too many tries":** wait it out: at most 15 minutes for one address or one email, up to an hour if someone is
-  hammering the login from many addresses. Browsers that are already logged in keep working meanwhile. Restarting the
-  service also clears the counters.
+- **No login codes arrive:** check `journalctl -u deck-helper | grep -i -e resend -e SECURITY`. Usual causes: the domain
+  isn't verified in Resend, `DECKHELPER_MAIL_FROM` uses a different domain than the verified one, the server's own cap of
+  80 emails a day was reached (a `SECURITY: 80 login emails` line), or the free plan's 100 emails a day ran out. Codes
+  also land in spam if the DNS records are missing. People who are already logged in keep working meanwhile.
+- **"Too many tries" or "too many wrong codes":** wait it out: at most 15 minutes for one address, up to an hour if
+  someone is sending wrong codes from many addresses, and up to 24 hours for an email that got 10 wrong codes in a day.
+  That last one logs a `SECURITY: 10 wrong codes for ...` line with the address: someone may be guessing that person's
+  codes. Browsers that are already logged in keep working meanwhile. Restarting the service clears all the counters.
+- **A 421 "doesn't answer to that host name":** the request's host isn't `DECKHELPER_PUBLIC_URL`'s. Check that the
+  proxy passes the original `Host` (Caddy does by default; nginx needs `proxy_set_header Host $host`) and that the
+  public URL is the address people type.
 - **"The shared agent budget for this month is used up":** the workspace spend limit was reached. Raise it in the Console,
   or wait for the next month. `dh-web usage` shows who used it.
 - **Login works but every page bounces back to the login page:** the site isn't on HTTPS (the cookie is HTTPS-only), or
