@@ -1,7 +1,10 @@
 /**
  * Web app: a JSON API over @deck-helper/core's service layer, the in-app agent (SSE), and the built React UI
- * (dist/). Routes and response shapes are the same as the earlier Python server. With options.auth every route
- * but the login page needs a session (auth.ts); security headers and the cross-site check apply either way.
+ * (dist/). Routes and response shapes are the same as the earlier Python server.
+ *
+ * With options.auth (a hosted server with accounts), every route but the login pages needs a signed-in user, and
+ * runs inside that user's deck store (auth.ts), so it sees only their decks. Agent chats belong to the user who
+ * opened them. Security headers and the cross-site check apply either way.
  */
 
 import { existsSync, readFileSync, statSync } from "node:fs";
@@ -11,8 +14,8 @@ import { bodyLimit } from "hono/body-limit";
 import { secureHeaders } from "hono/secure-headers";
 import { streamSSE } from "hono/streaming";
 import { BadRequest, HttpError, NotFound, paths, service as svc } from "@deck-helper/core";
-import { Agent, SCAN_MAX_BYTES, SCAN_MEDIA_TYPES, ScanError, defaultModel, type ScanMediaType } from "./agent.ts";
-import { installAuth, sameOriginOnly, type AuthOptions } from "./auth.ts";
+import { Agent, LOCAL_OWNER, SCAN_MAX_BYTES, SCAN_MEDIA_TYPES, ScanError, defaultModel, type ScanMediaType } from "./agent.ts";
+import { currentUser, installAuth, sameOriginOnly, type AuthOptions } from "./auth.ts";
 
 export const DIST = resolve(import.meta.dirname, "../dist");
 
@@ -91,7 +94,13 @@ export function createApp(agent = new Agent(), options: AppOptions = {}) {
     "/api/*",
     bodyLimit({ maxSize: MAX_BODY_BYTES, onError: (c) => c.json({ error: "too_large", message: "Request body is too large" }, 413) }),
   );
-  app.get("/api/session", (c) => c.json({ auth: !!options.auth }));
+  const owner = (c: Context) => currentUser(c)?.id ?? LOCAL_OWNER;
+  /** Without accounts the one local user is the admin. */
+  const isAdmin = (c: Context) => !options.auth || currentUser(c)?.role === "admin";
+  app.get("/api/session", (c) => {
+    const user = currentUser(c);
+    return c.json({ auth: !!options.auth, user: user ? { email: user.email, role: user.role } : null });
+  });
 
   app.onError((e, c) => {
     if (e instanceof NotFound) return c.json({ error: "not_found", message: e.message }, 404);
@@ -167,7 +176,11 @@ export function createApp(agent = new Agent(), options: AppOptions = {}) {
   app.get("/api/decks/:slug/cover", (c) => {
     const f = svc.coverFile(c.req.param("slug"));
     if (!f) return c.json({ error: "not_found", message: "No uploaded cover" }, 404);
-    return c.body(f.bytes, 200, { "Content-Type": f.type, "X-Content-Type-Options": "nosniff", "Cache-Control": "private, max-age=31536000, immutable" });
+    return c.body(f.bytes, 200, {
+      "Content-Type": f.type, "X-Content-Type-Options": "nosniff", "Cache-Control": "private, max-age=31536000, immutable",
+      // with accounts, two people on one browser can each have a deck with this slug: cache per login
+      ...(options.auth ? { Vary: "Cookie" } : {}),
+    });
   });
   app.get("/api/decks/:slug/text", (c) =>
     c.text(svc.deckText(c.req.param("slug"), { include_maybe: bool(c.req.query("maybe"), true), tags: bool(c.req.query("tags"), false) })));
@@ -248,17 +261,23 @@ export function createApp(agent = new Agent(), options: AppOptions = {}) {
   app.get("/api/edhrec/combos", async (c) => c.json({ combos: await svc.edhrecCombos(list(c.req.query("names")), int(c.req.query("limit"), 20)) }));
 
   // ---------------- agent ----------------
-  app.get("/api/config", async (c) => c.json({ ...paths(), agent_model: defaultModel(), agent: await agent.status() }));
+  app.get("/api/config", async (c) => {
+    const status = await agent.status();
+    if (isAdmin(c)) return c.json({ ...paths(), agent_model: defaultModel(), agent: status });
+    // members: no server paths, and no setup hints (they name server folders and can't be acted on anyway)
+    const { hint: _hint, ...shared } = status;
+    return c.json({ agent_model: defaultModel(), agent: shared });
+  });
   app.post("/api/agent/sessions", async (c) => {
     const st = await agent.status();
     if (!st.available) return c.json({ error: "agent_unavailable", detail: st.reason ?? "agent unavailable" }, 503);
     const b = await body(c).catch(() => ({}) as Record<string, any>);
-    const s = agent.newSession(b.deck ?? null);
+    const s = agent.newSession(typeof b.deck === "string" ? b.deck : null, owner(c));
     return c.json({ id: s.id, deck: s.deck, model: defaultModel() });
   });
   app.post("/api/agent/sessions/:sid/messages", async (c) => {
     const sid = c.req.param("sid");
-    const session = agent.get(sid); // 404 before streaming starts
+    const session = agent.get(sid, owner(c)); // 404 before streaming starts, also for someone else's chat
     const b = await body(c);
     if (typeof b.deck === "string" && b.deck) session.deck = b.deck; // the page's deck, which a rename may have moved
     const text = String(b.text ?? "").trim();
@@ -266,11 +285,12 @@ export function createApp(agent = new Agent(), options: AppOptions = {}) {
     c.header("Cache-Control", "no-cache");
     c.header("X-Accel-Buffering", "no");
     return streamSSE(c, async (stream) => {
-      for await (const ev of agent.chat(sid, text, b.model)) await stream.writeSSE({ data: JSON.stringify(ev) });
+      for await (const ev of agent.chat(sid, text, b.model, owner(c))) await stream.writeSSE({ data: JSON.stringify(ev) });
     });
   });
 
   // ---------------- photo scan ----------------
+  const scanning = new Set<string>(); // one photo at a time per user: each costs agent budget
   // One photo per request (a base64 data URL); the answer is the Scryfall-checked cards seen in it.
   app.post("/api/scan", async (c) => {
     const st = await agent.status();
@@ -281,7 +301,14 @@ export function createApp(agent = new Agent(), options: AppOptions = {}) {
     if (!m) throw new BadRequest("'image' must be a base64 data URL");
     if (!(SCAN_MEDIA_TYPES as readonly string[]).includes(m[1])) throw new BadRequest(`Unsupported image type ${m[1]} (use JPEG, PNG, WebP or GIF)`);
     if (m[2].length * 0.75 > SCAN_MAX_BYTES) throw new BadRequest("Image is larger than 5 MB");
-    return c.json(await agent.scan({ media_type: m[1] as ScanMediaType, data: m[2] }, b.model));
+    const who = owner(c);
+    if (scanning.has(who)) return c.json({ error: "busy", message: "A photo is already being read. Wait for it to finish." }, 429);
+    scanning.add(who);
+    try {
+      return c.json(await agent.scan({ media_type: m[1] as ScanMediaType, data: m[2] }, b.model, who));
+    } finally {
+      scanning.delete(who);
+    }
   });
 
   // ---------------- UI (built React app) ----------------

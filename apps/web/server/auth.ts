@@ -1,107 +1,27 @@
 /**
  * Login for a deck-helper server that is reachable from the internet (see docs/DEPLOYMENT.md).
  *
- * One owner, one password. The server stores only a scrypt hash of it (DECKHELPER_PASSWORD_HASH, made with
- * `dh-web --hash-password`). Logging in creates a random session token, sent as an HttpOnly, Secure,
- * SameSite=Strict `__Host-` cookie. The server keeps only the token's SHA-256 digest: in memory, and in
- * DECKHELPER_SESSIONS_FILE when set, so a restart doesn't log you out. A new password hash ends every session.
- * Failed logins are limited per client (an IPv6 /64 counts as one client) and overall. Password checks run one at
- * a time, so a flood of logins cannot exhaust the server's memory or CPU.
+ * Invite-only email codes (accounts.ts): someone types their email, gets a 6-digit code if the email is
+ * allowlisted, and types it in. The page looks the same either way, so it never says who has access. The session is
+ * better-auth's signed, HttpOnly, Secure, SameSite=Strict cookie, checked against the database on every request.
+ *
+ * Every request after the gate runs inside the signed-in user's deck store (withStore), so deck code can only see
+ * that user's decks. Requests for a code and code checks are limited per client (an IPv6 /64 counts as one client),
+ * per email address, and overall.
  *
  * Every state-changing request, with or without auth, must come from the app's own origin (isSameOriginRequest).
  * That stops other websites from editing decks through the user's browser.
  */
 
-import { createHash, randomBytes, scrypt, timingSafeEqual, type ScryptOptions } from "node:crypto";
-import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { getConnInfo } from "@hono/node-server/conninfo";
 import type { Context, Hono, MiddlewareHandler } from "hono";
 import { bodyLimit } from "hono/body-limit";
-import { deleteCookie, getCookie, setCookie } from "hono/cookie";
+import { withStore, type DeckStore } from "@deck-helper/core";
+import { CODE_TTL_SECONDS, type AccountUser, type Accounts } from "./accounts.ts";
 
-export const SESSION_COOKIE = "__Host-dh_session";
-export const MIN_PASSWORD_LENGTH = 12;
-const MAX_PASSWORD_LENGTH = 1024;
-const KEY_BYTES = 32;
-const SALT_BYTES = 16;
-/** OWASP's recommended minimum for scrypt: N = 2^17, r = 8, p = 1 (about 128 MiB and 0.2-0.5 s per check). */
-export const DEFAULT_COST = { log2N: 17, r: 8, p: 1 };
-const MAX_SESSIONS = 50;
 const MAX_TRACKED_CLIENTS = 10_000;
-/** Password checks allowed to wait for the one running; more get a 429 straight away. */
-const MAX_QUEUED_CHECKS = 4;
+const MAX_EMAIL_LENGTH = 254;
 const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
-
-// ---------------- password hashes ----------------
-
-export interface ScryptCost {
-  log2N: number;
-  r: number;
-  p: number;
-}
-
-export interface PasswordHash extends ScryptCost {
-  salt: Buffer;
-  key: Buffer;
-}
-
-function deriveKey(password: string, salt: Buffer, cost: ScryptCost): Promise<Buffer> {
-  const N = 2 ** cost.log2N;
-  const options: ScryptOptions = { N, r: cost.r, p: cost.p, maxmem: 256 * N * cost.r * cost.p };
-  return new Promise((resolve, reject) =>
-    scrypt(password.normalize("NFC"), salt, KEY_BYTES, options, (error, key) => (error ? reject(error) : resolve(key))),
-  );
-}
-
-/**
- * `scrypt:<log2 N>:<r>:<p>:<salt>:<key>` with base64url salt and key. The format has no `$`, `#`, quotes or spaces,
- * so it survives .env files and systemd EnvironmentFile= without escaping.
- */
-export async function hashPassword(password: string, cost: ScryptCost = DEFAULT_COST): Promise<string> {
-  const salt = randomBytes(SALT_BYTES);
-  const key = await deriveKey(password, salt, cost);
-  return ["scrypt", cost.log2N, cost.r, cost.p, salt.toString("base64url"), key.toString("base64url")].join(":");
-}
-
-export function parsePasswordHash(text: string): PasswordHash {
-  const parts = text.trim().split(":");
-  const invalid = new Error("DECKHELPER_PASSWORD_HASH is not a valid hash. Make a new one with `dh-web --hash-password`.");
-  if (parts.length !== 6 || parts[0] !== "scrypt") throw invalid;
-  const [log2N, r, p] = parts.slice(1, 4).map((part) => (/^\d{1,3}$/.test(part) ? Number(part) : NaN));
-  const isBase64Url = (part: string) => /^[A-Za-z0-9_-]+$/.test(part);
-  if (!isBase64Url(parts[4]) || !isBase64Url(parts[5])) throw invalid;
-  const salt = Buffer.from(parts[4], "base64url");
-  const key = Buffer.from(parts[5], "base64url");
-  if (!(log2N >= 14 && log2N <= 22 && r >= 1 && r <= 32 && p >= 1 && p <= 16)) throw invalid;
-  if (salt.length < SALT_BYTES || key.length !== KEY_BYTES) throw invalid;
-  return { log2N, r, p, salt, key };
-}
-
-export async function verifyPassword(password: string, hash: PasswordHash): Promise<boolean> {
-  const key = await deriveKey(password, hash.salt, hash);
-  return timingSafeEqual(key, hash.key);
-}
-
-/** Runs tasks one at a time; refuses (returns null) when too many are already waiting. */
-class OneAtATime {
-  private tail: Promise<void> = Promise.resolve();
-  private pending = 0;
-  private readonly maxQueued: number;
-  constructor(maxQueued: number) {
-    this.maxQueued = maxQueued;
-  }
-
-  run<T>(task: () => Promise<T>): Promise<T> | null {
-    if (this.pending > this.maxQueued) return null;
-    this.pending++;
-    const result = this.tail.then(task);
-    this.tail = result.then(
-      () => { this.pending--; },
-      () => { this.pending--; },
-    );
-    return result;
-  }
-}
 
 // ---------------- login limits ----------------
 
@@ -112,8 +32,12 @@ export interface LoginLimits {
   overallWindowMs: number;
 }
 
-/** 5 tries per client per 15 minutes, and 100 failed tries per hour from everyone together. */
-export const DEFAULT_LIMITS: LoginLimits = { perClient: 5, perClientWindowMs: 15 * 60_000, overall: 100, overallWindowMs: 60 * 60_000 };
+/**
+ * Per client: 10 requests (asking for a code or checking one) per 15 minutes. Overall: 200 per hour from everyone
+ * together, where a successful login gives its tries back. Per email: 3 codes per 15 minutes.
+ */
+export const DEFAULT_LIMITS: LoginLimits = { perClient: 10, perClientWindowMs: 15 * 60_000, overall: 200, overallWindowMs: 60 * 60_000 };
+export const CODES_PER_EMAIL = { perClient: 3, perClientWindowMs: 15 * 60_000, overall: Number.POSITIVE_INFINITY, overallWindowMs: 1 };
 
 export class LoginLimiter {
   private readonly byClient = new Map<string, number[]>();
@@ -140,7 +64,7 @@ export class LoginLimiter {
     return waits.length ? Math.max(1, Math.ceil(Math.max(...waits) / 1000)) : 0;
   }
 
-  /** Counts a try before the password is checked, so parallel tries cannot slip past the limit. */
+  /** Counts a try before it is checked, so parallel tries cannot slip past the limit. */
   recordAttempt(client: string): void {
     const now = this.now();
     this.overall.push(now);
@@ -150,15 +74,16 @@ export class LoginLimiter {
     if (this.byClient.size > MAX_TRACKED_CLIENTS) this.byClient.delete(this.byClient.keys().next().value!);
   }
 
-  /** A correct password clears this client's count and takes its try back out of the overall count. */
-  recordSuccess(client: string): void {
+  /** A successful login clears this client's count and takes its tries back out of the overall count. */
+  recordSuccess(client: string, tries = 1): void {
+    const refund = Math.min(tries, this.byClient.get(client)?.length ?? 0, this.overall.length);
     this.byClient.delete(client);
-    this.overall.pop();
+    if (refund > 0) this.overall.splice(this.overall.length - refund, refund);
   }
 }
 
 /**
- * The key failed logins are counted under. An IPv6 user usually holds a whole /64, so one address per guess
+ * The key login tries are counted under. An IPv6 user usually holds a whole /64, so one address per guess
  * would dodge the per-client limit: count the /64. IPv4-mapped IPv6 (::ffff:1.2.3.4) counts as the IPv4 address.
  */
 export function limitKey(address: string): string {
@@ -174,78 +99,6 @@ export function limitKey(address: string): string {
   const prefix = groups.slice(0, 4).map((group) => parseInt(group, 16));
   if (prefix.length < 4 || prefix.some((group) => Number.isNaN(group) || group > 0xffff)) return address;
   return `${prefix.map((group) => group.toString(16)).join(":")}::/64`;
-}
-
-// ---------------- sessions ----------------
-
-const digest = (token: string) => createHash("sha256").update(token).digest("hex");
-
-export interface SessionStore {
-  /** File that keeps sessions across restarts. It holds only token digests, which can't be used as cookies. */
-  file: string;
-  /** Sessions saved under a different scope are dropped on load: a new password hash logs every browser out. */
-  scope: string;
-}
-
-export class Sessions {
-  /** SHA-256 of the token -> expiry time (ms). Only digests are kept, never the tokens themselves. */
-  private readonly expiryByDigest = new Map<string, number>();
-  readonly maxAgeMs: number;
-  private readonly now: () => number;
-  private readonly store: SessionStore | undefined;
-
-  constructor(maxAgeMs: number, now: () => number = Date.now, store?: SessionStore) {
-    this.maxAgeMs = maxAgeMs;
-    this.now = now;
-    this.store = store;
-    if (store) this.load(store);
-  }
-
-  private load(store: SessionStore): void {
-    if (!existsSync(store.file)) return;
-    try {
-      const saved = JSON.parse(readFileSync(store.file, "utf8")) as { scope?: unknown; sessions?: Record<string, unknown> };
-      if (saved.scope !== store.scope || !saved.sessions || typeof saved.sessions !== "object") return;
-      const now = this.now();
-      for (const [key, expiry] of Object.entries(saved.sessions)) {
-        // a shorter DECKHELPER_SESSION_DAYS also shortens sessions made before it
-        if (/^[0-9a-f]{64}$/.test(key) && typeof expiry === "number" && expiry > now && expiry <= now + this.maxAgeMs)
-          this.expiryByDigest.set(key, expiry);
-      }
-    } catch (error) {
-      console.warn(`deck-helper: ignoring unreadable sessions file ${store.file}: ${(error as Error).message}`);
-    }
-  }
-
-  private save(): void {
-    if (!this.store) return;
-    const temporary = `${this.store.file}.${randomBytes(4).toString("hex")}.tmp`;
-    const sessions = Object.fromEntries(this.expiryByDigest);
-    writeFileSync(temporary, JSON.stringify({ scope: this.store.scope, sessions }), { mode: 0o600 });
-    renameSync(temporary, this.store.file);
-  }
-
-  create(): string {
-    const token = randomBytes(32).toString("base64url");
-    this.expiryByDigest.set(digest(token), this.now() + this.maxAgeMs);
-    if (this.expiryByDigest.size > MAX_SESSIONS) this.expiryByDigest.delete(this.expiryByDigest.keys().next().value!);
-    this.save();
-    return token;
-  }
-
-  isValid(token: string | undefined): boolean {
-    if (!token) return false;
-    const key = digest(token);
-    const expiry = this.expiryByDigest.get(key);
-    if (expiry === undefined) return false;
-    if (expiry > this.now()) return true;
-    this.expiryByDigest.delete(key);
-    return false;
-  }
-
-  revoke(token: string | undefined): void {
-    if (token && this.expiryByDigest.delete(digest(token))) this.save();
-  }
 }
 
 // ---------------- request checks ----------------
@@ -300,9 +153,12 @@ export function safeNextPath(value: unknown): string {
 const escapeHtml = (text: string) =>
   text.replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[ch]!);
 
+const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+const minutes = (seconds: number) => plural(Math.ceil(seconds / 60), "minute");
+
 // ---------------- pages ----------------
 
-function loginPage(next: string, message = ""): string {
+function page(body: string): string {
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -317,18 +173,37 @@ function loginPage(next: string, message = ""): string {
 <body>
 <main>
 <h1>Deck Helper</h1>
-<form method="post" action="/login">
-<input type="hidden" name="next" value="${escapeHtml(next)}">
-<input type="text" name="username" value="deck-helper" autocomplete="username" hidden>
-<label for="password">Password</label>
-<input id="password" name="password" type="password" autocomplete="current-password" maxlength="${MAX_PASSWORD_LENGTH}" required autofocus>
-${message ? `<p class="message" role="alert">${escapeHtml(message)}</p>` : ""}
-<button type="submit">Log in</button>
-</form>
+${body}
 </main>
 </body>
 </html>
 `;
+}
+
+const alert = (message: string) => (message ? `<p class="message" role="alert">${escapeHtml(message)}</p>` : "");
+
+function emailPage(next: string, message = "", email = ""): string {
+  return page(`<form method="post" action="/login">
+<input type="hidden" name="next" value="${escapeHtml(next)}">
+<label for="email">Email</label>
+<input id="email" name="email" type="email" value="${escapeHtml(email)}" autocomplete="email" maxlength="${MAX_EMAIL_LENGTH}" required autofocus>
+${alert(message)}
+<button type="submit">Email me a login code</button>
+</form>
+<p class="note">Deck Helper is invite only.</p>`);
+}
+
+function codePage(next: string, email: string, message = ""): string {
+  return page(`<form method="post" action="/login/verify">
+<input type="hidden" name="next" value="${escapeHtml(next)}">
+<input type="hidden" name="email" value="${escapeHtml(email)}">
+<p class="note">If <strong>${escapeHtml(email)}</strong> has access, a 6-digit code is on its way. It expires in ${minutes(CODE_TTL_SECONDS)}.</p>
+<label for="code">Code</label>
+<input id="code" name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required autofocus>
+${alert(message)}
+<button type="submit">Log in</button>
+</form>
+<p class="note"><a href="/login?next=${encodeURIComponent(next)}">Use a different email, or get a new code</a></p>`);
 }
 
 const LOGIN_CSS = `
@@ -336,14 +211,18 @@ const LOGIN_CSS = `
 * { box-sizing: border-box; }
 body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #0f1013; color: #e8e6e3;
   font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
-main { width: min(340px, calc(100vw - 32px)); padding: 28px; border: 1px solid #2a2c33; border-radius: 12px; background: #16171c; }
+main { width: min(360px, calc(100vw - 32px)); padding: 28px; border: 1px solid #2a2c33; border-radius: 12px; background: #16171c; }
 h1 { margin: 0 0 20px; font-size: 20px; font-weight: 600; }
 form { display: grid; gap: 10px; }
 label { font-size: 13px; color: #a9a7a3; }
 input { width: 100%; padding: 9px 11px; border: 1px solid #34363e; border-radius: 8px; background: #0f1013; color: inherit; font: inherit; }
+input[name=code] { letter-spacing: 0.3em; font-size: 18px; }
 input:focus { outline: 2px solid #c9a227; outline-offset: 1px; }
 button { margin-top: 6px; padding: 9px; border: 0; border-radius: 8px; background: #c9a227; color: #17140a; font: inherit; font-weight: 600; cursor: pointer; }
 .message { margin: 0; color: #ff8a80; font-size: 13px; }
+.note { margin: 14px 0 0; color: #a9a7a3; font-size: 13px; }
+form .note { margin: 0 0 4px; }
+a { color: #c9a227; }
 `;
 
 /**
@@ -354,32 +233,56 @@ const SAME_SITE_RELOAD = `<!doctype html><html lang="en"><head><meta charset="ut
 
 // ---------------- wiring ----------------
 
+export type AuthEnv = { Variables: { user: AccountUser } };
+
 export interface AuthOptions {
-  passwordHash: PasswordHash;
+  accounts: Accounts;
+  /** The deck store a signed-in user's requests run against (their own decks only). */
+  storeFor: (user: AccountUser) => DeckStore;
   /** Take the client address from X-Forwarded-For (only when the server is reachable through the proxy alone). */
   trustProxy?: boolean;
-  sessionDays?: number;
-  /** Keep sessions (as digests) in this file so a restart doesn't log you out. In memory only when unset. */
-  sessionsFile?: string;
   limits?: LoginLimits;
   now?: () => number;
 }
 
-/** Paths a logged-out browser may use: the login page, what it needs, and logout (harmless without a session). */
-const PUBLIC_PATHS = new Set(["/login", "/login.css", "/favicon.svg", "/logout"]);
+/** Paths a logged-out browser may use: the login pages, what they need, and logout (harmless without a session). */
+const PUBLIC_PATHS = new Set(["/login", "/login/verify", "/login.css", "/favicon.svg", "/logout"]);
+
+/** The signed-in user. Only valid in routes behind installAuth's gate. */
+export function currentUser(c: Context): AccountUser | undefined {
+  return (c as Context<AuthEnv>).get("user");
+}
 
 /** Adds /login, /logout and a gate in front of every other route. Call before registering the app's routes. */
-export function installAuth(app: Hono, options: AuthOptions): void {
+export function installAuth(app: Hono<any>, options: AuthOptions): void {
+  const { accounts } = options;
   const now = options.now ?? Date.now;
-  const scope = createHash("sha256").update(options.passwordHash.salt).update(options.passwordHash.key).digest("hex").slice(0, 32);
-  const store = options.sessionsFile ? { file: options.sessionsFile, scope } : undefined;
-  const sessions = new Sessions((options.sessionDays ?? 14) * 24 * 3600_000, now, store);
-  const limiter = new LoginLimiter(options.limits ?? DEFAULT_LIMITS, now);
-  const checks = new OneAtATime(MAX_QUEUED_CHECKS);
+  const clients = new LoginLimiter(options.limits ?? DEFAULT_LIMITS, now);
+  const codesPerEmail = new LoginLimiter(CODES_PER_EMAIL, now);
   const noStore = { "Cache-Control": "no-store" };
+  const appendCookies = (c: Context, cookies: string[]) => cookies.forEach((cookie) => c.header("Set-Cookie", cookie, { append: true }));
+
+  /** Checks the per-client limit and counts this try. Returns the seconds to wait, or 0. */
+  const limited = (c: Context): { client: string; wait: number } => {
+    const client = limitKey(clientAddress(c, !!options.trustProxy));
+    const wait = clients.retryAfter(client);
+    if (!wait) clients.recordAttempt(client);
+    return { client, wait };
+  };
+  const readForm = async (c: Context) => {
+    const form = await c.req.parseBody().catch(() => ({}) as Record<string, unknown>);
+    const text = (key: string, max: number) => (typeof form[key] === "string" && (form[key] as string).length <= max ? (form[key] as string).trim() : "");
+    return { next: safeNextPath(form.next), email: text("email", MAX_EMAIL_LENGTH).toLowerCase(), code: text("code", 16) };
+  };
 
   app.use("*", async (c, next) => {
-    if (PUBLIC_PATHS.has(c.req.path) || sessions.isValid(getCookie(c, SESSION_COOKIE))) return next();
+    if (PUBLIC_PATHS.has(c.req.path)) return next();
+    const signedIn = await accounts.userFor(c.req.raw.headers);
+    if (signedIn) {
+      appendCookies(c, signedIn.setCookies);
+      c.set("user", signedIn.user);
+      return withStore(options.storeFor(signedIn.user), () => next());
+    }
     if (c.req.path.startsWith("/api/")) return c.json({ error: "unauthorized", message: "Log in to use deck-helper." }, 401, noStore);
     if (c.req.method !== "GET" && c.req.method !== "HEAD") return c.text("Log in first.", 401, noStore);
     if (c.req.header("sec-fetch-site") === "cross-site") return c.html(SAME_SITE_RELOAD, 200, noStore);
@@ -389,46 +292,48 @@ export function installAuth(app: Hono, options: AuthOptions): void {
 
   app.get("/login.css", (c) => c.body(LOGIN_CSS, 200, { "Content-Type": "text/css; charset=utf-8", "Cache-Control": "public, max-age=3600" }));
 
-  app.get("/login", (c) => {
+  app.get("/login", async (c) => {
     const next = safeNextPath(c.req.query("next"));
-    if (sessions.isValid(getCookie(c, SESSION_COOKIE))) return c.redirect(next, 303);
-    return c.html(loginPage(next), 200, noStore);
+    if (await accounts.userFor(c.req.raw.headers)) return c.redirect(next, 303);
+    return c.html(emailPage(next), 200, noStore);
   });
 
-  app.post(
-    "/login",
-    bodyLimit({ maxSize: 8 * 1024, onError: (c) => c.text("Request too large.", 413) }),
-    async (c) => {
-      const form = await c.req.parseBody().catch(() => ({}) as Record<string, unknown>);
-      const next = safeNextPath(form.next);
-      const address = clientAddress(c, !!options.trustProxy);
-      const client = limitKey(address);
-      const wait = limiter.retryAfter(client);
-      if (wait) {
-        const minutes = Math.ceil(wait / 60);
-        return c.html(loginPage(next, `Too many tries. Wait ${minutes} minute${minutes === 1 ? "" : "s"} and try again.`), 429, {
-          ...noStore, "Retry-After": String(wait),
-        });
-      }
-      limiter.recordAttempt(client);
-      const password = typeof form.password === "string" && form.password.length <= MAX_PASSWORD_LENGTH ? form.password : "";
-      const check = password ? checks.run(() => verifyPassword(password, options.passwordHash)) : Promise.resolve(false);
-      if (!check) return c.html(loginPage(next, "The server is busy. Try again in a moment."), 429, { ...noStore, "Retry-After": "5" });
-      if (!(await check)) {
-        console.warn(`deck-helper: failed login from ${address}`);
-        return c.html(loginPage(next, "Wrong password."), 401, noStore);
-      }
-      limiter.recordSuccess(client);
-      setCookie(c, SESSION_COOKIE, sessions.create(), {
-        path: "/", httpOnly: true, secure: true, sameSite: "Strict", maxAge: Math.floor(sessions.maxAgeMs / 1000),
-      });
-      return c.redirect(next, 303);
-    },
-  );
+  const smallBody = bodyLimit({ maxSize: 8 * 1024, onError: (c) => c.text("Request too large.", 413) });
 
-  app.post("/logout", (c) => {
-    sessions.revoke(getCookie(c, SESSION_COOKIE));
-    deleteCookie(c, SESSION_COOKIE, { path: "/", secure: true });
+  // Step 1: ask for a code. The answer is the same whether or not the email is allowlisted.
+  app.post("/login", smallBody, async (c) => {
+    const { next, email } = await readForm(c);
+    const { wait } = limited(c);
+    if (wait) return c.html(emailPage(next, `Too many tries. Wait ${minutes(wait)} and try again.`, email), 429, { ...noStore, "Retry-After": String(wait) });
+    if (!email) return c.html(emailPage(next, "Type your email address."), 400, noStore);
+    const emailWait = codesPerEmail.retryAfter(email);
+    if (emailWait)
+      return c.html(codePage(next, email, `Several codes were asked for already. Use the newest one, or wait ${minutes(emailWait)} for another.`), 429, {
+        ...noStore, "Retry-After": String(emailWait),
+      });
+    codesPerEmail.recordAttempt(email);
+    await accounts.sendCode(email);
+    return c.html(codePage(next, email), 200, noStore);
+  });
+
+  // Step 2: check the code and start a session.
+  app.post("/login/verify", smallBody, async (c) => {
+    const { next, email, code } = await readForm(c);
+    const { client, wait } = limited(c);
+    if (wait) return c.html(codePage(next, email, `Too many tries. Wait ${minutes(wait)} and try again.`), 429, { ...noStore, "Retry-After": String(wait) });
+    const result = await accounts.signIn(email, code.replace(/\s/g, ""));
+    if (!result.ok) {
+      console.warn(`deck-helper: failed login code for ${JSON.stringify(email)} from ${JSON.stringify(clientAddress(c, !!options.trustProxy))}`);
+      if (result.reason === "too_many_tries") return c.html(emailPage(next, "Too many wrong codes. Ask for a new one.", email), 401, noStore);
+      return c.html(codePage(next, email, "That code is wrong or has expired."), 401, noStore);
+    }
+    clients.recordSuccess(client, 2); // the code request and this check
+    appendCookies(c, result.setCookies);
+    return c.redirect(next, 303);
+  });
+
+  app.post("/logout", async (c) => {
+    appendCookies(c, await accounts.signOut(c.req.raw.headers));
     return c.redirect("/login", 303);
   });
 }
