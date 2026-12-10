@@ -130,7 +130,16 @@ TypeScript npm workspace; Node runs the `.ts` files directly.
 - `packages/core/src/`: `scryfall.ts` (cards, images, prices; cached), `edhrec.ts`, `spellbook.ts` (combos,
   bracket estimate), `archidekt.ts` (read-only import), `moxfield.ts` (text publish plan), `deck.ts` (deck files,
   text import/export, blocks, history, diff), `analysis.ts` (roles, curve, legality), `recommend.ts` (pool + scoring)
+- **Deck storage:** `store.ts` (the `DeckStore` interface, `FileDeckStore`, and the per-request store: `withStore`,
+  `currentStore`) and `sqliteStore.ts` (`SqliteDeckStore`: one owner's decks in SQLite). Deck code must go through
+  `currentStore()`, never the file system directly: on a hosted server there is no default store, so code outside a
+  signed-in request fails instead of reaching another user's decks.
 - `packages/cli/` (`dh`), `packages/mcp/` (`dh-mcp`), `apps/web/` (React UI in `src/`, Hono server + agent in `server/`)
+- **Hosted mode** (`apps/web/server/`, on when `DECKHELPER_DATABASE` is set): `accounts.ts` (better-auth, invite-only
+  email codes), `auth.ts` (login pages, limits, the gate that runs each request in the user's store), `mail.ts`
+  (Resend), `usage.ts` (agent spend per user), `admin.ts` (`dh-web users|usage|import-decks|export-decks|backup`).
+  A new API route or agent tool is covered by `server/test/isolation.test.ts` automatically; keep it passing.
+  Design: `docs/design/multi-user.md`; operations: `docs/DEPLOYMENT.md`.
 - Tests sit next to each package (`node --test`). Run everything with `npm test`; types with `npm run typecheck`.
 
 ## Changing this repository
