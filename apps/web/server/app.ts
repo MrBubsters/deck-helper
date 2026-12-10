@@ -1,16 +1,45 @@
 /**
- * Local web app: a JSON API over @deck-helper/core's service layer, the in-app agent (SSE), and the built
- * React UI (dist/). Routes and response shapes are the same as the earlier Python server.
+ * Web app: a JSON API over @deck-helper/core's service layer, the in-app agent (SSE), and the built React UI
+ * (dist/). Routes and response shapes are the same as the earlier Python server. With options.auth every route
+ * but the login page needs a session (auth.ts); security headers and the cross-site check apply either way.
  */
 
 import { existsSync, readFileSync, statSync } from "node:fs";
-import { extname, join, normalize, resolve } from "node:path";
+import { extname, join, normalize, resolve, sep } from "node:path";
 import { Hono, type Context } from "hono";
+import { bodyLimit } from "hono/body-limit";
+import { secureHeaders } from "hono/secure-headers";
 import { streamSSE } from "hono/streaming";
 import { BadRequest, HttpError, NotFound, paths, service as svc } from "@deck-helper/core";
 import { Agent, SCAN_MAX_BYTES, SCAN_MEDIA_TYPES, ScanError, defaultModel, type ScanMediaType } from "./agent.ts";
+import { installAuth, sameOriginOnly, type AuthOptions } from "./auth.ts";
 
 export const DIST = resolve(import.meta.dirname, "../dist");
+
+/** The largest request body: an 8 MB cover upload, or a 5 MB photo as base64 JSON (about 6.7 MB). */
+export const MAX_BODY_BYTES = 10 * 1024 * 1024;
+
+export interface AppOptions {
+  /** Require a login (see auth.ts). Without it the app is open to anyone who can reach it: local use only. */
+  auth?: AuthOptions;
+}
+
+/**
+ * Scripts, styles and fonts come only from this server. Images may come from any https host (Scryfall art, and
+ * cover images the user links), from data: URLs and from blob: previews of photos and uploads.
+ */
+const CONTENT_SECURITY_POLICY = {
+  defaultSrc: ["'self'"],
+  scriptSrc: ["'self'"],
+  styleSrc: ["'self'"],
+  imgSrc: ["'self'", "data:", "blob:", "https:"],
+  fontSrc: ["'self'", "data:"],
+  connectSrc: ["'self'"],
+  objectSrc: ["'none'"],
+  baseUri: ["'none'"],
+  formAction: ["'self'"],
+  frameAncestors: ["'none'"],
+};
 
 const MIME: Record<string, string> = {
   ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8",
@@ -36,8 +65,33 @@ function need(b: Record<string, any>, ...keys: string[]) {
   for (const k of keys) if (b[k] === undefined || b[k] === null) throw new BadRequest(`Missing field '${k}'`);
 }
 
-export function createApp(agent = new Agent()) {
+export function createApp(agent = new Agent(), options: AppOptions = {}) {
   const app = new Hono();
+
+  // ---------------- security (order matters: these run before every route) ----------------
+  app.use(
+    "*",
+    secureHeaders({
+      contentSecurityPolicy: CONTENT_SECURITY_POLICY,
+      crossOriginEmbedderPolicy: false, // card art is served by Scryfall without CORP headers
+      xFrameOptions: "DENY",
+      // not "no-referrer": that makes browsers send `Origin: null` on form posts, which sameOriginOnly refuses
+      referrerPolicy: "same-origin",
+    }),
+  );
+  app.use("*", async (c, next) => {
+    await next();
+    c.header("X-Robots-Tag", "noindex, nofollow");
+    // deck data must not linger in browser or proxy caches; the cover route sets its own private caching
+    if (c.req.path.startsWith("/api/") && !c.res.headers.has("Cache-Control")) c.header("Cache-Control", "no-store");
+  });
+  app.use("*", sameOriginOnly);
+  if (options.auth) installAuth(app, options.auth);
+  app.use(
+    "/api/*",
+    bodyLimit({ maxSize: MAX_BODY_BYTES, onError: (c) => c.json({ error: "too_large", message: "Request body is too large" }, 413) }),
+  );
+  app.get("/api/session", (c) => c.json({ auth: !!options.auth }));
 
   app.onError((e, c) => {
     if (e instanceof NotFound) return c.json({ error: "not_found", message: e.message }, 404);
@@ -235,8 +289,14 @@ export function createApp(agent = new Agent()) {
     if (c.req.path.startsWith("/api/")) return c.json({ error: "not_found", message: `No route ${c.req.path}` }, 404);
     if (!existsSync(join(DIST, "index.html")))
       return c.text("UI not built. Run `npm run build` (repo root), or use `npm run dev` for the dev server on :5173.", 503);
-    const file = normalize(join(DIST, decodeURIComponent(c.req.path)));
-    const target = file.startsWith(DIST) && existsSync(file) && statSync(file).isFile() ? file : join(DIST, "index.html");
+    let file: string;
+    try {
+      file = normalize(join(DIST, decodeURIComponent(c.req.path)));
+    } catch {
+      return c.text("Bad path", 400); // malformed %-escape
+    }
+    // DIST + separator, so a sibling folder such as dist-old/ can't pass the check
+    const target = file.startsWith(DIST + sep) && existsSync(file) && statSync(file).isFile() ? file : join(DIST, "index.html");
     const ext = extname(target);
     if (target.includes(`${DIST}/assets/`)) c.header("Cache-Control", "public, max-age=31536000, immutable");
     return c.body(readFileSync(target), 200, { "Content-Type": MIME[ext] ?? "application/octet-stream" });

@@ -9,11 +9,18 @@ export class ApiError extends Error {
   }
 }
 
+/** The session ended (expired, logged out elsewhere, server restarted): go to the login page and come back here. */
+function goToLogin(): void {
+  const here = window.location.pathname + window.location.search + window.location.hash;
+  window.location.assign(`/login?next=${encodeURIComponent(here)}`);
+}
+
 async function req<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(path, {
     ...init,
     headers: { "Content-Type": "application/json", ...(init?.headers || {}) },
   });
+  if (res.status === 401) goToLogin();
   const text = await res.text();
   if (!res.ok) {
     let msg = text;
@@ -60,6 +67,8 @@ export interface CompareResult {
 }
 
 export const api = {
+  /** Whether this server requires a login (then the UI shows "Log out"). */
+  session: () => req<{ auth: boolean }>("/api/session"),
   listDecks: () => req<{ decks: DeckSummary[] }>("/api/decks").then((r) => r.decks),
   getDeck: (slug: string) => req<Deck>(`/api/decks/${encodeURIComponent(slug)}?cards=true&history=20`),
   formats: () => req<{ formats: FormatInfo[] }>("/api/formats").then((r) => r.formats),

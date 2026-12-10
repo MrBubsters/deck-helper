@@ -40,8 +40,11 @@ cp .env.example ~/.config/deck-helper/.env    # or ./.env in the repo root; both
 
 ```bash
 npm run web                               # http://127.0.0.1:8787 (serves the built UI + API)
-npm run web -- --host 0.0.0.0             # reachable from your phone on the same network (no login!)
+npm run web -- --host 0.0.0.0 --no-auth   # reachable from your phone on the same network (no login: trusted LAN only)
 ```
+
+Without `--no-auth`, `dh-web` refuses any host but loopback unless a login is configured
+(`DECKHELPER_PASSWORD_HASH`). To put it on the internet, follow [DEPLOYMENT.md](DEPLOYMENT.md).
 
 UI development, two terminals, both hot-reloading:
 

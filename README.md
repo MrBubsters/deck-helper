@@ -27,8 +27,10 @@ under `/api` **and** the built UI from `apps/web/dist`. There is no separate bac
 
 ```bash
 npm run web                               # API + built UI on http://127.0.0.1:8787 (needs `npm run build` first)
-npm run web -- --no-browser --port 9000   # options: --host, --port, --no-browser
+npm run web -- --no-browser --port 9000   # options: --host, --port, --no-browser (all: npm run web -- --help)
 ```
+
+To host it on a server you can reach from anywhere, with a login, see [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
 
 ### Development (hot reload): two terminals
 

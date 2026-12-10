@@ -250,6 +250,7 @@ input[type="checkbox"] { accent-color: var(--accent); width: 15px; height: 15px;
 .deck-item-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .deck-item-sub { color: var(--muted); font-size: 0.76rem; display: flex; align-items: center; gap: 0.4rem; overflow: hidden; white-space: nowrap; }
 .sidebar-foot { border-top: 1px solid var(--line); padding: 0.85rem 0.35rem 0; color: #6d6859; font-size: 0.74rem; line-height: 1.5; }
+.logout-form { margin: 0.6rem 0 0; }
 .main { overflow: auto; }
 
 /* ---------- welcome ---------- */
