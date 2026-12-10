@@ -254,7 +254,7 @@ say "Too many tries" (wait 15 minutes to try again).
 
   ```bash
   cd /opt/deck-helper && sudo -u deckhelper env DECKHELPER_DECKS_DIR=/var/lib/deck-helper/decks DECKHELPER_CACHE_DIR=/var/cache/deck-helper \
-    DECKHELPER_CONFIG_DIR=/etc/deck-helper/no-config node /opt/deck-helper/packages/cli/src/main.ts deck list --brief
+    DECKHELPER_CONFIG_DIR=/etc/deck-helper/no-config node /opt/deck-helper/packages/cli/src/main.ts deck list
   ```
 
   The web app's Agent panel uses the same tools as the MCP server, so it covers most agent work. Connecting Claude Code
