@@ -20,6 +20,7 @@ import type { CardImages } from "./scryfall.ts";
 import { collection, search } from "./scryfall.ts";
 import type { CardSummary } from "./scryfall.ts";
 import { formatRules } from "./formats.ts";
+import { textMatcher } from "./textMatch.ts";
 
 /** Legal (or restricted) in the format; summaries cached before legalities existed fall back to commander_legal. */
 function isLegal(c: CardSummary, format: string): boolean {
@@ -216,7 +217,7 @@ export async function recommend(req: RecommendRequest) {
   const maybe = new Set(req.deck ? Object.keys(req.deck.boards.maybeboard) : []);
   const colorLimited = (req.commanders?.length ?? 0) > 0 || req.colors != null;
   const ci = colorLimited ? new Set(req.colors ?? "") : null;
-  const textRe = req.text ? new RegExp(req.text, "i") : null;
+  const textMatches = req.text ? textMatcher(req.text) : null; // linear time: never a raw regex (textMatch.ts)
   const includeLands = req.include_lands ?? true;
 
   const out: Candidate[] = [];
@@ -232,7 +233,7 @@ export async function recommend(req: RecommendRequest) {
     if (req.types?.length && !req.types.some((t) => (c.type_line ?? "").toLowerCase().includes(t.toLowerCase()))) continue;
     const r = roleTags(c);
     if (req.roles?.length && !req.roles.some((x) => r.includes(x))) continue;
-    if (textRe && !(textRe.test(c.oracle_text ?? "") || textRe.test(c.type_line ?? ""))) continue;
+    if (textMatches && !(textMatches(c.oracle_text ?? "") || textMatches(c.type_line ?? ""))) continue;
     if (req.since && (c.released_at ?? "") < req.since) continue;
     if (req.new_only && !p.lists.has("newcards") && !req.since) continue;
     const [sc, why] = score({ ...p, edhrec_rank: c.edhrec_rank });

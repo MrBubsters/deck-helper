@@ -15,6 +15,7 @@ import * as edhrec from "./edhrec.ts";
 import { HttpError } from "./http.ts";
 import * as moxfield from "./moxfield.ts";
 import * as recommend from "./recommend.ts";
+import { TextPatternError, textMatcher } from "./textMatch.ts";
 import * as scryfall from "./scryfall.ts";
 import { FORMATS, formatRules, normalizeFormat } from "./formats.ts";
 import * as spellbook from "./spellbook.ts";
@@ -802,7 +803,7 @@ export async function recommendCards(opts: {
   const bad = (opts.roles ?? []).filter((r) => !analysis.ROLES.includes(r));
   if (bad.length) throw new BadRequest(`Unknown role(s) ${bad.join(", ")}; valid: ${analysis.ROLES.join(", ")}`);
   if (opts.text) {
-    try { new RegExp(opts.text); } catch { throw new BadRequest(`Invalid text regex: ${opts.text}`); }
+    try { textMatcher(opts.text); } catch (e) { if (e instanceof TextPatternError) throw new BadRequest(e.message); throw e; }
   }
   const res = await recommend.recommend({
     format: opts.format ? parseFormat(opts.format) : null,

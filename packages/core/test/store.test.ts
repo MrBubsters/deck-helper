@@ -144,6 +144,27 @@ describe("service functions run against the current store", () => {
   });
 });
 
+describe("FileDeckStore", () => {
+  test("by default loads a deck from a .json path (the CLI); with filePaths off, only by slug (the web server)", () => {
+    const outside = join(mkdtempSync(join(tmpdir(), "dh-outside-")), "secret.json");
+    new FileDeckStore(join(outside, "..")).save(deck("Secret"));
+    const path = join(outside, "..", "secret.json");
+    assert.equal(new FileDeckStore().load(path).name, "Secret");
+    const web = new FileDeckStore(undefined, { filePaths: false });
+    assert.throws(() => web.load(path), DeckNotFound);
+    assert.throws(() => web.load("../../etc/passwd.json"), DeckNotFound);
+    web.save(deck("Mine"));
+    assert.equal(web.load("mine").name, "Mine");
+  });
+});
+
+describe("recommend text filter", () => {
+  test("unsupported or hostile patterns are a 400, before any network call", async () => {
+    for (const text of ["(.*.*){6}#", "[a-z]+"])
+      await assert.rejects(service.recommendCards({ colors: "B", text }), (e: Error) => e.name === "BadRequest" && /a\|b/.test(e.message), text);
+  });
+});
+
 describe("transferDecks", () => {
   test("files into a user's database decks, with covers; a second run skips them", () => {
     const files = new FileDeckStore();

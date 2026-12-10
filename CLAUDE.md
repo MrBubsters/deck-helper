@@ -41,7 +41,8 @@ dh recommend --deck <slug> [filters]    # candidates for an existing deck (exclu
 dh recommend --commander "Name" [--commander "Partner"] --theme <slug> ...
 dh recommend --colors WB --theme lifegain --query 'o:"gain life"'   # no commander yet
    filters: --role ramp|draw|removal|wipe|tutor|counterspell|protection|recursion|tokens|sac_outlet
-            --type Creature   --text '<regex>'   --max-usd 5   --no-game-changers
+            --type Creature   --text 'dies|sacrifice'   --max-usd 5   --no-game-changers
+            (--text: words, 'a|b' either, 'a.*b' a then b; no other regex syntax)
             --new (EDHREC hot/new cards)   --since 2026-01-01   --no-lands   --limit N
             --brief (readable) | --no-text (JSON without oracle text)
 

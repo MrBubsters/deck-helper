@@ -65,9 +65,15 @@ export function listingOf(slug: string, d: DeckJson): DeckListing {
 /** Decks as JSON files in a folder (DECKHELPER_DECKS_DIR, read on every call so tests can change it). */
 export class FileDeckStore implements DeckStore {
   private readonly fixedDir: string | undefined;
+  private readonly filePaths: boolean;
 
-  constructor(dir?: string) {
+  /**
+   * `filePaths: false` turns off loading a deck by a path to any .json file (`dh deck show ./x.json`). The web
+   * server sets it, so a URL like /api/decks/%2Fsome%2Ffile.json can't read files outside the deck folder.
+   */
+  constructor(dir?: string, options: { filePaths?: boolean } = {}) {
     this.fixedDir = dir;
+    this.filePaths = options.filePaths ?? true;
   }
 
   get dir(): string {
@@ -90,10 +96,10 @@ export class FileDeckStore implements DeckStore {
       .map((f) => listingOf(basename(f, ".json"), JSON.parse(readFileSync(join(this.dir, f), "utf8")) as DeckJson));
   }
 
-  /** By slug, by unique partial slug, or by path to a .json file. */
+  /** By slug, by unique partial slug, or (unless filePaths is off) by path to a .json file. */
   load(ref: string): Deck {
     let path = ref;
-    if (!extname(ref)) {
+    if (!extname(ref) || !this.filePaths) {
       const wanted = slugify(ref);
       path = this.pathOf(wanted);
       if (!existsSync(path) && existsSync(this.dir)) {
