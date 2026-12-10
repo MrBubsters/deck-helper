@@ -1,0 +1,84 @@
+# deck-helper web app as a locked-down systemd service. See docs/DEPLOYMENT.md.
+#
+# Install:  sudo cp deploy/deck-helper.service /etc/systemd/system/
+#           sudo systemctl daemon-reload && sudo systemctl enable --now deck-helper
+#
+# The service runs as the unprivileged `deckhelper` user. It can write only its database (/var/lib/deck-helper:
+# accounts, sessions, everyone's decks, agent usage) and cache (/var/cache/deck-helper). It listens only on
+# 127.0.0.1, so the reverse proxy is the only way in. Secrets (the Anthropic and Resend keys, the session-signing
+# secret) are in /etc/deck-helper/deck-helper.env, which is root-only: systemd reads it before dropping
+# privileges, so the service user cannot read the file itself.
+
+[Unit]
+Description=deck-helper web app
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=deckhelper
+Group=deckhelper
+WorkingDirectory=/opt/deck-helper
+EnvironmentFile=/etc/deck-helper/deck-helper.env
+Environment=NODE_ENV=production
+Environment=HOME=/var/lib/deck-helper
+Environment=DECKHELPER_CACHE_DIR=/var/cache/deck-helper
+# The app also reads <config dir>/.env. Point it at a path the service can't write (or even see), so code that
+# broke in once can't plant settings there, such as ANTHROPIC_BASE_URL to capture a rotated key.
+Environment=DECKHELPER_CONFIG_DIR=/etc/deck-helper/no-config
+# Accounts, sessions, decks and agent usage. Setting it turns on accounts (invite-only email-code login).
+Environment=DECKHELPER_DATABASE=/var/lib/deck-helper/deck-helper.db
+# Change /usr/bin/node if `command -v node` says otherwise. It must not be under /home (ProtectHome below).
+ExecStart=/usr/bin/node /opt/deck-helper/apps/web/server/main.ts --host 127.0.0.1 --port 8787 --no-browser --require-auth --trust-proxy
+Restart=on-failure
+RestartSec=5
+
+# Writable state, created and owned by the service user, private to it.
+StateDirectory=deck-helper
+StateDirectoryMode=0700
+CacheDirectory=deck-helper
+CacheDirectoryMode=0700
+UMask=0077
+
+# Sandbox. The rest of the file system is read-only (and still readable where its permissions allow, so keep
+# other apps' data folders private or list them under InaccessiblePaths); /home, /root and other users'
+# processes are invisible.
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectProc=invisible
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+RemoveIPC=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+# No link-local (cloud metadata at 169.254.169.254 can hand out machine credentials) or multicast. Loopback stays
+# open: the proxy reaches the app on 127.0.0.1. If DNS stops working, check that /etc/resolv.conf points at
+# systemd-resolved (127.0.0.53), not at a link-local resolver.
+IPAddressDeny=link-local multicast
+# Hide places where other apps usually keep files (missing paths are skipped). Add your other apps' folders here.
+InaccessiblePaths=-/srv -/var/www -/var/backups -/etc/deck-helper -/root
+ProcSubset=pid
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged
+SystemCallErrorNumber=EPERM
+# MemoryDenyWriteExecute stays off: Node's JIT compiler needs writable, executable memory.
+
+# Resource caps, so a runaway request can't starve the other services on this machine.
+MemoryMax=1G
+TasksMax=64
+
+[Install]
+WantedBy=multi-user.target

@@ -1,5 +1,6 @@
 /**
- * Local deck model. A deck is stored as <decksDir>/<slug>.json (same format the Python version wrote):
+ * The deck model. Its JSON (same format the Python version wrote) is what a DeckStore keeps (store.ts): a file
+ * <decksDir>/<slug>.json locally, or one database row per deck on a hosted server.
  *
  * {
  *   "schema": 1,
@@ -19,9 +20,8 @@
  * achieve one goal feeding the strategy (like Moxfield tags); agent proposals carry `suggested: true`.
  */
 
-import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from "node:fs";
-import { basename, extname, join } from "node:path";
-import { config, DECK_SCHEMA } from "./config.ts";
+import { DECK_SCHEMA } from "./config.ts";
+import { currentStore, type DeckListing } from "./store.ts";
 
 export const BOARDS = ["mainboard", "maybeboard", "sideboard"] as const;
 export type Board = (typeof BOARDS)[number];
@@ -200,10 +200,7 @@ export class Deck {
     if (this.moxfieldId && !("moxfield" in this.sources)) this.sources.moxfield = `https://moxfield.com/decks/${this.moxfieldId}`;
   }
 
-  // ---------- persistence ----------
-  get path(): string {
-    return join(config.decksDir, `${this.slug}.json`);
-  }
+  // ---------- persistence (through the current DeckStore, store.ts) ----------
 
   toJSON(): DeckFile {
     return {
@@ -223,54 +220,18 @@ export class Deck {
     };
   }
 
-  /** Atomic replace: a reader (or a concurrent save from the agent/UI) never sees a half-written file. */
+  /** Write the deck to the current store; returns where it went (the file path for files). */
   save(): string {
-    mkdirSync(config.decksDir, { recursive: true });
-    const tmp = join(config.decksDir, `.${this.slug}.json.${process.pid}.${Math.random().toString(36).slice(2)}.tmp`);
-    writeFileSync(tmp, JSON.stringify(this.toJSON(), null, 2) + "\n");
-    renameSync(tmp, this.path);
-    return this.path;
+    return currentStore().save(this);
   }
 
-  /** Load by slug, by unique partial slug, or by path to a .json file. */
+  /** Load from the current store by slug or unique partial slug (the file store also takes a .json path). */
   static load(ref: string): Deck {
-    let p = ref;
-    if (!extname(ref)) {
-      const dir = config.decksDir;
-      p = join(dir, `${slugify(ref)}.json`);
-      if (!existsSync(p) && existsSync(dir)) {
-        const s = slugify(ref);
-        const matches = readdirSync(dir).filter((f) => f.endsWith(".json") && !f.startsWith(".") && f.includes(s)).sort(byCodepoint);
-        if (matches.length === 1) p = join(dir, matches[0]);
-        else if (matches.length > 1) throw new DeckNotFound(`'${ref}' is ambiguous: ${matches.map((m) => basename(m, ".json")).join(", ")}`);
-      }
-    }
-    if (!existsSync(p)) throw new DeckNotFound(`No deck '${ref}' in ${config.decksDir}`);
-    const d = JSON.parse(readFileSync(p, "utf8")) as DeckJson;
-    return new Deck({ ...d, slug: basename(p, ".json") });
+    return currentStore().load(ref);
   }
 
-  static listAll() {
-    const dir = config.decksDir;
-    if (!existsSync(dir)) return [];
-    return readdirSync(dir)
-      .filter((f) => f.endsWith(".json") && !f.startsWith("."))
-      .sort(byCodepoint)
-      .map((f) => {
-        const d = JSON.parse(readFileSync(join(dir, f), "utf8")) as DeckJson;
-        const main = d.boards?.mainboard ?? {};
-        return {
-          slug: basename(f, ".json"),
-          name: d.name,
-          commanders: d.commanders ?? [],
-          cards: Object.values(main).reduce((a, b) => a + b, 0) + (d.commanders?.length ?? 0),
-          format: d.format ?? "commander",
-          moxfield_id: d.moxfield_id ?? null,
-          sources: d.sources ?? {},
-          updated: d.history?.at(-1)?.at ?? null,
-          cover: d.cover ?? null,
-        };
-      });
+  static listAll(): DeckListing[] {
+    return currentStore().list();
   }
 
   // ---------- editing ----------

@@ -4,10 +4,9 @@
  * surface; front ends are thin wrappers.
  */
 
-import { copyFileSync, existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { randomBytes } from "node:crypto";
-import { extname, join } from "node:path";
-import { config } from "./config.ts";
+import { extname } from "node:path";
+import { currentStore } from "./store.ts";
 import * as analysis from "./analysis.ts";
 import * as manabaseLib from "./manabase.ts";
 import * as archidekt from "./archidekt.ts";
@@ -16,6 +15,7 @@ import * as edhrec from "./edhrec.ts";
 import { HttpError } from "./http.ts";
 import * as moxfield from "./moxfield.ts";
 import * as recommend from "./recommend.ts";
+import { TextPatternError, textMatcher } from "./textMatch.ts";
 import * as scryfall from "./scryfall.ts";
 import { FORMATS, formatRules, normalizeFormat } from "./formats.ts";
 import * as spellbook from "./spellbook.ts";
@@ -135,7 +135,7 @@ export function deckText(ref: string, opts: { include_maybe?: boolean; tags?: bo
   return load(ref).toText({ includeMaybe: opts.include_maybe ?? true, tags: opts.tags ?? false });
 }
 
-const exists = (d: Deck) => existsSync(d.path);
+const exists = (d: Deck) => currentStore().exists(d.slug);
 const sameName = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
 
 /**
@@ -149,7 +149,7 @@ function claimSlug(d: Deck, opts: { slug?: string | null; force?: boolean }) {
   if (opts.slug) throw taken();
   const base = d.slug;
   for (let i = 2; exists(d); i++) {
-    if (sameName(Deck.load(d.path).name, d.name)) throw taken();
+    if (sameName(currentStore().load(d.slug).name, d.name)) throw taken();
     d.slug = `${base}-${i}`;
   }
 }
@@ -175,8 +175,8 @@ export async function createDeck(name: string, opts: { format?: string; commande
   }
   d.notes = opts.notes ?? "";
   d.log("create", [], "all", opts.notes ?? "");
-  d.save();
-  return { slug: d.slug, path: d.path, commanders: d.commanders, cards: d.count() };
+  const path = d.save();
+  return { slug: d.slug, path, commanders: d.commanders, cards: d.count() };
 }
 
 export function importText(text: string, name: string, opts: { format?: string; commanders?: string[] | string; slug?: string; source_url?: string | null; force?: boolean } = {}) {
@@ -233,12 +233,10 @@ export function duplicateDeck(ref: string, opts: { name?: string | null; slug?: 
   const base = d.slug; // a copy may share a name with another deck: always take the next free slug
   for (let i = 2; exists(d); i++) d.slug = `${base}-${i}`;
   if (d.cover && "upload" in d.cover) {
-    const from = join(coversDir(), d.cover.upload);
-    if (/^[\w.-]+$/.test(d.cover.upload) && existsSync(from)) {
-      const file = `${d.slug}-${randomBytes(4).toString("hex")}${extname(d.cover.upload)}`;
-      copyFileSync(from, join(coversDir(), file)); // own file: deleting either deck leaves the other's cover alone
-      d.cover = { upload: file };
-    } else d.cover = null;
+    const from = d.cover.upload;
+    const file = `${d.slug}-${randomBytes(4).toString("hex")}${extname(from)}`;
+    // own copy: deleting either deck leaves the other's cover alone
+    d.cover = isCoverFileName(from) && currentStore().copyCover(from, file) ? { upload: file } : null;
   }
   d.log("duplicate", [], "all", `duplicated from '${src.name}' (${src.slug})`);
   d.save();
@@ -248,7 +246,7 @@ export function duplicateDeck(ref: string, opts: { name?: string | null; slug?: 
 export function deleteDeck(ref: string) {
   const d = load(ref);
   removeUpload(d);
-  unlinkSync(d.path);
+  currentStore().delete(d.slug);
   return { deleted: d.slug };
 }
 
@@ -261,12 +259,11 @@ const COVER_TYPES: Record<string, { ext: string; magic: (b: Uint8Array) => boole
   "image/gif": { ext: "gif", magic: (b) => String.fromCharCode(...b.slice(0, 4)) === "GIF8" },
 };
 export const COVER_MAX_BYTES = 8 * 1024 * 1024;
-const coversDir = () => join(config.decksDir, "covers");
+/** Uploaded cover names are generated here; anything else (a path, "..") is never passed to the store. */
+const isCoverFileName = (file: string) => /^[\w.-]+$/.test(file) && !file.startsWith(".");
 
 function removeUpload(d: Deck) {
-  if (d.cover && "upload" in d.cover) {
-    try { unlinkSync(join(coversDir(), d.cover.upload)); } catch { /* already gone */ }
-  }
+  if (d.cover && "upload" in d.cover && isCoverFileName(d.cover.upload)) currentStore().deleteCover(d.cover.upload);
 }
 
 /** Choose the deck's cover: a card's art (`card`, any card in the deck), an image `url`, or null for the default. */
@@ -299,9 +296,8 @@ export function uploadCover(ref: string, bytes: Uint8Array, contentType: string)
   if (!type) throw new BadRequest("Cover must be a PNG, JPEG, WebP or GIF image");
   if (bytes.length > COVER_MAX_BYTES) throw new BadRequest("Cover image is larger than 8 MB");
   if (bytes.length < 12 || !type.magic(bytes)) throw new BadRequest("File contents don't match the image type");
-  mkdirSync(coversDir(), { recursive: true });
   const file = `${d.slug}-${randomBytes(4).toString("hex")}.${type.ext}`; // new name per upload busts browser caches
-  writeFileSync(join(coversDir(), file), bytes);
+  currentStore().writeCover(file, bytes);
   removeUpload(d);
   d.cover = { upload: file };
   d.log("cover", [], "all", "cover: uploaded image");
@@ -314,11 +310,10 @@ export function coverFile(ref: string): { bytes: Uint8Array<ArrayBuffer>; type: 
   const d = load(ref);
   if (!d.cover || !("upload" in d.cover)) return null;
   const file = d.cover.upload;
-  if (!/^[\w.-]+$/.test(file)) return null; // never follow a path out of the covers dir
+  if (!isCoverFileName(file)) return null; // never follow a path out of the covers dir
   const entry = Object.entries(COVER_TYPES).find(([, t]) => file.endsWith(`.${t.ext}`));
-  const path = join(coversDir(), file);
-  if (!entry || !existsSync(path)) return null;
-  return { bytes: new Uint8Array(readFileSync(path)), type: entry[0] };
+  const bytes = entry ? currentStore().readCover(file) : null;
+  return entry && bytes ? { bytes, type: entry[0] } : null;
 }
 
 /**
@@ -330,7 +325,6 @@ export function renameDeck(ref: string, name: string) {
   const d = load(ref);
   if (typeof name !== "string" || !name.trim()) throw new BadRequest("Deck name can't be empty");
   const from = d.slug;
-  const oldPath = d.path;
   const oldName = d.name;
   d.name = name.trim();
   const base = slugify(d.name);
@@ -341,7 +335,7 @@ export function renameDeck(ref: string, name: string) {
   }
   d.log("rename", [], "all", d.slug === from ? `renamed from "${oldName}"` : `renamed from "${oldName}" (${from} -> ${d.slug})`);
   d.save();
-  if (d.slug !== from) unlinkSync(oldPath); // the new file is written first: nothing is lost if this fails
+  if (d.slug !== from) currentStore().delete(from); // the new copy is written first: nothing is lost if this fails
   return { slug: d.slug, name: d.name, from };
 }
 
@@ -809,7 +803,7 @@ export async function recommendCards(opts: {
   const bad = (opts.roles ?? []).filter((r) => !analysis.ROLES.includes(r));
   if (bad.length) throw new BadRequest(`Unknown role(s) ${bad.join(", ")}; valid: ${analysis.ROLES.join(", ")}`);
   if (opts.text) {
-    try { new RegExp(opts.text); } catch { throw new BadRequest(`Invalid text regex: ${opts.text}`); }
+    try { textMatcher(opts.text); } catch (e) { if (e instanceof TextPatternError) throw new BadRequest(e.message); throw e; }
   }
   const res = await recommend.recommend({
     format: opts.format ? parseFormat(opts.format) : null,

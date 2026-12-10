@@ -121,7 +121,7 @@ const TOP: Record<string, Command | Group> = {
       "no-game-changers": { type: "boolean" },
       type: { type: "string", multiple: true, help: "type-line filter, e.g. Creature (OR)" },
       role: { type: "string", multiple: true, choices: [...analysis.ROLES].sort(), help: "role filter (OR)" },
-      text: { type: "string", help: "regex the oracle text/type line must match" },
+      text: { type: "string", help: "words the oracle text/type line must contain: 'a|b' either, 'a.*b' a then b" },
       new: { type: "boolean", help: "only EDHREC 'new cards' (or use --since)" },
       since: { type: "string", help: "only cards released on/after YYYY-MM-DD" },
       "no-lands": { type: "boolean" },

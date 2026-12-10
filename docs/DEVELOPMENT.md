@@ -40,7 +40,23 @@ cp .env.example ~/.config/deck-helper/.env    # or ./.env in the repo root; both
 
 ```bash
 npm run web                               # http://127.0.0.1:8787 (serves the built UI + API)
-npm run web -- --host 0.0.0.0             # reachable from your phone on the same network (no login!)
+npm run web -- --host 0.0.0.0 --no-auth   # reachable from your phone on the same network (no login: trusted LAN only)
+                                          # by IP address; for a name like mypc.local add --allowed-host mypc.local
+                                          # (other host names get a 421: that stops DNS-rebinding attacks)
+```
+
+Without `--no-auth`, `dh-web` refuses any host but loopback unless accounts are configured
+(`DECKHELPER_DATABASE` and friends, see `npm run web -- --help`). To put it on the internet, follow
+[DEPLOYMENT.md](DEPLOYMENT.md).
+
+To try accounts locally without sending email, print the codes in the server log instead:
+
+```bash
+export DECKHELPER_DATABASE=/tmp/dh-test.db DECKHELPER_AUTH_SECRET=$(openssl rand -base64 32) \
+  DECKHELPER_PUBLIC_URL=http://127.0.0.1:8787 DECKHELPER_MAIL=console
+node apps/web/server/main.ts users add you@example.com --admin
+node apps/web/server/main.ts import-decks ~/.local/share/deck-helper/decks --owner you@example.com   # optional
+npm run web     # log in at http://127.0.0.1:8787; the code appears in this terminal
 ```
 
 UI development, two terminals, both hot-reloading:

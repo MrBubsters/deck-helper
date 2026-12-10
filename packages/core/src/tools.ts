@@ -240,12 +240,12 @@ export const TOOLS: Tool[] = [
   // ---------------- recommendations ----------------
   tool({
     name: "recommend_cards", title: "Recommend cards",
-    description: "Ranked card candidates from EDHREC + Scryfall. Give `deck` (uses its commanders, excludes cards it has) or `commanders`, or `colors` + `themes` when there is no commander yet. Filters: themes (EDHREC theme slugs), queries (Scryfall syntax), roles, types (Creature, Instant, ...), text (regex on oracle text), max_usd, no_game_changers, new_only / since (YYYY-MM-DD) for recent cards. score = synergy + 0.6*inclusion + 0.15/theme page + bonus if new/trending; `why` explains each score. High synergy with low inclusion = niche card for this commander; read those closely.",
+    description: "Ranked card candidates from EDHREC + Scryfall. Give `deck` (uses its commanders, excludes cards it has) or `commanders`, or `colors` + `themes` when there is no commander yet. Filters: themes (EDHREC theme slugs), queries (Scryfall syntax), roles, types (Creature, Instant, ...), text (words on oracle text: 'a|b' for either, 'a.*b' for a then b; no other regex syntax), max_usd, no_game_changers, new_only / since (YYYY-MM-DD) for recent cards. score = synergy + 0.6*inclusion + 0.15/theme page + bonus if new/trending; `why` explains each score. High synergy with low inclusion = niche card for this commander; read those closely.",
     inputSchema: s.object({
       deck: s.string("Deck slug."), format: s.string("Format id when there is no deck (default commander)."), commanders: cardNames("Commander(s) when there is no deck."), colors: s.string("Color identity when there is no commander, e.g. 'WB'."),
       themes: s.array(s.string(), "EDHREC theme slugs, e.g. 'aristocrats'."), queries: s.array(s.string(), "Scryfall queries."),
       roles: s.array(s.enum(ROLES), "Role filter."), types: s.array(s.string(), "Type-line filter, e.g. 'Creature'."),
-      text: s.string("Regex on oracle text / type line."), max_usd: s.number("Max price in USD."), no_game_changers: s.boolean(),
+      text: s.string("Words that must appear in the oracle text or type line, ignoring case. 'a|b' = either; 'a.*b' = a then b (e.g. 'dies|sacrifice', 'whenever.*token'). Other regex syntax is refused."), max_usd: s.number("Max price in USD."), no_game_changers: s.boolean(),
       new_only: s.boolean("Only EDHREC new cards."), since: s.string("Only cards released on/after YYYY-MM-DD."),
       include_lands: s.boolean("Include lands.", { default: true }), budget_page: s.enum(["budget", "expensive"], "EDHREC budget variant."),
       limit: s.integer("Max candidates.", { default: 40, minimum: 1, maximum: 200 }), with_text: s.boolean("Include oracle text.", { default: true }),
