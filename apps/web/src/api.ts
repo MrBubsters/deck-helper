@@ -68,7 +68,7 @@ export interface CompareResult {
 
 export const api = {
   /** Whether this server requires a login (then the UI shows "Log out"). */
-  session: () => req<{ auth: boolean }>("/api/session"),
+  session: () => req<{ auth: boolean; user: { email: string; role: "admin" | "member" } | null }>("/api/session"),
   listDecks: () => req<{ decks: DeckSummary[] }>("/api/decks").then((r) => r.decks),
   getDeck: (slug: string) => req<Deck>(`/api/decks/${encodeURIComponent(slug)}?cards=true&history=20`),
   formats: () => req<{ formats: FormatInfo[] }>("/api/formats").then((r) => r.formats),

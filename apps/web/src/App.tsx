@@ -118,8 +118,9 @@ function Shell() {
     api.listDecks().then(setDecks).catch((e) => toast.error(String(e.message)));
   }, [toast]);
   useEffect(reload, [reload]);
-  const [hasLogin, setHasLogin] = useState(false);
-  useEffect(() => { api.session().then((s) => setHasLogin(s.auth)).catch(() => {}); }, []);
+  // the signed-in account on a hosted server; null when running locally without accounts
+  const [account, setAccount] = useState<string | null>(null);
+  useEffect(() => { api.session().then((s) => setAccount(s.auth ? (s.user?.email ?? "") : null)).catch(() => {}); }, []);
   useEffect(() => { setShowNew(false); setNavOpen(false); }, [slug]); // navigating closes the dialog and the phone menu
 
   return (
@@ -163,10 +164,11 @@ function Shell() {
           ))}
         </nav>
         <div className="sidebar-foot">
-          Card data from Scryfall · synergy from EDHREC. Decks live on this computer; Moxfield and Archidekt are import
-          sources and publish targets.
-          {hasLogin && (
+          Card data from Scryfall · synergy from EDHREC. Decks live {account === null ? "on this computer" : "on this server, in your account"};
+          Moxfield and Archidekt are import sources and publish targets.
+          {account !== null && (
             <form method="post" action="/logout" className="logout-form">
+              {account && <span className="account" title={account}>{account}</span>}
               <button type="submit" className="btn small">Log out</button>
             </form>
           )}

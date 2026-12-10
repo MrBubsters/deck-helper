@@ -12,6 +12,7 @@
  * deck_helper_meta rather than PRAGMA user_version, so the two sets of migrations can't collide.
  */
 
+import { existsSync, writeFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { Deck, DeckNotFound, byCodepoint, slugify, type DeckJson } from "./deck.ts";
 import { listingOf, type DeckListing, type DeckStore } from "./store.ts";
@@ -38,8 +39,19 @@ const MIGRATIONS: Record<number, string> = {
   `,
 };
 
-/** Opens (and creates or upgrades) the deck tables in a database file. */
+/**
+ * Opens (and creates or upgrades) the deck tables in a database file. A new file is created readable by its owner
+ * only (0600), whatever the umask: it holds every user's decks and login sessions. SQLite gives its -wal and -shm
+ * files the same permissions.
+ */
 export function openDeckDatabase(path: string): DatabaseSync {
+  if (path !== ":memory:" && !existsSync(path)) {
+    try {
+      writeFileSync(path, "", { mode: 0o600, flag: "wx" }); // an empty file is a valid new database
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+    }
+  }
   const db = new DatabaseSync(path, { timeout: 30_000 });
   db.exec("PRAGMA journal_mode=WAL");
   db.exec("PRAGMA foreign_keys=ON");

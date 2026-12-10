@@ -290,7 +290,7 @@ export function installAuth(app: Hono<any>, options: AuthOptions): void {
     return c.redirect(`/login?next=${encodeURIComponent(url.pathname + url.search)}`, 302);
   });
 
-  app.get("/login.css", (c) => c.body(LOGIN_CSS, 200, { "Content-Type": "text/css; charset=utf-8", "Cache-Control": "public, max-age=3600" }));
+  app.get("/login.css", (c) => c.body(LOGIN_CSS, 200, { "Content-Type": "text/css; charset=utf-8", "Cache-Control": "public, max-age=300" }));
 
   app.get("/login", async (c) => {
     const next = safeNextPath(c.req.query("next"));
