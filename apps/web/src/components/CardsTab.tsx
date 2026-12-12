@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { api } from "../api";
 import { ManaCost } from "../brand";
-import type { Board, Card, Deck } from "../types";
+import type { Board, Deck } from "../types";
 import { browserFontPx } from "../util";
 import { GROUP_BY, GROUP_LABEL, SORT_BY, SORT_LABEL, groupCards, type Group, type GroupBy, type SortBy } from "../cardGroups";
 import type { DeckOps } from "./DeckView";
@@ -14,21 +14,12 @@ import TextColumns from "./TextColumns";
 import { useToast } from "./Toast";
 import { acceptsDrag, blockDropZone, dragSource, externalText, externalUrls, readDrag } from "../dnd";
 import { ScaleControl, useStoredChoice, useViewScale, type View } from "./viewScale";
-
-/** Legendary creatures, Backgrounds, and anything whose text says it can be your commander. */
-function isCommanderCandidate(card?: Card): boolean {
-  if (!card) return false;
-  const front = (card.type_line || "").split("//")[0];
-  if (/can be your commander/i.test(card.oracle_text || "")) return true;
-  return front.includes("Legendary") && (front.includes("Creature") || front.includes("Background"));
-}
+import { useContextMenu } from "./ContextMenu";
+import { cardMenuItems, isCommanderCandidate } from "../cardMenu";
 
 function BlockChips({ deck, name, ops }: { deck: Deck; name: string; ops: DeckOps }) {
   const [newBlock, setNewBlock] = useState("");
-  const toggle = async (block: string, on: boolean) => {
-    await api.editBlock(deck.slug, on ? { name: block, add: [name] } : { name: block, remove: [name] });
-    await ops.refresh();
-  };
+  const toggle = (block: string, on: boolean) => ops.setBlock(block, name, on);
   return (
     <div className="block-chips">
       <h4>Blocks</h4>
@@ -72,6 +63,13 @@ export default function CardsTab({ deck, ops, focus }: { deck: Deck; ops: DeckOp
   const [dragging, setDragging] = useState(false);
   const [overBoard, setOverBoard] = useState<Board | null>(null);
   const [overBlock, setOverBlock] = useState<string | null>(null);
+  const contextMenu = useContextMenu();
+  /** Right-click on a card: the detail pane's actions without opening it. */
+  const cardMenu = (name: string, board: Board | "commanders") => (e: React.MouseEvent) =>
+    contextMenu.open(e, cardMenuItems(deck, ops, name, board, {
+      onOpen: () => setSelected({ name, board }),
+      onGone: () => setSelected((s) => (s?.name === name && s.board === board ? null : s)),
+    }));
 
   // Track any card drag so empty boards can show up as drop targets.
   useEffect(() => {
@@ -174,6 +172,7 @@ export default function CardsTab({ deck, ops, focus }: { deck: Deck; ops: DeckOp
       className={`text-row ${selected?.name === e.name ? "active" : ""}`}
       title={e.name}
       onClick={() => setSelected({ name: e.name, board })}
+      onContextMenu={cardMenu(e.name, board)}
       {...(board !== "commanders" ? dragSource(e.name, board, block) : {})}
     >
       <span className="qty">{e.qty}</span>
@@ -215,7 +214,7 @@ export default function CardsTab({ deck, ops, focus }: { deck: Deck; ops: DeckOp
         {view === "grid" ? (
           <div className="grid">
             {g.entries.map((e) => (
-              <div key={e.name} {...dragSource(e.name, board, g.block)}>
+              <div key={e.name} {...dragSource(e.name, board, g.block)} onContextMenu={cardMenu(e.name, board)}>
               <CardTile
                 name={e.name}
                 card={e.card}
@@ -231,7 +230,7 @@ export default function CardsTab({ deck, ops, focus }: { deck: Deck; ops: DeckOp
           <table className="list">
             <tbody>
               {g.entries.map((e) => (
-                <tr key={e.name} {...dragSource(e.name, board, g.block)} className={selected?.name === e.name ? "active" : ""} onClick={() => setSelected({ name: e.name, board })}>
+                <tr key={e.name} {...dragSource(e.name, board, g.block)} className={selected?.name === e.name ? "active" : ""} onClick={() => setSelected({ name: e.name, board })} onContextMenu={cardMenu(e.name, board)}>
                   <td className="qty">{stepper(e.name, e.qty, board)}</td>
                   <td className="name">{e.name}{e.also && <span className="mdfc-tag" title={`Double-faced: also listed under ${e.also}`}>MDFC</span>}</td>
                   <td className="cost"><ManaCost cost={e.card?.mana_cost} size={13 * effScale} /></td>
@@ -319,6 +318,7 @@ export default function CardsTab({ deck, ops, focus }: { deck: Deck; ops: DeckOp
         )}
       </div>
 
+      {contextMenu.menu}
       {searchOpen && <SearchPanel deck={deck} ops={ops} onClose={() => setSearchOpen(false)} />}
 
       {selected && (

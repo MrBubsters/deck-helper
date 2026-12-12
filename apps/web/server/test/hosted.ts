@@ -1,16 +1,16 @@
 /** Test helpers for a hosted app (accounts, per-user decks). Not a test file itself. */
 
 import assert from "node:assert/strict";
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import type { DatabaseSync } from "node:sqlite";
+import { after } from "node:test";
 import type Anthropic from "@anthropic-ai/sdk";
-import { SqliteDeckStore, openDeckDatabase } from "@deck-helper/core";
+import { PGlite } from "@electric-sql/pglite";
+import { PGLiteSocketServer } from "@electric-sql/pglite-socket";
+import { PostgresStore, createPool, migrateDecks, type Pool } from "@deck-helper/store-postgres";
 import { SESSION_COOKIE, openAccounts, type Accounts } from "../accounts.ts";
 import { Agent } from "../agent.ts";
 import { createApp } from "../app.ts";
 import type { AuthOptions } from "../auth.ts";
+import { migrateUsageTable } from "../usage.ts";
 
 export const HOST = "deck.example";
 export const ORIGIN = `https://${HOST}`;
@@ -19,28 +19,57 @@ export { SESSION_COOKIE };
 /** An agent whose Claude client never answers (no network, no key). */
 export const noClaude = () => new Agent(() => ({}) as unknown as Anthropic);
 
+const running: (() => Promise<void>)[] = [];
+after(async () => {
+  for (const stop of running.splice(0)) await stop();
+});
+
+/**
+ * A fresh, empty PostgreSQL database for one test: PGlite (Postgres compiled to WASM) behind its wire-protocol
+ * server, so `pg` talks to it as to a real server. PGlite is a single session that every connection shares, so the
+ * returned pool keeps one connection (two in use at once would share one transaction); the server takes a few more
+ * so other sequential clients (admin commands) can connect while that one sits idle. Everything is closed after the
+ * test file.
+ */
+export async function testDatabase(): Promise<{ url: string; pool: Pool; db: PGlite }> {
+  const db = await PGlite.create();
+  const port = 30000 + Math.floor(Math.random() * 20000);
+  const server = new PGLiteSocketServer({ db, port, host: "127.0.0.1", maxConnections: 8 });
+  await server.start();
+  const url = `postgres://postgres:postgres@127.0.0.1:${port}/postgres`;
+  const pool = createPool(url, { max: 1 });
+  running.push(async () => {
+    await pool.end();
+    await server.stop();
+    await db.close();
+  });
+  return { url, pool, db };
+}
+
 export interface Hosted {
   app: ReturnType<typeof createApp>;
   accounts: Accounts;
-  db: DatabaseSync;
+  pool: Pool;
   /** The last code emailed to each address. */
   codes: Map<string, string>;
-  storeOf: (email: string) => Promise<SqliteDeckStore>;
+  storeOf: (email: string) => Promise<PostgresStore>;
 }
 
 /** A hosted app with accounts: alice@example.com (admin) and bob@example.com (member). */
 export async function hostedApp(extra: Partial<AuthOptions> = {}, agent = noClaude()): Promise<Hosted> {
-  const db = openDeckDatabase(join(mkdtempSync(join(tmpdir(), "dh-hosted-")), "deck-helper.db"));
+  const { pool } = await testDatabase();
+  await migrateDecks(pool);
+  await migrateUsageTable(pool);
   const codes = new Map<string, string>();
   const accounts = await openAccounts({
-    db, secret: "test-secret-".padEnd(40, "x"), baseURL: ORIGIN, deliverCode: (email, code) => codes.set(email, code),
+    pool, secret: "test-secret-".padEnd(40, "x"), baseURL: ORIGIN, deliverCode: (email, code) => codes.set(email, code),
   });
   await accounts.addUser("alice@example.com", "admin");
   await accounts.addUser("bob@example.com");
   // allowedHosts as main.ts sets it: the public URL's host
-  const app = createApp(agent, { auth: { accounts, storeFor: (user) => new SqliteDeckStore(db, user.id), ...extra }, allowedHosts: [HOST] });
-  const storeOf = async (email: string) => new SqliteDeckStore(db, (await accounts.findUser(email))!.id);
-  return { app, accounts, db, codes, storeOf };
+  const app = createApp(agent, { auth: { accounts, storeFor: (user) => PostgresStore.forPool(pool, user.id), ...extra }, allowedHosts: [HOST] });
+  const storeOf = async (email: string) => PostgresStore.forPool(pool, (await accounts.findUser(email))!.id);
+  return { app, accounts, pool, codes, storeOf };
 }
 
 type RequestInit = { method?: string; cookie?: string; headers?: Record<string, string>; body?: string | Uint8Array<ArrayBuffer> };

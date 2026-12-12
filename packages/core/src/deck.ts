@@ -1,6 +1,6 @@
 /**
- * The deck model. Its JSON (same format the Python version wrote) is what a DeckStore keeps (store.ts): a file
- * <decksDir>/<slug>.json locally, or one database row per deck on a hosted server.
+ * Local deck model. A deck is stored in the deck store (store.ts): by default <decksDir>/<slug>.json, or a row in
+ * PostgreSQL when DECKHELPER_DATABASE_URL is set. Either way the deck is this JSON (the format the Python version wrote):
  *
  * {
  *   "schema": 1,
@@ -20,8 +20,10 @@
  * achieve one goal feeding the strategy (like Moxfield tags); agent proposals carry `suggested: true`.
  */
 
+import { existsSync, readFileSync } from "node:fs";
+import { basename, extname, join } from "node:path";
 import { DECK_SCHEMA } from "./config.ts";
-import { currentStore, type DeckListing } from "./store.ts";
+import { deckStore, type StoredDeck } from "./store.ts";
 
 export const BOARDS = ["mainboard", "maybeboard", "sideboard"] as const;
 export type Board = (typeof BOARDS)[number];
@@ -42,8 +44,8 @@ export interface HistoryEntry {
 }
 /**
  * The deck's cover art (thumbnail + header banner). Default (null): the commander's art, or for decks without a
- * commander the most-played nonland card. `card` picks a card's art; `url` links an image; `upload` names a file in
- * <decksDir>/covers/.
+ * commander the most-played nonland card. `card` picks a card's art; `url` links an image; `upload` names an image
+ * in the deck store (<decksDir>/covers/ or the database's deck_covers table).
  */
 export type Cover = { card: string } | { url: string } | { upload: string };
 
@@ -200,7 +202,12 @@ export class Deck {
     if (this.moxfieldId && !("moxfield" in this.sources)) this.sources.moxfield = `https://moxfield.com/decks/${this.moxfieldId}`;
   }
 
-  // ---------- persistence (through the current DeckStore, store.ts) ----------
+  // ---------- persistence ----------
+  /**
+   * The store version this deck was loaded at (store.ts); save() refuses to overwrite a newer one. null for a deck
+   * that was never loaded (new, imported): its save creates, and is refused if the slug is taken.
+   */
+  version: string | null = null;
 
   toJSON(): DeckFile {
     return {
@@ -220,18 +227,68 @@ export class Deck {
     };
   }
 
-  /** Write the deck to the current store; returns where it went (the file path for files). */
-  save(): string {
-    return currentStore().save(this);
+  /**
+   * Write the deck to the store and return where it went (a file path, or the database and slug). Refused with
+   * DeckConflict if the deck was saved elsewhere since it was loaded, or (a new deck) if its slug was taken in the
+   * meantime. `from` renames: the deck stored under that old slug is replaced by this one in the same step.
+   * `overwrite` skips those checks and replaces whatever is stored (forced re-imports, Moxfield pulls).
+   */
+  async save(opts: { from?: string; overwrite?: boolean } = {}): Promise<string> {
+    const store = await deckStore();
+    this.version = await store.put(this.slug, this.toJSON(), { expected: this.version, from: opts.from, overwrite: opts.overwrite });
+    return store.kind === "files" ? join(store.location, `${this.slug}.json`) : `${store.location}#${this.slug}`;
   }
 
-  /** Load from the current store by slug or unique partial slug (the file store also takes a .json path). */
-  static load(ref: string): Deck {
-    return currentStore().load(ref);
+  /** Whether the store already has a deck under this deck's slug. */
+  async exists(): Promise<boolean> {
+    return (await deckStore()).has(this.slug);
   }
 
-  static listAll(): DeckListing[] {
-    return currentStore().list();
+  /**
+   * Loading by a path to any .json file (`dh deck show ./x.json`). Off unless a front end turns it on: the dh CLI
+   * does, the web and MCP servers don't, so a request like /api/decks/%2Fsome%2Ffile.json can't read files.
+   */
+  static filePaths = false;
+
+  /** Load by slug, by unique partial slug, or (when Deck.filePaths is on) by path to a .json file outside the store. */
+  static async load(ref: string): Promise<Deck> {
+    if (Deck.filePaths && extname(ref) === ".json" && existsSync(ref)) {
+      const d = JSON.parse(readFileSync(ref, "utf8")) as DeckJson;
+      return new Deck({ ...d, slug: basename(ref, ".json") });
+    }
+    const store = await deckStore();
+    const s = slugify(ref);
+    let stored = await store.get(s);
+    if (!stored) {
+      const matches = (await store.slugs()).filter((slug) => slug.includes(s));
+      if (matches.length > 1) throw new DeckNotFound(`'${ref}' is ambiguous: ${matches.join(", ")}`);
+      if (matches.length === 1) stored = await store.get(matches[0]);
+    }
+    // a database's address isn't shown: on a hosted site this message reaches users
+    if (!stored) throw new DeckNotFound(`No deck '${ref}'${store.kind === "files" ? ` in ${store.location}` : ""}`);
+    const d = new Deck({ ...stored.data, slug: stored.slug });
+    d.version = stored.version;
+    return d;
+  }
+
+  static async listAll() {
+    return (await (await deckStore()).all()).map(Deck.summary);
+  }
+
+  /** A stored deck as `listAll` lists it. */
+  static summary({ slug, data: d }: StoredDeck) {
+    const main = d.boards?.mainboard ?? {};
+    return {
+      slug,
+      name: d.name,
+      commanders: d.commanders ?? [],
+      cards: Object.values(main).reduce((a, b) => a + b, 0) + (d.commanders?.length ?? 0),
+      format: d.format ?? "commander",
+      moxfield_id: d.moxfield_id ?? null,
+      sources: d.sources ?? {},
+      updated: d.history?.at(-1)?.at ?? null,
+      cover: d.cover ?? null,
+    };
   }
 
   // ---------- editing ----------

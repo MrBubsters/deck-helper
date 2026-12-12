@@ -9,11 +9,13 @@
  * proxying /api here) alongside `npm run dev:server`.
  *
  * Two modes:
- * - **Local** (no DECKHELPER_DATABASE): no login, decks are JSON files. The server refuses any host but loopback,
- *   unless --no-auth says you really mean it (a trusted LAN).
- * - **Hosted** (DECKHELPER_DATABASE set): invite-only accounts with emailed login codes, each user's decks in the
- *   database. A public server runs it behind an HTTPS reverse proxy with --require-auth --trust-proxy; see
- *   docs/DEPLOYMENT.md.
+ * - **Local** (no DECKHELPER_AUTH_SECRET): no login. Decks are JSON files, or the shared database when
+ *   DECKHELPER_DATABASE_URL is set (then, once it has accounts, DECKHELPER_OWNER says whose decks). The server
+ *   refuses any host but loopback, unless --no-auth says you really mean it (a trusted LAN).
+ * - **Hosted** (DECKHELPER_DATABASE_URL and DECKHELPER_AUTH_SECRET set): invite-only accounts with emailed login
+ *   codes. Accounts, sessions, agent usage and each user's decks are in the PostgreSQL database, which several sites
+ *   (prod and dev) can share. A public server runs it behind an HTTPS reverse proxy with --require-auth
+ *   --trust-proxy; see docs/DEPLOYMENT.md.
  */
 
 import { spawn } from "node:child_process";
@@ -21,7 +23,8 @@ import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { serve } from "@hono/node-server";
-import { FileDeckStore, SqliteDeckStore, openDeckDatabase, setDefaultStore } from "@deck-helper/core";
+import { redactUrl, setDefaultStore } from "@deck-helper/core";
+import { PostgresStore, createPool, migrateDecks } from "@deck-helper/store-postgres";
 import { openAccounts } from "./accounts.ts";
 import { ADMIN_COMMANDS, ADMIN_USAGE, runAdmin } from "./admin.ts";
 import { Agent } from "./agent.ts";
@@ -40,7 +43,8 @@ const USAGE = `usage: dh-web [--host 127.0.0.1] [--port 8787] [--no-browser] [--
   --allowed-host   a host name the server may be reached by, e.g. mypc.local (repeatable). Loopback names, IP
                    addresses and DECKHELPER_PUBLIC_URL's host always work; other names are refused (DNS rebinding).
 
-hosted mode (accounts) is on when DECKHELPER_DATABASE is set; it also needs
+hosted mode (accounts) is on when DECKHELPER_AUTH_SECRET is set; it needs
+  DECKHELPER_DATABASE_URL  the PostgreSQL database (postgres://user:pass@host:5432/db) for accounts and decks
   DECKHELPER_AUTH_SECRET   32+ random characters that sign session cookies (openssl rand -base64 32)
   DECKHELPER_PUBLIC_URL    the site's address, e.g. https://decks.example.com
   RESEND_API_KEY and DECKHELPER_MAIL_FROM   to email login codes (or DECKHELPER_MAIL=console, local testing only)
@@ -110,11 +114,16 @@ function publicUrl(): string {
   return url.origin;
 }
 
+if (env("DECKHELPER_DATABASE"))
+  fail("DECKHELPER_DATABASE (a SQLite file) is no longer used: accounts and decks live in PostgreSQL. Set " +
+    "DECKHELPER_DATABASE_URL instead (see docs/DEPLOYMENT.md).");
+
 async function loadHosted(): Promise<{ auth: AuthOptions; agent: Agent; database: string; baseURL: string } | undefined> {
-  const database = env("DECKHELPER_DATABASE");
-  if (!database) return undefined;
   const secret = env("DECKHELPER_AUTH_SECRET");
-  if (!secret || secret.length < 32) fail("hosted mode needs DECKHELPER_AUTH_SECRET: 32+ random characters (openssl rand -base64 32).");
+  if (!secret) return undefined;
+  const database = env("DECKHELPER_DATABASE_URL");
+  if (!database) fail("hosted mode (DECKHELPER_AUTH_SECRET is set) needs DECKHELPER_DATABASE_URL: the PostgreSQL database for accounts and decks.");
+  if (secret.length < 32) fail("DECKHELPER_AUTH_SECRET must be 32+ random characters (openssl rand -base64 32).");
   const days = env("DECKHELPER_SESSION_DAYS");
   const sessionDays = days ? Number(days) : 14;
   if (!(sessionDays >= 1 && sessionDays <= 365)) fail("DECKHELPER_SESSION_DAYS must be a number of days from 1 to 365");
@@ -125,29 +134,38 @@ async function loadHosted(): Promise<{ auth: AuthOptions; agent: Agent; database
   const baseURL = publicUrl();
   const deliverCode = mailer();
 
-  const db = openDeckDatabase(resolve(database));
-  migrateUsageTable(db);
-  const accounts = await openAccounts({ db, secret, baseURL, deliverCode, sessionDays });
-  if (!accounts.listUsers().some((user) => user.role === "admin"))
+  // One pool for everything: decks, accounts and sessions (better-auth), usage.
+  const pool = createPool(database);
+  try {
+    await migrateDecks(pool);
+    await migrateUsageTable(pool);
+  } catch (e) {
+    fail(`couldn't open the database at ${redactUrl(database)}: ${(e as Error).message}`);
+  }
+  const accounts = await openAccounts({ pool, secret, baseURL, deliverCode, sessionDays });
+  if (!(await accounts.listUsers()).some((user) => user.role === "admin"))
     console.warn("dh-web: no admin account yet. Add yours with: dh-web users add you@example.com --admin");
-  // Deck code outside a signed-in request now throws instead of falling back to the deck files.
+  // Deck code outside a signed-in request now throws instead of falling back to a shared store.
   setDefaultStore(null);
   return {
     baseURL,
-    database: resolve(database),
-    auth: { accounts, storeFor: (user) => new SqliteDeckStore(db, user.id), trustProxy: values["trust-proxy"], wrongCodesPerHour },
-    agent: new Agent(undefined, { onUsage: (owner, entry) => recordUsage(db, owner, entry) }),
+    database: redactUrl(database),
+    auth: { accounts, storeFor: (user) => PostgresStore.forPool(pool, user.id), trustProxy: values["trust-proxy"], wrongCodesPerHour },
+    agent: new Agent(undefined, {
+      onUsage: (owner, entry) => void recordUsage(pool, owner, entry).catch((e) => console.error(`deck-helper: couldn't record agent usage: ${e.message}`)),
+    }),
   };
 }
 
 const hosted = await loadHosted();
-if (values["require-auth"] && !hosted) fail("--require-auth is set but DECKHELPER_DATABASE is not (see `dh-web --help`).");
+if (values["require-auth"] && !hosted) fail("--require-auth is set but DECKHELPER_AUTH_SECRET is not (see `dh-web --help`).");
 if (!hosted && !isLoopback(values.host) && !values["no-auth"])
   fail(`--host ${values.host} would let anyone on the network edit your decks without a login. Set up accounts ` +
-    "(DECKHELPER_DATABASE, see `dh-web --help`), or add --no-auth if this is a trusted home network.");
+    "(DECKHELPER_DATABASE_URL and DECKHELPER_AUTH_SECRET, see `dh-web --help`), or add --no-auth if this is a trusted home network.");
 
-// Local mode: the deck folder, by slug only. The CLI may load a deck from any .json path; a web request may not.
-if (!hosted) setDefaultStore(new FileDeckStore(undefined, { filePaths: false }));
+// Local mode: the config's store (deck files, or the database as DECKHELPER_OWNER). Decks load by slug only: the
+// CLI may read a deck from any .json path, a web request may not (Deck.filePaths stays off here).
+if (!hosted) setDefaultStore(undefined);
 
 const port = Number(values.port);
 const shown = values.host === "0.0.0.0" ? "localhost" : values.host;
@@ -160,7 +178,7 @@ serve({ fetch: createApp(hosted?.agent ?? new Agent(), { auth: hosted?.auth, all
     console.log(`  accounts: on, decks in ${hosted.database}${values["trust-proxy"] ? " (client address from X-Forwarded-For)" : ""}`);
     if (!values["trust-proxy"] && !isLoopback(values.host))
       console.log("  warning: the login cookie is HTTPS-only, so browsers won't log in over plain http:// on the network. Serve it through an HTTPS proxy.");
-  } else console.log("  accounts: off (local mode, decks are files)");
+  } else console.log(`  accounts: off (local mode, decks in ${env("DECKHELPER_DATABASE_URL") ? redactUrl(env("DECKHELPER_DATABASE_URL")!) : "files"})`);
   if (!existsSync(join(DIST, "index.html"))) console.log("  (UI not built yet: run `npm run build` in the repo root)");
   if (!values["no-browser"] && existsSync(join(DIST, "index.html"))) {
     const opener = process.platform === "darwin" ? "open" : process.platform === "win32" ? "explorer" : "xdg-open";

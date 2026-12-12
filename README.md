@@ -75,6 +75,10 @@ Claude Desktop (`claude_desktop_config.json`):
 
 Decks: `~/.local/share/deck-helper/decks`, cache: `~/.cache/deck-helper`, config: `~/.config/deck-helper`
 (XDG variables respected). Override with `DECKHELPER_DECKS_DIR` / `DECKHELPER_CACHE_DIR`; `./dh paths` prints them.
+To share decks between several sites (e.g. prod and dev), keep them in PostgreSQL instead: set
+`DECKHELPER_DATABASE_URL` and run `./dh store migrate` once. See [docs/DATABASE.md](docs/DATABASE.md).
+The same database can hold invite-only accounts for a hosted site ([docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)); then
+the CLI and MCP server also need `DECKHELPER_OWNER=<your account's email>`.
 `.env` is read from the repo root and from `~/.config/deck-helper/.env`.
 
 ### In-app agent

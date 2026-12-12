@@ -7,7 +7,10 @@ Data sources:
 - **Scryfall** is the source of truth for card text, color identity, legality, price, images and Game Changer status.
 - **Commander Spellbook** supplies combos (in a decklist, one card away) and a bracket estimate. Credit it when citing combos.
 - **EDHREC** supplies what people actually play: synergy, inclusion %, trending/new cards, themes, average decks and combos.
-- **The local store** (`dh paths` shows where; default `~/.local/share/deck-helper/decks/<slug>.json`) is where decks live. Moxfield and Archidekt are import sources and
+- **The deck store** (`dh paths` / `dh store info` show where; default `~/.local/share/deck-helper/decks/<slug>.json`,
+  or a shared PostgreSQL database when `DECKHELPER_DATABASE_URL` is set, see `docs/DATABASE.md`) is where decks live.
+  With the database, prod and dev sites edit the same decks; a save from a stale copy fails with a `conflict` error:
+  re-run the operation. Moxfield and Archidekt are import sources and
   publish targets only (no host has a supported write API; see `docs/ROADMAP.md`).
   The user may also edit the same decks in the web app (`dh-web`), so re-read a deck before a batch of edits.
 
@@ -64,6 +67,8 @@ dh deck block <d> "Name" [--purpose ".."] [--add "Card" ..] [--remove "Card" ..]
 dh deck export <d> --tags                # text with blocks as Moxfield #tags
 dh deck combos <d> [--brief] [--limit N] # combos in the deck / one card away + bracket estimate (Commander Spellbook)
 dh deck tokens <d> [--maybe] [--brief]   # tokens/emblems the deck's cards make, and which cards make them (Scryfall)
+
+dh store info | migrate [--from-dir D] [--overwrite] | export <dir>   # files vs. PostgreSQL deck store
 
 dh mox decks [user] | pull <url|id> | pull-all [user]    # needs MOXFIELD_USER_AGENT (see below)
 dh mox push <d> [--text-only] | mark-synced <d> | link <d> <url>
@@ -131,14 +136,17 @@ TypeScript npm workspace; Node runs the `.ts` files directly.
 - `packages/core/src/`: `scryfall.ts` (cards, images, prices; cached), `edhrec.ts`, `spellbook.ts` (combos,
   bracket estimate), `archidekt.ts` (read-only import), `moxfield.ts` (text publish plan), `deck.ts` (deck files,
   text import/export, blocks, history, diff), `analysis.ts` (roles, curve, legality), `recommend.ts` (pool + scoring)
-- **Deck storage:** `store.ts` (the `DeckStore` interface, `FileDeckStore`, and the per-request store: `withStore`,
-  `currentStore`) and `sqliteStore.ts` (`SqliteDeckStore`: one owner's decks in SQLite). Deck code must go through
-  `currentStore()`, never the file system directly: on a hosted server there is no default store, so code outside a
-  signed-in request fails instead of reaching another user's decks.
+- **Deck storage:** `store.ts` (the async, versioned `DeckStore` interface, `FileStore`, and which store applies:
+  `deckStore()`, the per-request `withStore`, `setDefaultStore`) and `packages/store-postgres` (`PostgresStore`: one
+  owner's decks in PostgreSQL; '' = decks with no owner). Deck code must go through `deckStore()`, never the file
+  system directly: on a hosted server there is no default store, so code outside a signed-in request fails instead of
+  reaching another user's decks. Only the `dh` CLI may load a deck by `.json` path (`Deck.filePaths`).
 - `packages/cli/` (`dh`), `packages/mcp/` (`dh-mcp`), `apps/web/` (React UI in `src/`, Hono server + agent in `server/`)
-- **Hosted mode** (`apps/web/server/`, on when `DECKHELPER_DATABASE` is set): `accounts.ts` (better-auth, invite-only
+- **Hosted mode** (`apps/web/server/`, on when `DECKHELPER_AUTH_SECRET` is set; accounts, sessions, usage and decks
+  all in the `DECKHELPER_DATABASE_URL` PostgreSQL database): `accounts.ts` (better-auth, invite-only
   email codes), `auth.ts` (login pages, limits, the gate that runs each request in the user's store), `mail.ts`
-  (Resend), `usage.ts` (agent spend per user), `admin.ts` (`dh-web users|usage|import-decks|export-decks|backup`).
+  (Resend), `usage.ts` (agent spend per user), `admin.ts` (`dh-web users|usage|import-decks|export-decks`).
+  Once the database has accounts, `dh`, `dh-mcp` and a no-login `dh-web` need `DECKHELPER_OWNER=<email>`.
   A new API route or agent tool is covered by `server/test/isolation.test.ts` automatically; keep it passing.
   Design: `docs/design/multi-user.md`; operations: `docs/DEPLOYMENT.md`.
 - Tests sit next to each package (`node --test`). Run everything with `npm test`; types with `npm run typecheck`.

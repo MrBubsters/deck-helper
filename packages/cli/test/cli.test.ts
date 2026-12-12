@@ -41,7 +41,8 @@ describe("argument parser", () => {
 
 describe("dh end to end", () => {
   const root = mkdtempSync(join(tmpdir(), "dh-cli-test-"));
-  const env = { ...process.env, DECKHELPER_DECKS_DIR: join(root, "decks"), DECKHELPER_CACHE_DIR: join(root, "cache") };
+  // DECKHELPER_DATABASE_URL "" reads as unset: a URL in a developer's .env never sends test decks to a real database
+  const env = { ...process.env, DECKHELPER_DECKS_DIR: join(root, "decks"), DECKHELPER_CACHE_DIR: join(root, "cache"), DECKHELPER_DATABASE_URL: "" };
   const dh = (args: string[], input?: string) => {
     const r = spawnSync(process.execPath, ["--import", FAKE, MAIN, ...args], { env, input, encoding: "utf8", cwd: tmpdir() });
     return { code: r.status, out: r.stdout, err: r.stderr, json: () => JSON.parse(r.stdout) };

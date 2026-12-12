@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { api } from "../api";
+import { ApiError, api } from "../api";
 import type { Board, Deck, FormatInfo } from "../types";
 import { coverImage, money } from "../util";
 import type { DragSource } from "../dnd";
@@ -55,7 +55,7 @@ export interface DeckOps {
   add: (names: string[], board: Board, reason?: string) => Promise<void>;
   remove: (names: string[], board: Board, reason?: string) => Promise<void>;
   move: (names: string[], src: Board, dst: Board, reason?: string) => Promise<void>;
-  setQty: (name: string, qty: number, board: Board) => Promise<void>;
+  setQty: (name: string, qty: number, board: Board, reason?: string) => Promise<void>;
   setCommanders: (names: string[]) => Promise<void>;
   setCover: (cover: { card?: string; url?: string } | null) => Promise<void>;
   refresh: () => Promise<void>;
@@ -66,6 +66,8 @@ export interface DeckOps {
    * there); maybe/sideboard cards move to the mainboard. `fromBlock` (a Shift-drop) also takes it out of that block.
    */
   toBlock: (block: string, name: string, from: DragSource | "external", fromBlock?: string) => Promise<void>;
+  /** Tag a card in the deck with a block (creating the block if it is new), or untag it. */
+  setBlock: (block: string, name: string, on: boolean) => Promise<void>;
 }
 
 export default function DeckView({ slug, onChanged, onDeleted, onOpen, onRenamed }: {
@@ -108,6 +110,18 @@ export default function DeckView({ slug, onChanged, onDeleted, onOpen, onRenamed
     refresh();
   }, [refresh]);
 
+  // Another site sharing the deck database (prod/dev), the CLI or the agent may have changed this deck while the tab
+  // was in the background: re-read it when the tab comes back, and only re-render if something actually changed.
+  useEffect(() => {
+    const same = (a: Deck, b: Deck) => JSON.stringify({ ...a, cards: undefined }) === JSON.stringify({ ...b, cards: undefined });
+    const onVisible = () => {
+      if (document.visibilityState !== "visible") return;
+      api.getDeck(slug).then((d) => setDeck((prev) => (prev && same(prev, d) ? prev : d))).catch(() => { /* offline: keep what we have */ });
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => document.removeEventListener("visibilitychange", onVisible);
+  }, [slug]);
+
   const run = async (p: Promise<{ not_found?: string[]; not_in_board?: string[] }>) => {
     try {
       const r = await p;
@@ -115,7 +129,10 @@ export default function DeckView({ slug, onChanged, onDeleted, onOpen, onRenamed
       if (r.not_in_board?.length) toast.error(`Not in that board: ${r.not_in_board.join(", ")}`);
       await refresh();
     } catch (e) {
-      toast.error((e as Error).message);
+      if (e instanceof ApiError && e.status === 409) {
+        toast.error("This deck was just changed elsewhere, so the edit wasn't saved. It's reloaded now: try again.");
+        await refresh();
+      } else toast.error((e as Error).message);
     }
   };
 
@@ -123,11 +140,12 @@ export default function DeckView({ slug, onChanged, onDeleted, onOpen, onRenamed
     add: (names, board, reason = "added in web editor") => run(api.addCards(slug, names, board, reason)),
     remove: (names, board, reason = "removed in web editor") => run(api.removeCards(slug, names, board, reason)),
     move: (names, src, dst, reason = "moved in web editor") => run(api.moveCards(slug, names, src, dst, reason)),
-    setQty: (name, qty, board) => run(api.setQty(slug, name, qty, board, "quantity changed in web editor")),
+    setQty: (name, qty, board, reason = "quantity changed in web editor") => run(api.setQty(slug, name, qty, board, reason)),
     setCommanders: (names) => run(api.patchDeck(slug, { commanders: names }) as Promise<object>),
     setCover: (cover) => run(api.setCover(slug, cover) as Promise<object>),
     refresh,
     renamed: onRenamed,
+    setBlock: (block, name, on) => run(api.editBlock(slug, on ? { name: block, add: [name] } : { name: block, remove: [name] }) as Promise<object>),
     toBlock: async (block, name, from, fromBlock) => {
       if (!deck) return;
       const same = (k: string) => k.toLowerCase() === name.toLowerCase();

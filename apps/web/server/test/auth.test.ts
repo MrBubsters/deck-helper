@@ -3,7 +3,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, mock, test } from "node:test";
-import { FileDeckStore, setDefaultStore } from "@deck-helper/core";
+import { setDefaultStore } from "@deck-helper/core";
 import { CODE_LENGTH } from "../accounts.ts";
 import { MAX_BODY_BYTES, createApp, hostAllowed } from "../app.ts";
 import { DEFAULT_WRONG_CODES_PER_HOUR, EMAIL_LIMITS, LoginLimiter, limitKey, safeNextPath } from "../auth.ts";
@@ -15,12 +15,13 @@ before(() => {
   const root = mkdtempSync(join(tmpdir(), "dh-auth-test-"));
   process.env.DECKHELPER_DECKS_DIR = join(root, "decks");
   process.env.DECKHELPER_CACHE_DIR = join(root, "cache");
+  process.env.DECKHELPER_DATABASE_URL = ""; // never a developer's real database
   restoreFetch = mock.method(globalThis, "fetch", async () => new Response("{}", { status: 404 })); // no network
   setDefaultStore(null); // as in hosted mode: deck code outside a signed-in request must fail
 });
 after(() => {
   restoreFetch.mock.restore();
-  setDefaultStore(new FileDeckStore());
+  setDefaultStore(undefined);
 });
 
 const wrongCode = (code: string) => String((Number(code) + 1) % 10 ** CODE_LENGTH).padStart(CODE_LENGTH, "0");
@@ -277,12 +278,12 @@ describe("hosted app: login", () => {
   });
 
   test("an expired code is refused, and codes are stored hashed", async () => {
-    const { app, codes, db } = await hostedApp();
+    const { app, codes, pool } = await hostedApp();
     await askCode(app, "bob@example.com");
     const code = codes.get("bob@example.com")!;
-    const stored = db.prepare("SELECT value FROM verification").all() as { value: string }[];
+    const { rows: stored } = await pool.query<{ value: string }>("SELECT value FROM verification");
     assert.ok(stored.length && stored.every((row) => !row.value.includes(code)), "the database never holds the code itself");
-    db.prepare("UPDATE verification SET expiresAt = ?").run(new Date(Date.now() - 1000).toISOString());
+    await pool.query(`UPDATE verification SET "expiresAt" = $1`, [new Date(Date.now() - 1000)]);
     assert.equal((await sendCode(app, "bob@example.com", code)).status, 401);
   });
 

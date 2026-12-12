@@ -14,7 +14,7 @@
  *   functions directly, so password reset, change email, update user and the like are simply unreachable.
  */
 
-import type { DatabaseSync } from "node:sqlite";
+import type { Pool } from "@deck-helper/store-postgres";
 import { betterAuth } from "better-auth";
 import { getMigrations } from "better-auth/db/migration";
 import { emailOTP } from "better-auth/plugins";
@@ -28,7 +28,8 @@ export interface AccountUser {
 }
 
 export interface AccountsOptions {
-  db: DatabaseSync;
+  /** The PostgreSQL pool shared with the deck store (better-auth makes its user/session/verification tables). */
+  pool: Pool;
   /** Signs session cookies. At least 32 random characters (`openssl rand -base64 32`). */
   secret: string;
   /** The site's public address, e.g. https://deck.example.com. */
@@ -46,7 +47,7 @@ export const SESSION_COOKIE = "__Host-deck-helper.session_token";
 
 function authOptions(options: AccountsOptions) {
   return {
-    database: options.db,
+    database: options.pool,
     // `secrets` (not `secret`) so a BETTER_AUTH_SECRETS environment variable can't take its place
     secrets: [{ version: 1, value: options.secret }],
     baseURL: options.baseURL,
@@ -194,13 +195,12 @@ export async function openAccounts(options: AccountsOptions) {
       return user;
     },
 
-    listUsers(): (AccountUser & { lastSeen: string | null })[] {
-      const rows = options.db
-        .prepare(
-          `SELECT u.id, u.email, u.role, max(s.updatedAt) AS lastSeen
-           FROM user u LEFT JOIN session s ON s.userId = u.id GROUP BY u.id ORDER BY u.email`,
-        )
-        .all() as { id: string; email: string; role: string; lastSeen: string | number | null }[];
+    async listUsers(): Promise<(AccountUser & { lastSeen: string | null })[]> {
+      // better-auth's tables: "user" is a reserved word and its columns are camelCase, so every name is quoted
+      const { rows } = await options.pool.query<{ id: string; email: string; role: string; lastSeen: Date | null }>(
+        `SELECT u.id, u.email, u.role, max(s."updatedAt") AS "lastSeen"
+         FROM "user" u LEFT JOIN "session" s ON s."userId" = u.id GROUP BY u.id ORDER BY u.email`,
+      );
       return rows.map((row) => ({
         ...toUser(row),
         lastSeen: row.lastSeen === null ? null : new Date(row.lastSeen).toISOString(),

@@ -2,6 +2,19 @@
 
 Status: **implemented** (see Progress and "Where the build differs" at the end). Branch `feat/web-auth` (PR #43, which this extends).
 
+> **Revised (2026-12): PostgreSQL instead of SQLite.** After PR #45 put decks in a shared PostgreSQL database (so a
+> prod and a dev site edit the same decks), hosted mode moved there too. Where this document says SQLite, read:
+> - One PostgreSQL database (`DECKHELPER_DATABASE_URL`) holds accounts, sessions, verification codes (better-auth on a
+>   `pg` Pool), agent usage, and decks and covers keyed by `(owner_id, slug)`. `DECKHELPER_DATABASE` is gone; hosted
+>   mode is on when `DECKHELPER_AUTH_SECRET` is set. One pool per process serves all of them.
+> - The deck store is `PostgresStore` in `packages/store-postgres` (async and versioned, as in #45), opened per owner.
+>   Decks from before accounts existed have owner `''`; `dh-web users claim-decks <email>` gives them to an account.
+> - The CLI, MCP server and a no-login `dh-web` pick the account with `DECKHELPER_OWNER=<email>`, and refuse to open
+>   a database that has accounts without one (this replaces the `DECKHELPER_USER` idea below).
+> - `dh-web backup` (`VACUUM INTO`) is replaced by `pg_dump` (docs/DATABASE.md, docs/DEPLOYMENT.md).
+> - Request scoping (`withStore`, no default store on a hosted server) and every isolation check are unchanged; the
+>   isolation tests run against real Postgres (PGlite).
+
 ## Goal
 
 Let a small set of invited people use the hosted deck-helper. Each person sees and edits only their own decks.

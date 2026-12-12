@@ -1,135 +1,69 @@
+/**
+ * Which deck store deck code uses: a request's own (withStore), the process default, or none at all (a hosted server
+ * fails closed outside a signed-in request). Two FileStores stand in for two users here; the PostgreSQL store's own
+ * per-owner tests are in packages/store-postgres.
+ */
+
 import assert from "node:assert/strict";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
-import { Deck, DeckNotFound, FileDeckStore, NoDeckStore, currentStore, service, setDefaultStore, withStore } from "../src/index.ts";
-import { SqliteDeckStore, deckCountsByOwner, deleteOwnerDecks, migrateDeckTables, openDeckDatabase } from "../src/sqliteStore.ts";
-import { transferDecks } from "../src/store.ts";
+import { Deck, DeckNotFound, FileStore, NoDeckStore, copyStore, deckStore, service, setDefaultStore, withStore } from "../src/index.ts";
 import { isolate } from "./helpers.ts";
 
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 1, 2, 3, 4]);
 
-let db: DatabaseSync;
-let alice: SqliteDeckStore;
-let bob: SqliteDeckStore;
+let defaultDir: string;
+let alice: FileStore;
+let bob: FileStore;
+const temp = (prefix: string) => mkdtempSync(join(tmpdir(), prefix));
 
 beforeEach(() => {
-  isolate();
-  db = openDeckDatabase(join(mkdtempSync(join(tmpdir(), "dh-store-test-")), "deck-helper.db"));
-  alice = new SqliteDeckStore(db, "user-alice");
-  bob = new SqliteDeckStore(db, "user-bob");
+  defaultDir = isolate().decks;
+  alice = new FileStore(temp("dh-alice-"));
+  bob = new FileStore(temp("dh-bob-"));
 });
 afterEach(() => {
-  setDefaultStore(new FileDeckStore());
-  db.close();
+  setDefaultStore(undefined);
+  Deck.filePaths = false;
 });
 
 const deck = (name: string, extra: Record<string, unknown> = {}) => new Deck({ name, boards: { mainboard: { "Sol Ring": 1 } }, ...extra });
 
-describe("SqliteDeckStore", () => {
-  test("saves, lists, loads by slug or unique part, and deletes", () => {
-    alice.save(deck("Krenko Goblins", { notes: "go wide" }));
-    alice.save(deck("Atraxa Counters"));
-    assert.deepEqual(alice.list().map((d) => d.slug), ["atraxa-counters", "krenko-goblins"]);
-    assert.equal(alice.list()[1].cards, 1);
-    assert.equal(alice.load("krenko-goblins").notes, "go wide");
-    assert.equal(alice.load("Krenko").name, "Krenko Goblins");
-    assert.equal(alice.exists("krenko-goblins"), true);
-    alice.save(deck("Krenko Elves"));
-    assert.throws(() => alice.load("krenko"), /ambiguous/);
-    alice.delete("krenko-goblins");
-    assert.equal(alice.exists("krenko-goblins"), false);
-    assert.throws(() => alice.load("krenko-goblins"), DeckNotFound);
-  });
-
-  test("saving again updates in place and keeps the history", () => {
-    const d = deck("Mono Red");
-    d.log("create", [], "all", "first");
-    alice.save(d);
-    const loaded = alice.load("mono-red");
-    loaded.add(["Lightning Bolt"], "mainboard", 1, "burn");
-    alice.save(loaded);
-    const again = alice.load("mono-red");
-    assert.equal(again.boards.mainboard["Lightning Bolt"], 1);
-    assert.deepEqual(again.history.map((h) => h.action), ["create", "add"]);
-    assert.equal(alice.list().length, 1);
-  });
-
-  test("characters that mean something to SQL are plain text in a ref", () => {
-    alice.save(deck("Plain"));
-    for (const ref of ["%", "_", "' OR 1=1 --", "pl%n"]) assert.throws(() => alice.load(ref), DeckNotFound, ref);
-  });
-
-  test("needs an owner", () => {
-    assert.throws(() => new SqliteDeckStore(db, ""), /owner/);
-  });
-});
-
-describe("owners can't reach each other's decks", () => {
-  beforeEach(() => {
-    alice.save(deck("Secret Combo", { notes: "alice's plan" }));
-    alice.writeCover("secret-combo-abcd.png", PNG);
-  });
-
-  test("not in lists, loads, partial matches or exists", () => {
-    assert.deepEqual(bob.list(), []);
-    assert.throws(() => bob.load("secret-combo"), DeckNotFound);
-    assert.throws(() => bob.load("secret"), DeckNotFound);
-    assert.equal(bob.exists("secret-combo"), false);
-  });
-
-  test("the same slug can belong to both, separately", () => {
-    bob.save(deck("Secret Combo", { notes: "bob's plan" }));
-    assert.equal(alice.load("secret-combo").notes, "alice's plan");
-    assert.equal(bob.load("secret-combo").notes, "bob's plan");
-    bob.delete("secret-combo");
-    assert.equal(alice.load("secret-combo").notes, "alice's plan", "bob's delete leaves alice's deck");
-  });
-
-  test("covers: no reading, copying or deleting someone else's", () => {
-    assert.equal(bob.readCover("secret-combo-abcd.png"), null);
-    assert.equal(bob.copyCover("secret-combo-abcd.png", "stolen.png"), false);
-    assert.equal(bob.readCover("stolen.png"), null);
-    bob.deleteCover("secret-combo-abcd.png");
-    assert.deepEqual(alice.readCover("secret-combo-abcd.png"), PNG);
-  });
-
-  test("admin helpers count and delete per owner", () => {
-    bob.save(deck("Bob One"));
-    bob.save(deck("Bob Two"));
-    assert.deepEqual(Object.fromEntries(deckCountsByOwner(db)), { "user-alice": 1, "user-bob": 2 });
-    assert.equal(deleteOwnerDecks(db, "user-bob"), 2);
-    assert.deepEqual(bob.list(), []);
-    assert.equal(alice.list().length, 1);
-    assert.deepEqual(alice.readCover("secret-combo-abcd.png"), PNG);
-  });
-});
-
-describe("service functions run against the current store", () => {
+describe("service functions run against the request's store", () => {
   test("create, import, rename, duplicate with cover, delete: all inside one user's store", async () => {
     await withStore(alice, async () => {
       await service.createDeck("Fresh Deck", { notes: "plan" });
-      service.importText("Deck\n1 Mountain\n", "Imported");
-      service.uploadCover("fresh-deck", PNG, "image/png");
-      const renamed = service.renameDeck("fresh-deck", "Renamed Deck");
+      await service.importText("Deck\n1 Mountain\n", "Imported");
+      await service.uploadCover("fresh-deck", PNG, "image/png");
+      const renamed = await service.renameDeck("fresh-deck", "Renamed Deck");
       assert.equal(renamed.slug, "renamed-deck");
-      const copy = service.duplicateDeck("renamed-deck");
-      assert.equal(service.coverFile(copy.slug)?.bytes.length, PNG.length, "the copy has its own cover");
-      service.deleteDeck("renamed-deck");
-      assert.equal(service.coverFile(copy.slug)?.bytes.length, PNG.length, "deleting the original keeps the copy's cover");
+      const copy = await service.duplicateDeck("renamed-deck");
+      assert.equal((await service.coverFile(copy.slug))?.bytes.length, PNG.length, "the copy has its own cover");
+      await service.deleteDeck("renamed-deck");
+      assert.equal((await service.coverFile(copy.slug))?.bytes.length, PNG.length, "deleting the original keeps the copy's cover");
     });
-    assert.deepEqual(alice.list().map((d) => d.slug), ["imported", "renamed-deck-copy"]);
-    assert.deepEqual(bob.list(), [], "nothing leaked into another owner");
-    assert.deepEqual(new FileDeckStore().list(), [], "nothing was written to the file store");
+    assert.deepEqual(await alice.slugs(), ["imported", "renamed-deck-copy"]);
+    assert.deepEqual(await bob.slugs(), [], "nothing leaked into another user's store");
+    assert.deepEqual(await new FileStore(defaultDir).slugs(), [], "nothing was written to the default store");
+  });
+
+  test("one user's decks are not found from another's store, by slug or unique part", async () => {
+    await alice.put("secret-combo", deck("Secret Combo", { notes: "alice's plan" }).toJSON());
+    await withStore(bob, async () => {
+      await assert.rejects(Deck.load("secret-combo"), DeckNotFound);
+      await assert.rejects(Deck.load("secret"), DeckNotFound);
+      assert.deepEqual(await Deck.listAll(), []);
+    });
+    assert.equal((await withStore(alice, () => Deck.load("secret"))).notes, "alice's plan");
   });
 
   test("the store follows async work, and parallel requests keep their own", async () => {
     const seen = await Promise.all([
-      withStore(alice, async () => { await sleep(20); return currentStore(); }),
-      withStore(bob, async () => { await sleep(5); return currentStore(); }),
+      withStore(alice, async () => { await sleep(20); return deckStore(); }),
+      withStore(bob, async () => { await sleep(5); return deckStore(); }),
     ]);
     assert.equal(seen[0], alice);
     assert.equal(seen[1], bob);
@@ -137,24 +71,27 @@ describe("service functions run against the current store", () => {
 
   test("with no default store, deck code outside withStore fails instead of guessing", async () => {
     setDefaultStore(null);
-    assert.throws(() => currentStore(), NoDeckStore);
-    assert.throws(() => Deck.listAll(), NoDeckStore);
+    await assert.rejects(deckStore(), NoDeckStore);
+    await assert.rejects(Deck.listAll(), NoDeckStore);
     await assert.rejects(service.listDecks(), NoDeckStore);
-    assert.equal(withStore(alice, () => Deck.listAll().length), 0);
+    assert.equal((await withStore(alice, () => Deck.listAll())).length, 0);
+  });
+
+  test("an explicit default store is used outside withStore", async () => {
+    setDefaultStore(alice);
+    await deck("Default").save();
+    assert.deepEqual(await alice.slugs(), ["default"]);
   });
 });
 
-describe("FileDeckStore", () => {
-  test("by default loads a deck from a .json path (the CLI); with filePaths off, only by slug (the web server)", () => {
-    const outside = join(mkdtempSync(join(tmpdir(), "dh-outside-")), "secret.json");
-    new FileDeckStore(join(outside, "..")).save(deck("Secret"));
-    const path = join(outside, "..", "secret.json");
-    assert.equal(new FileDeckStore().load(path).name, "Secret");
-    const web = new FileDeckStore(undefined, { filePaths: false });
-    assert.throws(() => web.load(path), DeckNotFound);
-    assert.throws(() => web.load("../../etc/passwd.json"), DeckNotFound);
-    web.save(deck("Mine"));
-    assert.equal(web.load("mine").name, "Mine");
+describe("deck files by path", () => {
+  test("only when Deck.filePaths is on (the dh CLI); the servers load by slug only", async () => {
+    const outside = join(temp("dh-outside-"), "secret.json");
+    writeFileSync(outside, JSON.stringify(deck("Secret").toJSON()));
+    await assert.rejects(Deck.load(outside), DeckNotFound);
+    await assert.rejects(Deck.load("../../etc/passwd.json"), DeckNotFound);
+    Deck.filePaths = true;
+    assert.equal((await Deck.load(outside)).name, "Secret");
   });
 });
 
@@ -165,38 +102,20 @@ describe("recommend text filter", () => {
   });
 });
 
-describe("transferDecks", () => {
-  test("files into a user's database decks, with covers; a second run skips them", () => {
-    const files = new FileDeckStore();
-    const withCover = deck("Covered", { cover: { upload: "covered-1234.png" } });
-    files.save(withCover);
-    files.writeCover("covered-1234.png", PNG);
-    files.save(deck("Lost Cover", { cover: { upload: "gone-9999.png" } }));
-    files.save(deck("Plain Deck", { history: [{ at: "2026-01-01T00:00:00", action: "create", cards: [], board: "all", reason: "" }] }));
+describe("copyStore", () => {
+  test("decks with covers; a missing cover image falls back to the default; a second run skips them", async () => {
+    await alice.put("covered", deck("Covered", { cover: { upload: "covered-1234.png" } }).toJSON());
+    await alice.putCover("covered-1234.png", PNG, "image/png");
+    await alice.put("lost-cover", deck("Lost Cover", { cover: { upload: "gone-9999.png" } }).toJSON());
+    await alice.put("plain-deck", deck("Plain Deck", { history: [{ at: "2026-01-01T00:00:00", action: "create", cards: [], board: "all", reason: "" }] }).toJSON());
 
-    const first = transferDecks(files, alice);
-    assert.deepEqual(first, { copied: ["covered", "lost-cover", "plain-deck"], skipped: [], failed: [] });
-    assert.deepEqual(alice.readCover("covered-1234.png"), PNG);
-    assert.equal(alice.load("lost-cover").cover, null, "a missing image falls back to the default cover");
-    assert.equal(alice.load("plain-deck").history.length, 1);
-    assert.deepEqual(bob.list(), []);
+    const first = await copyStore(alice, bob);
+    assert.deepEqual([first.copied, first.skipped, first.failed], [["covered", "lost-cover", "plain-deck"], [], []]);
+    assert.deepEqual(await bob.getCover("covered-1234.png"), PNG);
+    assert.equal((await bob.get("lost-cover"))!.data.cover ?? null, null, "a missing image falls back to the default cover");
+    assert.equal((await bob.get("plain-deck"))!.data.history!.length, 1);
 
-    assert.deepEqual(transferDecks(files, alice), { copied: [], skipped: ["covered", "lost-cover", "plain-deck"], failed: [] });
-  });
-
-  test("a user's decks back out to files", () => {
-    alice.save(deck("Round Trip", { notes: "kept" }));
-    const out = new FileDeckStore(mkdtempSync(join(tmpdir(), "dh-export-")));
-    assert.deepEqual(transferDecks(alice, out).copied, ["round-trip"]);
-    assert.equal(out.load("round-trip").notes, "kept");
-  });
-});
-
-describe("schema", () => {
-  test("opening twice is harmless; a newer schema is refused", () => {
-    migrateDeckTables(db);
-    assert.equal((db.prepare("SELECT value FROM deck_helper_meta WHERE key = 'deck_schema'").get() as { value: string }).value, "1");
-    db.prepare("UPDATE deck_helper_meta SET value = '99' WHERE key = 'deck_schema'").run();
-    assert.throws(() => migrateDeckTables(db), /newer than this deck-helper/);
+    const again = await copyStore(alice, bob);
+    assert.deepEqual([again.copied, again.skipped], [[], ["covered", "lost-cover", "plain-deck"]]);
   });
 });

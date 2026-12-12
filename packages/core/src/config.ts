@@ -6,6 +6,8 @@
  *   decks   $DECKHELPER_DECKS_DIR   default $XDG_DATA_HOME/deck-helper/decks   (~/.local/share/deck-helper/decks)
  *   cache   $DECKHELPER_CACHE_DIR   default $XDG_CACHE_HOME/deck-helper        (~/.cache/deck-helper)
  *   config  $DECKHELPER_CONFIG_DIR  default $XDG_CONFIG_HOME/deck-helper       (~/.config/deck-helper)
+ *   store   $DECKHELPER_DATABASE_URL  postgres://... keeps decks in PostgreSQL instead of the decks dir (store.ts)
+ *   owner   $DECKHELPER_OWNER         whose decks (an account's email) once the database has accounts
  *
  * .env files are read from the repo root (when running from a checkout) and from the config dir;
  * variables already set in the environment win. Values are read on every access so tests (and a
@@ -49,6 +51,13 @@ const int = (k: string, d: number): number => {
 
 export const config = {
   get decksDir() { return env("DECKHELPER_DECKS_DIR") ?? join(xdg("XDG_DATA_HOME", ".local/share"), "deck-helper", "decks"); },
+  /** Keep decks in PostgreSQL instead of decksDir (store.ts), e.g. one database shared by a prod and a dev site. */
+  get databaseUrl() { return env("DECKHELPER_DATABASE_URL"); },
+  /**
+   * Whose decks the CLI, the MCP server and a local dh-web use in a database that has accounts (an account's email).
+   * The hosted web app ignores it: there each signed-in user works on their own decks.
+   */
+  get owner() { return env("DECKHELPER_OWNER"); },
   get cacheDir() { return env("DECKHELPER_CACHE_DIR") ?? join(xdg("XDG_CACHE_HOME", ".cache"), "deck-helper"); },
   get configDir() { return configDir(); },
   /** Identify ourselves honestly; Scryfall requires a User-Agent and Accept header. */
@@ -67,8 +76,28 @@ export const config = {
 /** Deck JSON schema version, written into every deck file. */
 export const DECK_SCHEMA = 1;
 
+/**
+ * `postgres://user:secret@host/db` -> `postgres://user@host/db`, for anything shown or returned. Credentials in the
+ * query string (`?password=...`, which the postgres driver also reads, `?sslpassword=...`) are removed too.
+ */
+export function redactUrl(url: string): string {
+  try {
+    const u = new URL(url);
+    u.password = "";
+    for (const key of [...u.searchParams.keys()]) if (/pass|secret|token/i.test(key)) u.searchParams.delete(key);
+    return u.toString();
+  } catch {
+    return "(database URL)";
+  }
+}
+
 export function paths() {
+  const db = config.databaseUrl;
   return {
+    /** Where decks are kept: "files" (decks_dir) or "postgres" (database, password removed). */
+    deck_store: db ? "postgres" : "files",
+    database: db ? redactUrl(db) : null,
+    owner: db ? (config.owner ?? null) : null,
     decks_dir: config.decksDir,
     cache_dir: config.cacheDir,
     config_dir: config.configDir,

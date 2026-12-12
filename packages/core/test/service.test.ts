@@ -40,10 +40,10 @@ describe("deck operations", () => {
   test("comparePhysical reports missing and extra cards", async () => {
     await svc.addCards("svc-test", ["Skullclamp", "Sol Ring", "Mountain", "Mountain"]);
     await svc.addCards("svc-test", ["Goblin Bombardment"], { board: "maybeboard" });
-    const same = svc.comparePhysical("svc-test", { "krenko, mob boss": 1, Skullclamp: 1, "Sol Ring": 1, Mountain: 2 });
+    const same = await svc.comparePhysical("svc-test", { "krenko, mob boss": 1, Skullclamp: 1, "Sol Ring": 1, Mountain: 2 });
     assert.equal(same.in_sync, true);
     assert.equal(same.matched, 5);
-    const r = svc.comparePhysical("svc-test", { "Krenko, Mob Boss": 1, Skullclamp: 1, Mountain: 3, "Goblin Bombardment": 1, "Lightning Bolt": 1 });
+    const r = await svc.comparePhysical("svc-test", { "Krenko, Mob Boss": 1, Skullclamp: 1, Mountain: 3, "Goblin Bombardment": 1, "Lightning Bolt": 1 });
     assert.equal(r.in_sync, false);
     assert.deepEqual(r.missing, [{ name: "Sol Ring", expected: 1, physical: 0 }]);
     assert.deepEqual(r.extra, [
@@ -61,31 +61,31 @@ describe("deck operations", () => {
     assert.deepEqual(r.not_found, ["Not a card"]);
     assert.equal(r.count, 2);
     await svc.addCards("svc-test", ["Goblin Lackey"], { board: "maybeboard", reason: "maybe" });
-    svc.moveCards("svc-test", ["Goblin Lackey"], { reason: "promote" });
+    await svc.moveCards("svc-test", ["Goblin Lackey"], { reason: "promote" });
     const d = await svc.getDeck("svc-test");
     assert.deepEqual(d.boards, { mainboard: { "Goblin Lackey": 1, Skullclamp: 1 }, maybeboard: {}, sideboard: {} });
-    assert.deepEqual(svc.removeCards("svc-test", ["skullclamp"], { reason: "cut" }).removed, ["Skullclamp"]);
-    assert.deepEqual(svc.history("svc-test").map((h) => h.action), ["create", "add", "add", "move", "remove"]);
+    assert.deepEqual((await svc.removeCards("svc-test", ["skullclamp"], { reason: "cut" })).removed, ["Skullclamp"]);
+    assert.deepEqual((await svc.history("svc-test")).map((h) => h.action), ["create", "add", "add", "move", "remove"]);
   });
 
   test("rename: the slug follows the name, trims, refuses empty names", async () => {
     const dir = process.env.DECKHELPER_DECKS_DIR!;
-    assert.deepEqual(svc.renameDeck("svc-test", "  Goblin Swarm "), { slug: "goblin-swarm", name: "Goblin Swarm", from: "svc-test" });
+    assert.deepEqual(await svc.renameDeck("svc-test", "  Goblin Swarm "), { slug: "goblin-swarm", name: "Goblin Swarm", from: "svc-test" });
     assert.ok(!existsSync(join(dir, "svc-test.json")) && existsSync(join(dir, "goblin-swarm.json")));
     const d = await svc.getDeck("goblin-swarm");
     assert.equal(d.name, "Goblin Swarm");
     assert.deepEqual(d.commanders, ["Krenko, Mob Boss"]); // same deck, moved
     assert.equal(d.history.at(-1)!.action, "rename");
     assert.match(d.history.at(-1)!.reason, /svc-test -> goblin-swarm/);
-    assert.throws(() => svc.renameDeck("goblin-swarm", "   "), BadRequest);
+    await assert.rejects(svc.renameDeck("goblin-swarm", "   "), BadRequest);
     // A rename that keeps the slug (case/punctuation only) doesn't move the file.
-    assert.equal(svc.renameDeck("goblin-swarm", "Goblin swarm!").slug, "goblin-swarm");
+    assert.equal((await svc.renameDeck("goblin-swarm", "Goblin swarm!")).slug, "goblin-swarm");
     // A duplicate renamed to a taken name gets the next free slug; renaming it again to the same name keeps that slug.
-    const copy = svc.duplicateDeck("goblin-swarm");
+    const copy = await svc.duplicateDeck("goblin-swarm");
     assert.equal(copy.slug, "goblin-swarm-copy");
-    assert.equal(svc.renameDeck(copy.slug, "Goblin Swarm").slug, "goblin-swarm-2");
-    assert.equal(svc.renameDeck("goblin-swarm-2", "Goblin Swarm").slug, "goblin-swarm-2");
-    assert.equal(svc.renameDeck("goblin-swarm-2", "Arna").slug, "arna");
+    assert.equal((await svc.renameDeck(copy.slug, "Goblin Swarm")).slug, "goblin-swarm-2");
+    assert.equal((await svc.renameDeck("goblin-swarm-2", "Goblin Swarm")).slug, "goblin-swarm-2");
+    assert.equal((await svc.renameDeck("goblin-swarm-2", "Arna")).slug, "arna");
     assert.equal((await svc.getDeck("goblin-swarm")).name, "Goblin swarm!"); // the original is untouched
   });
 
@@ -107,7 +107,7 @@ describe("deck operations", () => {
   });
 
   test("set commanders moves cards in and out of the 99", async () => {
-    svc.importText("1 Krenko, Mob Boss\n1 Sol Ring\n1 Goblin Chieftain\n", "Cmdr Fix", { force: true });
+    await svc.importText("1 Krenko, Mob Boss\n1 Sol Ring\n1 Goblin Chieftain\n", "Cmdr Fix", { force: true });
     assert.equal((await svc.getDeck("cmdr-fix")).card_count, 3);
     await svc.setCommanders("cmdr-fix", ["Krenko, Mob Boss"]);
     let d: any = await svc.getDeck("cmdr-fix");
@@ -122,15 +122,15 @@ describe("deck operations", () => {
   });
 
   test("import text with a Moxfield source, publish plan, mark synced", async () => {
-    const r = svc.importText("Commander\n1 Krenko, Mob Boss\n\nDeck\n2 Mountain\n", "Txt", { source_url: "https://moxfield.com/decks/abc123", force: true });
+    const r = await svc.importText("Commander\n1 Krenko, Mob Boss\n\nDeck\n2 Mountain\n", "Txt", { source_url: "https://moxfield.com/decks/abc123", force: true });
     assert.equal(r.cards, 3);
     assert.equal(((await svc.getDeck("txt")) as any).sources.moxfield, "https://moxfield.com/decks/abc123");
     await svc.addCards("txt", ["Skullclamp"], { reason: "x" });
-    const plan = svc.publishPlan("txt");
+    const plan = await svc.publishPlan("txt");
     assert.deepEqual(plan.changes_since_last_pull, { mainboard: { add: { Skullclamp: 1 }, remove: {} } });
     assert.ok(plan.bulk_edit_text.includes("1 Skullclamp"));
-    svc.markSynced("txt");
-    assert.deepEqual(svc.diff("txt"), {});
+    await svc.markSynced("txt");
+    assert.deepEqual(await svc.diff("txt"), {});
   });
 
   test("deck list carries commander art and color identity", async () => {
@@ -147,12 +147,12 @@ describe("deck operations", () => {
 });
 
 describe("blocks", () => {
-  test("import tags, suggestions, conflicts, review, edit, delete", () => {
-    svc.importText("Commander\n1 Krenko, Mob Boss #Engine\n\nDeck\n1 Skullclamp #Draw #Sac\n1 Goblin Bombardment #Sac\n1 Sol Ring\n", "Blk", { force: true });
-    let b = svc.getBlocks("blk");
+  test("import tags, suggestions, conflicts, review, edit, delete", async () => {
+    await svc.importText("Commander\n1 Krenko, Mob Boss #Engine\n\nDeck\n1 Skullclamp #Draw #Sac\n1 Goblin Bombardment #Sac\n1 Sol Ring\n", "Blk", { force: true });
+    let b = await svc.getBlocks("blk");
     assert.deepEqual(Object.fromEntries(b.blocks.map((x) => [x.name, x.cards])), { Engine: ["Krenko, Mob Boss"], Draw: ["Skullclamp"], Sac: ["Skullclamp", "Goblin Bombardment"] });
     assert.deepEqual(b.untagged, ["Sol Ring"]);
-    const r = svc.setBlocks("blk", [
+    const r = await svc.setBlocks("blk", [
       { name: "Ramp", purpose: "cast Krenko early", cards: ["sol ring", "Not In Deck"] },
       { name: "Go wide", purpose: "make goblins", cards: ["Krenko, Mob Boss", "Skullclamp"] },
       { name: "sac", purpose: "should conflict", cards: ["Sol Ring"] },
@@ -161,28 +161,28 @@ describe("blocks", () => {
     assert.deepEqual(r.conflicts, ["sac"]);
     assert.deepEqual(r.not_in_deck, { Ramp: ["Not In Deck"] });
     assert.deepEqual(r.untagged, []);
-    svc.setBlocks("blk", [{ name: "Burn", purpose: "x", cards: ["Goblin Bombardment"] }]); // replaces suggestions only
-    assert.deepEqual(svc.getBlocks("blk").blocks.map((x) => x.name), ["Engine", "Draw", "Sac", "Burn"]);
-    svc.reviewSuggestions("blk");
-    assert.ok(svc.getBlocks("blk").blocks.every((x) => !x.suggested));
-    svc.editBlock("blk", "Burn", { rename: "Damage", add: ["Sol Ring"], remove: ["goblin bombardment"] });
-    assert.deepEqual(svc.getBlocks("blk").blocks.at(-1)!.cards, ["Sol Ring"]);
-    assert.throws(() => svc.editBlock("blk", "Damage", { rename: "draw" }), BadRequest);
-    svc.removeCards("blk", ["Skullclamp"]);
-    assert.equal(svc.getBlocks("blk").card_blocks.Skullclamp, undefined);
-    assert.ok(svc.deckText("blk", { tags: true }).includes("1 Goblin Bombardment #Sac"));
-    svc.deleteBlock("blk", "Damage");
-    assert.ok(!svc.getBlocks("blk").blocks.some((x) => x.name === "Damage"));
-    assert.throws(() => svc.deleteBlock("blk", "Damage"), NotFound);
-    b = svc.getBlocks("blk");
+    await svc.setBlocks("blk", [{ name: "Burn", purpose: "x", cards: ["Goblin Bombardment"] }]); // replaces suggestions only
+    assert.deepEqual((await svc.getBlocks("blk")).blocks.map((x) => x.name), ["Engine", "Draw", "Sac", "Burn"]);
+    await svc.reviewSuggestions("blk");
+    assert.ok((await svc.getBlocks("blk")).blocks.every((x) => !x.suggested));
+    await svc.editBlock("blk", "Burn", { rename: "Damage", add: ["Sol Ring"], remove: ["goblin bombardment"] });
+    assert.deepEqual((await svc.getBlocks("blk")).blocks.at(-1)!.cards, ["Sol Ring"]);
+    await assert.rejects(svc.editBlock("blk", "Damage", { rename: "draw" }), BadRequest);
+    await svc.removeCards("blk", ["Skullclamp"]);
+    assert.equal((await svc.getBlocks("blk")).card_blocks.Skullclamp, undefined);
+    assert.ok((await svc.deckText("blk", { tags: true })).includes("1 Goblin Bombardment #Sac"));
+    await svc.deleteBlock("blk", "Damage");
+    assert.ok(!(await svc.getBlocks("blk")).blocks.some((x) => x.name === "Damage"));
+    await assert.rejects(svc.deleteBlock("blk", "Damage"), NotFound);
+    b = await svc.getBlocks("blk");
     assert.equal(b.blocks.length, 3);
   });
 
-  test("dismissing suggestions", () => {
-    svc.importText("1 Sol Ring\n1 Mountain\n", "Dis", { force: true });
-    svc.setBlocks("dis", [{ name: "A", purpose: "", cards: ["Sol Ring"] }, { name: "B", purpose: "", cards: ["Mountain"] }]);
-    assert.deepEqual(svc.reviewSuggestions("dis", { accept: ["a"], dismiss_rest: true }), { accepted: ["A"], dismissed: ["B"] });
-    assert.deepEqual(svc.getBlocks("dis").blocks.map((b) => [b.name, b.suggested]), [["A", false]]);
+  test("dismissing suggestions", async () => {
+    await svc.importText("1 Sol Ring\n1 Mountain\n", "Dis", { force: true });
+    await svc.setBlocks("dis", [{ name: "A", purpose: "", cards: ["Sol Ring"] }, { name: "B", purpose: "", cards: ["Mountain"] }]);
+    assert.deepEqual(await svc.reviewSuggestions("dis", { accept: ["a"], dismiss_rest: true }), { accepted: ["A"], dismissed: ["B"] });
+    assert.deepEqual((await svc.getBlocks("dis")).blocks.map((b) => [b.name, b.suggested]), [["A", false]]);
   });
 });
 
@@ -203,7 +203,7 @@ describe("combos", () => {
         return { bracketTag: "S", cards: [{ card: { name: "The One Ring" }, gameChanger: true }], combos: [{ combo: { id: "4-5" }, definitelyTwoCard: true, speed: 3, relevant: true }] };
       return undefined;
     }).restore;
-    svc.importText("Commander\n1 Tezzeret the Seeker\n\nDeck\n1 Lithoform Engine\n1 Thran Dynamo\n1 Dramatic Reversal\n1 Isochron Scepter\n1 Sol Ring\n1 Cybermen Squadron\n1 Master Transmuter\n\nMaybeboard\n1 Blightsteel Colossus\n", "Combo Test", { force: true });
+    await svc.importText("Commander\n1 Tezzeret the Seeker\n\nDeck\n1 Lithoform Engine\n1 Thran Dynamo\n1 Dramatic Reversal\n1 Isochron Scepter\n1 Sol Ring\n1 Cybermen Squadron\n1 Master Transmuter\n\nMaybeboard\n1 Blightsteel Colossus\n", "Combo Test", { force: true });
     const r = await svc.combos("combo-test");
     assert.equal(r.bracket_estimate!.label, "Spicy");
     assert.deepEqual(r.bracket_estimate!.game_changers, ["The One Ring"]);
@@ -217,7 +217,7 @@ describe("combos", () => {
     assert.equal(r.almost_other_colors, 1);
 
     // Brackets are a Commander system: no estimate for constructed formats, but combo flags still apply.
-    svc.setFormat("combo-test", "vintage");
+    await svc.setFormat("combo-test", "vintage");
     const v2 = await svc.combos("combo-test");
     assert.equal(v2.bracket_estimate, null);
     assert.equal(v2.included.find((c) => c.id === "4-5")?.flags?.two_card, true);
@@ -238,7 +238,7 @@ describe("analysis + scoring", () => {
   });
 
   test("analyze: curve, roles, issues", async () => {
-    svc.importText("Commander\n1 Krenko, Mob Boss\n\nDeck\n1 Skullclamp\n2 Sol Ring\n10 Mountain\n", "Ana", { force: true });
+    await svc.importText("Commander\n1 Krenko, Mob Boss\n\nDeck\n1 Skullclamp\n2 Sol Ring\n10 Mountain\n", "Ana", { force: true });
     const a = await svc.analyze("ana", true);
     assert.equal(a.card_count, 14);
     assert.deepEqual(a.curve, { "2": 3 });
@@ -265,8 +265,8 @@ describe("analysis + scoring", () => {
   });
 
   test("analyze: constructed format rules (pauper)", async () => {
-    svc.importText("Deck\n5 Skullclamp\n1 Sol Ring\n40 Mountain\n\nSideboard\n16 Mountain\n", "Pau", { force: true });
-    svc.setFormat("pau", "pauper");
+    await svc.importText("Deck\n5 Skullclamp\n1 Sol Ring\n40 Mountain\n\nSideboard\n16 Mountain\n", "Pau", { force: true });
+    await svc.setFormat("pau", "pauper");
     const a = await svc.analyze("pau");
     assert.equal(a.format, "pauper");
     assert.ok(a.issues.includes("Too many copies (max 4): 5x Skullclamp"), a.issues.join("; "));
@@ -286,7 +286,7 @@ describe("analysis + scoring", () => {
   });
 
   test("deck list: constructed decks get main-deck colors and format size", async () => {
-    svc.importText("Deck\n4 Skullclamp\n56 Mountain\n", "Lst", { format: "standard", force: true });
+    await svc.importText("Deck\n4 Skullclamp\n56 Mountain\n", "Lst", { format: "standard", force: true });
     const d = (await svc.listDecks()).find((x) => x.slug === "lst")!;
     assert.equal(d.cards, 60);
     assert.deepEqual(d.deck_size, { min: 60 });
@@ -295,35 +295,35 @@ describe("analysis + scoring", () => {
   });
 
   test("cover art: card, url, upload, reset, delete", async () => {
-    svc.importText("Deck\n4 Skullclamp\n56 Mountain\n", "Cov", { format: "standard", force: true });
+    await svc.importText("Deck\n4 Skullclamp\n56 Mountain\n", "Cov", { format: "standard", force: true });
     await assert.rejects(svc.setCover("cov", { card: "Sol Ring" }), BadRequest); // not in the deck
     await svc.setCover("cov", { card: "Skullclamp" });
     assert.equal((await svc.listDecks()).find((x) => x.slug === "cov")!.commander_art, "art:Skullclamp");
     await assert.rejects(svc.setCover("cov", { url: "javascript:alert(1)" }), BadRequest);
     assert.deepEqual((await svc.setCover("cov", { url: "https://example.com/a.png" })).cover, { url: "https://example.com/a.png" });
     const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]);
-    assert.throws(() => svc.uploadCover("cov", png, "image/svg+xml"), BadRequest);
-    assert.throws(() => svc.uploadCover("cov", new Uint8Array(12), "image/png"), BadRequest); // contents aren't a PNG
-    const { cover } = svc.uploadCover("cov", png, "image/png");
+    await assert.rejects(svc.uploadCover("cov", png, "image/svg+xml"), BadRequest);
+    await assert.rejects(svc.uploadCover("cov", new Uint8Array(12), "image/png"), BadRequest); // contents aren't a PNG
+    const { cover } = await svc.uploadCover("cov", png, "image/png");
     assert.ok("upload" in cover! && cover.upload.endsWith(".png"));
-    assert.deepEqual(svc.coverFile("cov")?.bytes, png);
+    assert.deepEqual((await svc.coverFile("cov"))?.bytes, png);
     const file = join(process.env.DECKHELPER_DECKS_DIR!, "covers", (cover as { upload: string }).upload);
     assert.ok(existsSync(file));
     await svc.setCover("cov", null); // reset removes the uploaded file
     assert.ok(!existsSync(file));
-    assert.equal(svc.coverFile("cov"), null);
-    svc.uploadCover("cov", png, "image/png");
+    assert.equal(await svc.coverFile("cov"), null);
+    await svc.uploadCover("cov", png, "image/png");
     const again = (await svc.getDeck("cov")).cover as { upload: string };
-    svc.deleteDeck("cov"); // deleting the deck removes its upload too
+    await svc.deleteDeck("cov"); // deleting the deck removes its upload too
     assert.ok(!existsSync(join(process.env.DECKHELPER_DECKS_DIR!, "covers", again.upload)));
   });
 
   test("duplicate: full copy, unlinked from the host, own cover upload", async () => {
-    svc.importText("Commander\n1 Krenko, Mob Boss\nDeck\n1 Skullclamp #Draw\n98 Mountain\nMaybeboard\n1 Sol Ring\n", "Dup", { source_url: "https://moxfield.com/decks/abc123", force: true });
-    svc.setNotes("dup", "goblins");
+    await svc.importText("Commander\n1 Krenko, Mob Boss\nDeck\n1 Skullclamp #Draw\n98 Mountain\nMaybeboard\n1 Sol Ring\n", "Dup", { source_url: "https://moxfield.com/decks/abc123", force: true });
+    await svc.setNotes("dup", "goblins");
     const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]);
-    const orig = svc.uploadCover("dup", png, "image/png").cover as { upload: string };
-    const r = svc.duplicateDeck("dup");
+    const orig = (await svc.uploadCover("dup", png, "image/png")).cover as { upload: string };
+    const r = await svc.duplicateDeck("dup");
     assert.equal(r.name, "Dup (copy)");
     assert.equal(r.slug, "dup-copy");
     const a = await svc.getDeck("dup"), b = await svc.getDeck(r.slug);
@@ -336,12 +336,12 @@ describe("analysis + scoring", () => {
     assert.deepEqual(b.history.map((h) => h.action), ["duplicate"]);
     const copy = b.cover as { upload: string };
     assert.notEqual(copy.upload, orig.upload);
-    assert.deepEqual(svc.coverFile(r.slug)?.bytes, png);
-    svc.deleteDeck("dup"); // the copy keeps its own cover file
-    assert.deepEqual(svc.coverFile(r.slug)?.bytes, png);
-    assert.equal(svc.duplicateDeck(r.slug, { name: "Dup (copy)" }).slug, "dup-copy-2"); // same slug, different deck file
-    assert.equal(svc.duplicateDeck(r.slug).name, "Dup (copy) (copy)");
-    assert.throws(() => svc.duplicateDeck(r.slug, { slug: "dup-copy" }), BadRequest); // an explicit slug is never changed
+    assert.deepEqual((await svc.coverFile(r.slug))?.bytes, png);
+    await svc.deleteDeck("dup"); // the copy keeps its own cover file
+    assert.deepEqual((await svc.coverFile(r.slug))?.bytes, png);
+    assert.equal((await svc.duplicateDeck(r.slug, { name: "Dup (copy)" })).slug, "dup-copy-2"); // same slug, different deck file
+    assert.equal((await svc.duplicateDeck(r.slug)).name, "Dup (copy) (copy)");
+    await assert.rejects(svc.duplicateDeck(r.slug, { slug: "dup-copy" }), BadRequest); // an explicit slug is never changed
   });
 
   test("deck tokens: related tokens by id, printings merged, makers listed", async () => {
@@ -365,7 +365,7 @@ describe("analysis + scoring", () => {
         all_parts: [{ id: `card-${i.name}`, component: "combo_piece", name: i.name }, ...(parts[i.name] ?? []).map((id) => ({ id, component: "token", name: TOKENS[id].name }))],
       })) };
     }).restore;
-    svc.importText("Commander\n1 Krenko, Mob Boss\nDeck\n1 Big Score\n1 Unexpected Windfall\n1 Goblin Instigator\n1 Plain Spell\nMaybeboard\n1 Maybe Maker\n", "Tok", { force: true });
+    await svc.importText("Commander\n1 Krenko, Mob Boss\nDeck\n1 Big Score\n1 Unexpected Windfall\n1 Goblin Instigator\n1 Plain Spell\nMaybeboard\n1 Maybe Maker\n", "Tok", { force: true });
     const r = await svc.deckTokens("tok");
     assert.equal(r.count, 2);
     assert.deepEqual(r.tokens.map((t) => [t.name, t.from]), [
@@ -386,31 +386,31 @@ describe("analysis + scoring", () => {
     assert.equal(slugify("!!!"), "deck");
     assert.equal(slugify("Arna Kennerüd"), "arna-kennerud"); // accents dropped, not turned into dashes
     assert.equal(slugify("Lord of the Nazgûl"), "lord-of-the-nazgul");
-    assert.equal(svc.importText("Deck\n1 Mountain\n", "🕊️").slug, "1f54a");
-    assert.equal(svc.importText("Deck\n1 Mountain\n", "🦦").slug, "1f9a6");
-    assert.equal(svc.importText("Deck\n1 Mountain\n", "Otters!").slug, "otters");
-    assert.equal(svc.importText("Deck\n1 Mountain\n", "otters?").slug, "otters-2");
+    assert.equal((await svc.importText("Deck\n1 Mountain\n", "🕊️")).slug, "1f54a");
+    assert.equal((await svc.importText("Deck\n1 Mountain\n", "🦦")).slug, "1f9a6");
+    assert.equal((await svc.importText("Deck\n1 Mountain\n", "Otters!")).slug, "otters");
+    assert.equal((await svc.importText("Deck\n1 Mountain\n", "otters?")).slug, "otters-2");
     assert.equal((await svc.createDeck("OTTERS", { format: "standard" })).slug, "otters-3");
-    assert.throws(() => svc.importText("Deck\n1 Mountain\n", "Otters!"), BadRequest); // same name: a re-import
-    assert.throws(() => svc.importText("Deck\n1 Mountain\n", "otters?"), BadRequest); // found at otters-2
-    assert.throws(() => svc.importText("Deck\n1 Mountain\n", "New", { slug: "otters" }), BadRequest); // explicit slug kept
-    assert.equal(svc.importText("Deck\n2 Mountain\n", "Otters!", { force: true }).slug, "otters");
+    await assert.rejects(svc.importText("Deck\n1 Mountain\n", "Otters!"), BadRequest); // same name: a re-import
+    await assert.rejects(svc.importText("Deck\n1 Mountain\n", "otters?"), BadRequest); // found at otters-2
+    await assert.rejects(svc.importText("Deck\n1 Mountain\n", "New", { slug: "otters" }), BadRequest); // explicit slug kept
+    assert.equal((await svc.importText("Deck\n2 Mountain\n", "Otters!", { force: true })).slug, "otters");
   });
 
   test("mana analysis settings: saved, merged, validated, used", async () => {
-    svc.importText("Deck\n1 Skullclamp\n1 Sol Ring\n38 Mountain\n", "Mbs", { format: "standard", force: true });
-    svc.setManabaseSettings("mbs", { discounts: { skullclamp: 1 }, free_mulligan: true });
-    svc.setManabaseSettings("mbs", { ignore: ["sol ring"] });
+    await svc.importText("Deck\n1 Skullclamp\n1 Sol Ring\n38 Mountain\n", "Mbs", { format: "standard", force: true });
+    await svc.setManabaseSettings("mbs", { discounts: { skullclamp: 1 }, free_mulligan: true });
+    await svc.setManabaseSettings("mbs", { ignore: ["sol ring"] });
     assert.deepEqual((await svc.getDeck("mbs")).manabase, { discounts: { Skullclamp: 1 }, free_mulligan: true, ignore: ["Sol Ring"] });
-    assert.throws(() => svc.setManabaseSettings("mbs", { discounts: { "Black Lotus": 2 } }), BadRequest);
+    await assert.rejects(svc.setManabaseSettings("mbs", { discounts: { "Black Lotus": 2 } }), BadRequest);
     const r = await svc.manabase("mbs", { sims: 300, variants: false });
     assert.equal(r.settings.free_mulligan, true);
     assert.deepEqual(r.settings.discounts, { Skullclamp: 1 });
     assert.ok(!r.spells.some((x) => x.name === "Sol Ring"));
     assert.equal((await svc.manabase("mbs", { sims: 300, variants: false, free_mulligan: false })).settings.free_mulligan, false); // override
-    svc.setManabaseSettings("mbs", { discounts: { Skullclamp: 0 }, ignore: [] });
+    await svc.setManabaseSettings("mbs", { discounts: { Skullclamp: 0 }, ignore: [] });
     assert.deepEqual((await svc.getDeck("mbs")).manabase, { free_mulligan: true });
-    svc.setManabaseSettings("mbs", { clear: true });
+    await svc.setManabaseSettings("mbs", { clear: true });
     assert.equal((await svc.getDeck("mbs")).manabase, undefined);
     // the MCP schema accepts a name -> number map
     assert.deepEqual(validate(TOOLS.find((t) => t.name === "set_manabase_settings")!.inputSchema, { deck: "mbs", discounts: { "The Great Henge": 4 } }).errors, []);
@@ -418,8 +418,8 @@ describe("analysis + scoring", () => {
   });
 
   test("analyze: vintage restricted list", async () => {
-    svc.importText("Deck\n2 Sol Ring\n58 Mountain\n", "Vin", { force: true });
-    svc.setFormat("vin", "vintage");
+    await svc.importText("Deck\n2 Sol Ring\n58 Mountain\n", "Vin", { force: true });
+    await svc.setFormat("vin", "vintage");
     const a = await svc.analyze("vin");
     assert.ok(a.issues.includes("Restricted (max 1): 2x Sol Ring"), a.issues.join("; "));
     assert.ok(!a.issues.some((i) => i.startsWith("Deck has")));
@@ -430,14 +430,14 @@ describe("analysis + scoring", () => {
     await assert.rejects(svc.createDeck("Std", { format: "standard", commanders: ["Krenko, Mob Boss"], force: true }), BadRequest);
     await assert.rejects(svc.createDeck("Std", { format: "standard", from_average: true, force: true }), BadRequest);
     await assert.rejects(svc.createDeck("Bad", { format: "not-a-format", force: true }), BadRequest);
-    const r = svc.setFormat("fmt", "Standard");
+    const r = await svc.setFormat("fmt", "Standard");
     assert.equal(r.format, "standard");
     assert.deepEqual(r.commanders, []);
     const d = await svc.getDeck("fmt");
     assert.equal(d.boards.mainboard["Krenko, Mob Boss"], 1);
     assert.equal(d.format_rules.label, "Standard");
     await assert.rejects(svc.setCommanders("fmt", ["Krenko, Mob Boss"]), BadRequest);
-    assert.ok(svc.deckText("fmt").startsWith("Deck\n"));
+    assert.ok((await svc.deckText("fmt")).startsWith("Deck\n"));
     assert.ok(svc.listFormats().some((f) => f.id === "pauper"));
   });
 

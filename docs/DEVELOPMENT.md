@@ -32,6 +32,7 @@ cp .env.example ~/.config/deck-helper/.env    # or ./.env in the repo root; both
 | `ANTHROPIC_API_KEY` | in-app agent | Without it the agent panel shows setup instructions; everything else works. |
 | `DECKHELPER_MODEL`, `DECKHELPER_EFFORT` | agent defaults | Default `claude-sonnet-5-5` / `medium`; the panel can switch per message. |
 | `DECKHELPER_DECKS_DIR`, `DECKHELPER_CACHE_DIR` | moving data | Defaults: `~/.local/share/deck-helper/decks`, `~/.cache/deck-helper`. |
+| `DECKHELPER_DATABASE_URL` | shared deck database | `postgres://...`: decks and covers live in PostgreSQL instead of the decks dir. See [DATABASE.md](DATABASE.md). Tests blank it, so they never touch a real database. |
 | `MOXFIELD_USER_AGENT` | Moxfield read API | Only with a User-Agent approved by Moxfield support. Never spoof a browser UA. |
 
 `./dh paths` prints where decks, cache and config resolve to. **Never commit `.env`** (it is git-ignored).
@@ -46,14 +47,16 @@ npm run web -- --host 0.0.0.0 --no-auth   # reachable from your phone on the sam
 ```
 
 Without `--no-auth`, `dh-web` refuses any host but loopback unless accounts are configured
-(`DECKHELPER_DATABASE` and friends, see `npm run web -- --help`). To put it on the internet, follow
-[DEPLOYMENT.md](DEPLOYMENT.md).
+(`DECKHELPER_AUTH_SECRET`, `DECKHELPER_DATABASE_URL` and friends, see `npm run web -- --help`). To put it on the
+internet, follow [DEPLOYMENT.md](DEPLOYMENT.md).
 
-To try accounts locally without sending email, print the codes in the server log instead:
+To try accounts locally without sending email, print the codes in the server log instead. Use a throwaway
+PostgreSQL, never the shared one (accounts made there would lock the CLI out until it sets `DECKHELPER_OWNER`):
 
 ```bash
-export DECKHELPER_DATABASE=/tmp/dh-test.db DECKHELPER_AUTH_SECRET=$(openssl rand -base64 32) \
-  DECKHELPER_PUBLIC_URL=http://127.0.0.1:8787 DECKHELPER_MAIL=console
+docker run -d --name dh-test-db -e POSTGRES_PASSWORD=test -p 127.0.0.1:55432:5432 postgres:17
+export DECKHELPER_DATABASE_URL=postgres://postgres:test@127.0.0.1:55432/postgres \
+  DECKHELPER_AUTH_SECRET=$(openssl rand -base64 32) DECKHELPER_PUBLIC_URL=http://127.0.0.1:8787 DECKHELPER_MAIL=console
 node apps/web/server/main.ts users add you@example.com --admin
 node apps/web/server/main.ts import-decks ~/.local/share/deck-helper/decks --owner you@example.com   # optional
 npm run web     # log in at http://127.0.0.1:8787; the code appears in this terminal
@@ -84,6 +87,10 @@ Point the app at a scratch directory so experiments don't touch your real decks:
 mkdir -p .devdata/decks          # git-ignored
 DECKHELPER_DECKS_DIR=$PWD/.devdata/decks npm run web -- --no-browser
 ```
+
+If your `.env` sets `DECKHELPER_DATABASE_URL`, also pass `DECKHELPER_DATABASE_URL=` (empty) to use the scratch
+directory: otherwise the app keeps using the shared database. The Postgres store's tests run against PGlite (an
+in-process Postgres), so `npm test` needs no database server.
 
 ## 4. Tests and checks
 

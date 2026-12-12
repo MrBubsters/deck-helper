@@ -1,15 +1,15 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, statSync } from "node:fs";
+import { mkdtempSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
 import { after, before, describe, test } from "node:test";
 import Anthropic from "@anthropic-ai/sdk";
-import { Deck, FileDeckStore, SqliteDeckStore, openDeckDatabase } from "@deck-helper/core";
-import { openAccounts } from "../accounts.ts";
+import { Deck, FileStore } from "@deck-helper/core";
+import { PostgresStore } from "@deck-helper/store-postgres";
 import { runAdmin } from "../admin.ts";
 import { BUDGET_USED_UP, apiErrorMessage, isBudgetError } from "../agent.ts";
 import { estimateCost, migrateUsageTable, monthlyUsage, recordUsage } from "../usage.ts";
+import { testDatabase } from "./hosted.ts";
 
 const quiet = { log: console.log, error: console.error };
 let output: string[] = [];
@@ -19,88 +19,116 @@ before(() => {
 });
 after(() => Object.assign(console, quiet));
 
-function freshDatabase(): string {
-  return join(mkdtempSync(join(tmpdir(), "dh-admin-")), "deck-helper.db");
-}
-
-async function admin(db: string, ...args: string[]): Promise<{ code: number; text: string }> {
+async function admin(url: string, ...args: string[]): Promise<{ code: number; text: string }> {
   output = [];
-  const code = await runAdmin([...args, "--db", db]);
+  const code = await runAdmin([...args, "--db", url]);
   return { code, text: output.join("\n") };
 }
 
+/** A deck store on the database as one account (or no owner), closed after `fn`. */
+async function asOwner<T>(url: string, email: string | undefined, fn: (store: PostgresStore) => Promise<T>): Promise<T> {
+  const store = await PostgresStore.open(url, { ownerEmail: email, max: 1 });
+  try {
+    return await fn(store);
+  } finally {
+    await store.close();
+  }
+}
+
+const deck = (name: string, notes = "") => new Deck({ name, notes }).toJSON();
+
 describe("dh-web users", () => {
   test("add, list, role, and remove (which refuses while someone has decks)", async () => {
-    const db = freshDatabase();
-    assert.equal((await admin(db, "users", "add", "Owner@Example.com", "--admin")).code, 0);
-    assert.equal((await admin(db, "users", "add", "friend@example.com")).code, 0);
-    assert.match((await admin(db, "users", "add", "friend@example.com")).text, /already allowed/);
-    assert.match((await admin(db, "users", "add", "not-an-email")).text, /isn't an email/);
+    const { url } = await testDatabase();
+    assert.equal((await admin(url, "users", "add", "Owner@Example.com", "--admin")).code, 0);
+    assert.equal((await admin(url, "users", "add", "friend@example.com")).code, 0);
+    assert.match((await admin(url, "users", "add", "friend@example.com")).text, /already allowed/);
+    assert.match((await admin(url, "users", "add", "not-an-email")).text, /isn't an email/);
 
-    const list = (await admin(db, "users", "list")).text;
+    const list = (await admin(url, "users", "list")).text;
     assert.match(list, /owner@example\.com\s+admin/);
     assert.match(list, /friend@example\.com\s+member\s+0 decks/);
 
-    assert.equal((await admin(db, "users", "role", "friend@example.com", "admin")).code, 0);
-    assert.match((await admin(db, "users", "list")).text, /friend@example\.com\s+admin/);
-    assert.equal((await admin(db, "users", "role", "friend@example.com", "root")).code, 1);
+    assert.equal((await admin(url, "users", "role", "friend@example.com", "admin")).code, 0);
+    assert.match((await admin(url, "users", "list")).text, /friend@example\.com\s+admin/);
+    assert.equal((await admin(url, "users", "role", "friend@example.com", "root")).code, 1);
 
-    const handle = openDeckDatabase(db);
-    const accounts = await openAccounts({ db: handle, secret: "x".repeat(40), baseURL: "http://localhost", deliverCode: () => {} });
-    new SqliteDeckStore(handle, (await accounts.findUser("friend@example.com"))!.id).save(new Deck({ name: "Kept" }));
-    handle.close();
+    await asOwner(url, "friend@example.com", (store) => store.put("kept", deck("Kept")));
 
-    const refused = await admin(db, "users", "remove", "friend@example.com");
+    const refused = await admin(url, "users", "remove", "friend@example.com");
     assert.equal(refused.code, 1);
     assert.match(refused.text, /has 1 decks/);
-    assert.match((await admin(db, "users", "list")).text, /friend@example\.com/, "still there after the refusal");
-    const removed = await admin(db, "users", "remove", "friend@example.com", "--delete-decks");
+    assert.match((await admin(url, "users", "list")).text, /friend@example\.com/, "still there after the refusal");
+    const removed = await admin(url, "users", "remove", "friend@example.com", "--delete-decks");
     assert.equal(removed.code, 0);
     assert.match(removed.text, /deleted 1 decks/);
-    assert.doesNotMatch((await admin(db, "users", "list")).text, /friend@example\.com/);
-    assert.equal((await admin(db, "users", "remove", "nobody@example.com")).code, 1);
+    assert.doesNotMatch((await admin(url, "users", "list")).text, /friend@example\.com/);
+    assert.equal((await admin(url, "users", "remove", "nobody@example.com")).code, 1);
+  });
+
+  test("claim-decks gives the decks with no owner to an account, never overwriting one", async () => {
+    const { url } = await testDatabase();
+    // decks moved in before accounts existed (dh store migrate): no owner
+    await asOwner(url, undefined, async (store) => {
+      await store.put("krenko", deck("Krenko", "unowned krenko"));
+      await store.put("atraxa", deck("Atraxa"));
+      await store.putCover("krenko-1.png", new Uint8Array([1, 2, 3]), "image/png");
+    });
+    await admin(url, "users", "add", "owner@example.com", "--admin");
+    await assert.rejects(PostgresStore.open(url), /set DECKHELPER_OWNER/, "a front end without a login must say whose decks");
+    await asOwner(url, "owner@example.com", (store) => store.put("atraxa", deck("Atraxa", "the account's own")));
+    assert.match((await admin(url, "users", "list")).text, /2 decks have no owner/);
+
+    const claimed = await admin(url, "users", "claim-decks", "owner@example.com");
+    assert.equal(claimed.code, 0, claimed.text);
+    assert.match(claimed.text, /gave 1 decks to owner@example\.com: krenko/);
+    assert.match(claimed.text, /still unowned.*atraxa/);
+    await asOwner(url, "owner@example.com", async (store) => {
+      assert.deepEqual(await store.slugs(), ["atraxa", "krenko"]);
+      assert.equal((await store.get("atraxa"))!.data.notes, "the account's own", "not overwritten");
+      assert.equal((await store.get("krenko"))!.data.notes, "unowned krenko");
+      assert.deepEqual(await store.getCover("krenko-1.png"), new Uint8Array([1, 2, 3]));
+    });
+    assert.equal((await admin(url, "users", "claim-decks", "stranger@example.com")).code, 1);
   });
 
   test("needs a database", async () => {
-    const previous = process.env.DECKHELPER_DATABASE;
-    delete process.env.DECKHELPER_DATABASE;
+    const previous = process.env.DECKHELPER_DATABASE_URL;
+    delete process.env.DECKHELPER_DATABASE_URL;
     output = [];
     assert.equal(await runAdmin(["users", "list"]), 1);
-    assert.match(output.join("\n"), /DECKHELPER_DATABASE/);
-    if (previous !== undefined) process.env.DECKHELPER_DATABASE = previous;
+    assert.match(output.join("\n"), /DECKHELPER_DATABASE_URL/);
+    if (previous !== undefined) process.env.DECKHELPER_DATABASE_URL = previous;
   });
 });
 
 describe("dh-web import-decks / export-decks / backup", () => {
-  test("decks go in for one owner, come back out, and a backup is private", async () => {
-    const db = freshDatabase();
-    await admin(db, "users", "add", "owner@example.com", "--admin");
+  test("decks go in for one owner and come back out", async () => {
+    const { url } = await testDatabase();
+    await admin(url, "users", "add", "owner@example.com", "--admin");
     const source = mkdtempSync(join(tmpdir(), "dh-import-"));
-    const files = new FileDeckStore(source);
-    files.save(new Deck({ name: "Krenko Goblins", notes: "go wide" }));
-    files.save(new Deck({ name: "Atraxa" }));
+    const files = new FileStore(source);
+    await files.put("krenko-goblins", deck("Krenko Goblins", "go wide"));
+    await files.put("atraxa", deck("Atraxa"));
 
-    assert.equal((await admin(db, "import-decks", source)).code, 1, "--owner is required");
-    assert.match((await admin(db, "import-decks", source, "--owner", "stranger@example.com")).text, /isn't allowlisted/);
-    const imported = await admin(db, "import-decks", source, "--owner", "owner@example.com");
+    assert.equal((await admin(url, "import-decks", source)).code, 1, "--owner is required");
+    assert.match((await admin(url, "import-decks", source, "--owner", "stranger@example.com")).text, /isn't allowlisted/);
+    const imported = await admin(url, "import-decks", source, "--owner", "owner@example.com");
     assert.equal(imported.code, 0, imported.text);
     assert.match(imported.text, /2 copied, 0 already there/);
-    assert.match((await admin(db, "import-decks", source, "--owner", "owner@example.com")).text, /0 copied, 2 already there/);
-    assert.match((await admin(db, "users", "list")).text, /owner@example\.com\s+admin\s+2 decks/);
+    assert.match((await admin(url, "import-decks", source, "--owner", "owner@example.com")).text, /0 copied, 2 already there/);
+    assert.match((await admin(url, "users", "list")).text, /owner@example\.com\s+admin\s+2 decks/);
 
     const out = join(mkdtempSync(join(tmpdir(), "dh-export-")), "decks");
-    assert.equal((await admin(db, "export-decks", "owner@example.com", out)).code, 0);
-    assert.equal(new FileDeckStore(out).load("krenko-goblins").notes, "go wide");
+    assert.equal((await admin(url, "export-decks", "owner@example.com", out)).code, 0);
+    assert.equal((await new FileStore(out).get("krenko-goblins"))!.data.notes, "go wide");
     assert.equal(statSync(join(out, "krenko-goblins.json")).mode & 0o777, 0o600, "exported decks are private files");
+  });
 
-    const backup = join(mkdtempSync(join(tmpdir(), "dh-backup-")), "copy.db");
-    assert.equal((await admin(db, "backup", backup)).code, 0);
-    assert.equal(statSync(backup).mode & 0o777, 0o600);
-    const copy = new DatabaseSync(backup, { readOnly: true });
-    assert.equal((copy.prepare("SELECT count(*) AS n FROM deck").get() as { n: number }).n, 2);
-    copy.close();
-    assert.equal((await admin(db, "backup", backup)).code, 1, "never overwrites a backup");
-    assert.ok(existsSync(backup));
+  test("backup points to pg_dump", async () => {
+    const backup = await admin("postgres://unused", "backup", "copy.db");
+    assert.equal(backup.code, 1);
+    assert.match(backup.text, /pg_dump/);
   });
 });
 
@@ -115,16 +143,17 @@ describe("agent usage", () => {
     assert.equal(estimateCost({ model: "claude-future-9", input: 1, output: 1, cache_read: 0, cache_write: 0 }), null);
   });
 
-  test("monthly totals per user", () => {
-    const db = openDeckDatabase(freshDatabase());
-    migrateUsageTable(db);
-    migrateUsageTable(db); // twice is harmless
+  test("monthly totals per user (UTC months)", async () => {
+    const { pool } = await testDatabase();
+    await migrateUsageTable(pool);
+    await migrateUsageTable(pool); // twice is harmless
     const entry = { kind: "chat" as const, model: "claude-sonnet-5-5", input: 1000, output: 500, cache_read: 2000, cache_write: 0 };
-    recordUsage(db, "u1", entry, new Date("2026-12-03T10:00:00Z"));
-    recordUsage(db, "u1", { ...entry, kind: "scan" }, new Date("2026-12-04T10:00:00Z"));
-    recordUsage(db, "u2", { ...entry, model: "claude-future-9" }, new Date("2026-12-05T10:00:00Z"));
-    recordUsage(db, "u1", entry, new Date("2026-11-30T23:59:59Z"));
-    const rows = monthlyUsage(db, "2026-12");
+    await recordUsage(pool, "u1", entry, new Date("2026-12-03T10:00:00Z"));
+    await recordUsage(pool, "u1", { ...entry, kind: "scan" }, new Date("2026-12-04T10:00:00Z"));
+    await recordUsage(pool, "u2", { ...entry, model: "claude-future-9" }, new Date("2026-12-05T10:00:00Z"));
+    await recordUsage(pool, "u1", entry, new Date("2026-11-30T23:59:59Z"));
+    await recordUsage(pool, "u1", entry, new Date("2027-01-01T00:00:00Z"));
+    const rows = await monthlyUsage(pool, "2026-12");
     assert.deepEqual(rows.map((row) => [row.userId, row.calls, row.input, row.output, row.unpriced]), [["u1", 2, 6000, 1000, 0], ["u2", 1, 3000, 500, 1]]);
     assert.ok(Math.abs(rows[0].cost - 2 * (1000 * 2 + 500 * 10 + 2000 * 0.1) / 1e6) < 1e-12);
   });

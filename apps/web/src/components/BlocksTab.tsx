@@ -8,6 +8,11 @@ import CardTile from "./CardTile";
 import { useToast } from "./Toast";
 import { blockDropZone, dragSource } from "../dnd";
 import { ScaleControl, useStoredChoice, useViewScale, type View } from "./viewScale";
+import { useContextMenu } from "./ContextMenu";
+import { blockMenuItems, cardMenuItems } from "../cardMenu";
+
+/** Right-click handler for a card; `block` is the block section it was clicked in, if any. */
+type CardMenu = (name: string, block?: string) => (e: React.MouseEvent) => void;
 
 export const SUGGEST_BLOCKS_PROMPT =
   "Suggest blocks for this deck: overlapping groups of cards that each achieve one goal feeding the overall strategy. " +
@@ -48,6 +53,15 @@ export default function BlocksTab({ deck, ops, agentAvailable, onAskAgent }: Pro
     load();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [deck]);
+
+  const contextMenu = useContextMenu();
+  /** Right-click on a card: its deck actions, by where it sits (commander, mainboard, or a name only a block still lists). */
+  const cardMenu: CardMenu = (name, block) => (e) => {
+    const board = deck.commanders.includes(name) ? "commanders" : name in deck.boards.mainboard ? "mainboard" : null;
+    const [first, ...rest] = board ? cardMenuItems(deck, ops, name, board) : [{ label: "Blocks", children: blockMenuItems(deck, ops, name) }];
+    if (!block) return contextMenu.open(e, [first, ...rest]);
+    contextMenu.open(e, [{ label: `Remove from “${block}”`, run: () => ops.setBlock(block, name, false) }, { ...first, sep: true }, ...rest]);
+  };
 
   const act = async (p: Promise<unknown>) => {
     try {
@@ -103,8 +117,9 @@ export default function BlocksTab({ deck, ops, agentAvailable, onAskAgent }: Pro
       )}
 
       {data.blocks.map((b) => (
-        <BlockSection key={b.name} slug={deck.slug} block={b} deck={deck} deckCards={deckCards} overlap={overlap} act={act} view={view} scale={effScale} ops={ops} />
+        <BlockSection key={b.name} slug={deck.slug} block={b} deck={deck} deckCards={deckCards} overlap={overlap} act={act} view={view} scale={effScale} ops={ops} onMenu={cardMenu} />
       ))}
+      {contextMenu.menu}
 
       <form
         className="row gap pad-h new-block"
@@ -123,7 +138,7 @@ export default function BlocksTab({ deck, ops, agentAvailable, onAskAgent }: Pro
             <h3>Untagged <span className="muted">{data.untagged.length}</span></h3>
             <span className="muted small">Cards that don't serve a block yet. Good candidates to cut, or a sign a block is missing.</span>
           </div>
-          <BlockCards names={data.untagged} deck={deck} view={view} scale={effScale} overlap={overlap} />
+          <BlockCards names={data.untagged} deck={deck} view={view} scale={effScale} overlap={overlap} onMenu={cardMenu} />
         </section>
       )}
     </div>
@@ -134,8 +149,9 @@ export default function BlocksTab({ deck, ops, agentAvailable, onAskAgent }: Pro
  * A block's cards in the chosen view: Art (card images), Text (name + cost in flowing columns) or List (table).
  * `onRemove` adds a remove action; `extra` (the add-card box) goes after the cards.
  */
-function BlockCards({ names, deck, view, scale, overlap, onRemove, extra, block }: {
+function BlockCards({ names, deck, view, scale, overlap, onRemove, extra, block, onMenu }: {
   names: string[];
+  onMenu: CardMenu;
   /** The block these cards are in (carried by drags so a Shift-drop can take a card out of it). */
   block?: string;
   deck: Deck;
@@ -146,7 +162,8 @@ function BlockCards({ names, deck, view, scale, overlap, onRemove, extra, block 
   extra?: React.ReactNode;
 }) {
   const blocksOf = (n: string) => (overlap(n) > 1 ? `${overlap(n)} blocks` : undefined);
-  const drag = (n: string) => dragSource(n, deck.commanders.includes(n) ? "commanders" : "mainboard", block);
+  /** Every card can be dragged to another block and right-clicked for its actions. */
+  const drag = (n: string) => ({ ...dragSource(n, deck.commanders.includes(n) ? "commanders" : "mainboard", block), onContextMenu: onMenu(n, block) });
   if (view === "grid")
     return (
       <div className="grid block-grid">
@@ -201,8 +218,9 @@ function BlockCards({ names, deck, view, scale, overlap, onRemove, extra, block 
   );
 }
 
-function BlockSection({ slug, block, deck, deckCards, overlap, act, view, scale, ops }: {
+function BlockSection({ slug, block, deck, deckCards, overlap, act, view, scale, ops, onMenu }: {
   ops: DeckOps;
+  onMenu: CardMenu;
   slug: string;
   block: Block;
   deck: Deck;
@@ -270,6 +288,7 @@ function BlockSection({ slug, block, deck, deckCards, overlap, act, view, scale,
         scale={scale}
         overlap={overlap}
         block={block.name}
+        onMenu={onMenu}
         onRemove={(n) => act(api.editBlock(slug, { name: block.name, remove: [n] }))}
         extra={
         <form

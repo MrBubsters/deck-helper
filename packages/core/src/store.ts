@@ -1,215 +1,236 @@
 /**
- * Where decks live. Every read and write of a deck or an uploaded cover goes through a DeckStore:
+ * Where decks (and uploaded cover images) are kept. Two backends share one interface:
  *
- *   FileDeckStore  <decksDir>/<slug>.json and <decksDir>/covers/ (the CLI, the MCP server, local dh-web)
- *   (database)     one signed-in user's decks on a hosted server (see apps/web)
+ *   files     <decksDir>/<slug>.json and <decksDir>/covers/<file>. The default; one machine.
+ *   postgres  set DECKHELPER_DATABASE_URL=postgres://user:pass@host:5432/db. A database on its own server that
+ *             several sites (e.g. prod and dev) read and write at once. Lives in @deck-helper/store-postgres so core
+ *             keeps no runtime dependencies; it is loaded only when the URL is set.
  *
- * Code finds the store with currentStore(). A request runs inside withStore(store, fn), so everything it calls,
- * including agent tool calls, uses that store. Outside any withStore the default store is used. A hosted server
- * sets the default to null with setDefaultStore(null). From then on, code that forgets withStore gets an error
- * instead of somebody's decks (fail closed).
+ * Every deck carries a version. A save names the version it was loaded at, and the store refuses it (DeckConflict)
+ * when someone else saved the deck in between, so two writers (sites, the CLI, the agent, the web UI) never silently
+ * overwrite each other's edits. A new deck is saved create-only, so two sites creating the same slug can't clobber
+ * each other either. The file store's version is a hash of the file's contents.
+ *
+ * Owners. In the database every deck belongs to an owner: a signed-in account of the hosted web app, or '' (no
+ * owner) while the database has no accounts. A PostgresStore is opened for one owner and only ever sees that
+ * owner's decks. Once the database has accounts, a front end without a login (the CLI, the MCP server, a local
+ * dh-web) must say whose decks it works on with DECKHELPER_OWNER=<email>; it refuses to start otherwise.
+ *
+ * Which store applies. deckStore() returns, in order: the store of the current request (withStore: the hosted
+ * server runs each signed-in request, and the agent tool calls it starts, inside the user's store); else the
+ * default store set with setDefaultStore; else the one the config names. A hosted server calls setDefaultStore(null),
+ * so deck code that runs outside a signed-in request fails (NoDeckStore) instead of reaching anyone's decks.
  */
 
 import { AsyncLocalStorage } from "node:async_hooks";
-import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
-import { basename, extname, join } from "node:path";
+import { createHash } from "node:crypto";
+import { existsSync, linkSync, mkdirSync, readFileSync, readdirSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { basename, join } from "node:path";
 import { config } from "./config.ts";
-import { Deck, DeckNotFound, byCodepoint, slugify, type Cover, type DeckJson } from "./deck.ts";
+import type { DeckFile, DeckJson } from "./deck.ts";
 
-/** One row of the deck list: enough to show a deck without loading all of it. */
-export interface DeckListing {
+export interface StoredDeck {
   slug: string;
-  name: string;
-  commanders: string[];
-  cards: number;
-  format: string;
-  moxfield_id: string | null;
-  sources: Record<string, string>;
-  updated: string | null;
-  cover: Cover | null;
+  data: DeckJson;
+  /** Opaque; pass back to put() as `expected`. null when the store doesn't version decks. */
+  version: string | null;
 }
+
+/** The deck changed (or was deleted or renamed) since it was loaded; reload it and redo the edit. */
+export class DeckConflict extends Error {
+  override name = "DeckConflict";
+}
+
+export interface PutOptions {
+  /** The version the deck was loaded at; null/absent for a new deck (create-only). */
+  expected?: string | null;
+  /** Rename: the slug the deck is moving from. */
+  from?: string;
+  /** Write whatever is stored (no version check, replaces an existing deck). */
+  overwrite?: boolean;
+}
+
+/** The file store's version of a deck file: a hash of its text. */
+const contentVersion = (text: string) => createHash("sha256").update(text).digest("hex").slice(0, 16);
 
 export interface DeckStore {
-  /** Every deck, sorted by slug. */
-  list(): DeckListing[];
-  /** A deck by slug or by a unique part of one. Throws DeckNotFound. */
-  load(ref: string): Deck;
-  exists(slug: string): boolean;
-  /** Write the deck under deck.slug; returns where it went (a file path, or a description). */
-  save(deck: Deck): string;
-  delete(slug: string): void;
-  /** Uploaded cover images, by file name ([\w.-]+, checked by the caller). */
-  readCover(file: string): Uint8Array<ArrayBuffer> | null;
-  writeCover(file: string, bytes: Uint8Array): void;
-  deleteCover(file: string): void;
-  /** Copy a cover to a new name; false when the source is missing. */
-  copyCover(from: string, to: string): boolean;
-}
-
-/** Builds a deck list row from a deck's JSON. Shared by every store so the list looks the same everywhere. */
-export function listingOf(slug: string, d: DeckJson): DeckListing {
-  const main = d.boards?.mainboard ?? {};
-  return {
-    slug,
-    name: d.name,
-    commanders: d.commanders ?? [],
-    cards: Object.values(main).reduce((a, b) => a + b, 0) + (d.commanders?.length ?? 0),
-    format: d.format ?? "commander",
-    moxfield_id: d.moxfield_id ?? null,
-    sources: d.sources ?? {},
-    updated: d.history?.at(-1)?.at ?? null,
-    cover: d.cover ?? null,
-  };
-}
-
-/** Decks as JSON files in a folder (DECKHELPER_DECKS_DIR, read on every call so tests can change it). */
-export class FileDeckStore implements DeckStore {
-  private readonly fixedDir: string | undefined;
-  private readonly filePaths: boolean;
-
+  readonly kind: "files" | "postgres";
+  /** Where the decks are, for `dh paths` and messages. Never includes a password. */
+  readonly location: string;
+  get(slug: string): Promise<StoredDeck | null>;
+  has(slug: string): Promise<boolean>;
+  /** Every slug, in code-point order. */
+  slugs(): Promise<string[]>;
+  /** Every deck, in slug code-point order. */
+  all(): Promise<StoredDeck[]>;
   /**
-   * `filePaths: false` turns off loading a deck by a path to any .json file (`dh deck show ./x.json`). The web
-   * server sets it, so a URL like /api/decks/%2Fsome%2Ffile.json can't read files outside the deck folder.
+   * Write a deck and return its new version. `expected` is the version it was loaded at: if the stored deck has
+   * moved on (or is gone) the write is refused with DeckConflict. No `expected` creates: refused if the slug is
+   * taken. `overwrite` writes unconditionally (forced re-imports, Moxfield pulls, store copies). `from` renames: the
+   * deck at `from` is removed in the same step; the new slug must be free unless `overwrite`.
    */
-  constructor(dir?: string, options: { filePaths?: boolean } = {}) {
-    this.fixedDir = dir;
-    this.filePaths = options.filePaths ?? true;
-  }
+  put(slug: string, data: DeckFile, opts?: PutOptions): Promise<string | null>;
+  /** Remove a deck; false if there was none. */
+  delete(slug: string): Promise<boolean>;
+  getCover(name: string): Promise<Uint8Array<ArrayBuffer> | null>;
+  putCover(name: string, bytes: Uint8Array, type: string): Promise<void>;
+  deleteCover(name: string): Promise<void>;
+  /** Every cover image name. */
+  covers(): Promise<string[]>;
+  /** Release connections (lets a CLI process exit). */
+  close(): Promise<void>;
+}
 
-  get dir(): string {
-    return this.fixedDir ?? config.decksDir;
-  }
+const byCodepoint = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+/** Cover names are generated (`<slug>-<hex>.<ext>`); anything else could name a path outside the covers dir. */
+export const safeCoverName = (name: string) => /^[\w.-]+$/.test(name) && !name.startsWith(".");
 
-  private get coversDir(): string {
-    return join(this.dir, "covers");
+/** One JSON file per deck, written atomically. */
+export class FileStore implements DeckStore {
+  readonly kind = "files";
+  readonly dir: string;
+  constructor(dir: string) {
+    this.dir = dir;
   }
+  get location() { return this.dir; }
+  private file(slug: string) { return join(this.dir, `${slug}.json`); }
+  private get coversDir() { return join(this.dir, "covers"); }
 
-  pathOf(slug: string): string {
-    return join(this.dir, `${slug}.json`);
+  async get(slug: string): Promise<StoredDeck | null> {
+    const p = this.file(slug);
+    if (!existsSync(p)) return null;
+    const text = readFileSync(p, "utf8");
+    return { slug, data: JSON.parse(text) as DeckJson, version: contentVersion(text) };
   }
-
-  list(): DeckListing[] {
-    if (!existsSync(this.dir)) return [];
-    return readdirSync(this.dir)
-      .filter((f) => f.endsWith(".json") && !f.startsWith("."))
-      .sort(byCodepoint)
-      .map((f) => listingOf(basename(f, ".json"), JSON.parse(readFileSync(join(this.dir, f), "utf8")) as DeckJson));
-  }
-
-  /** By slug, by unique partial slug, or (unless filePaths is off) by path to a .json file. */
-  load(ref: string): Deck {
-    let path = ref;
-    if (!extname(ref) || !this.filePaths) {
-      const wanted = slugify(ref);
-      path = this.pathOf(wanted);
-      if (!existsSync(path) && existsSync(this.dir)) {
-        const matches = readdirSync(this.dir).filter((f) => f.endsWith(".json") && !f.startsWith(".") && f.includes(wanted)).sort(byCodepoint);
-        if (matches.length === 1) path = join(this.dir, matches[0]);
-        else if (matches.length > 1) throw new DeckNotFound(`'${ref}' is ambiguous: ${matches.map((m) => basename(m, ".json")).join(", ")}`);
-      }
-    }
-    if (!existsSync(path)) throw new DeckNotFound(`No deck '${ref}' in ${this.dir}`);
-    const json = JSON.parse(readFileSync(path, "utf8")) as DeckJson;
-    return new Deck({ ...json, slug: basename(path, ".json") });
-  }
-
-  exists(slug: string): boolean {
-    return existsSync(this.pathOf(slug));
-  }
-
-  /** Atomic replace: a reader (or a concurrent save from the agent/UI) never sees a half-written file. */
-  save(deck: Deck): string {
-    mkdirSync(this.dir, { recursive: true });
-    const tmp = join(this.dir, `.${deck.slug}.json.${process.pid}.${Math.random().toString(36).slice(2)}.tmp`);
-    writeFileSync(tmp, JSON.stringify(deck.toJSON(), null, 2) + "\n");
-    const path = this.pathOf(deck.slug);
-    renameSync(tmp, path);
-    return path;
-  }
-
-  delete(slug: string): void {
-    unlinkSync(this.pathOf(slug));
-  }
-
-  readCover(file: string): Uint8Array<ArrayBuffer> | null {
-    const path = join(this.coversDir, file);
-    return existsSync(path) ? new Uint8Array(readFileSync(path)) : null;
-  }
-
-  writeCover(file: string, bytes: Uint8Array): void {
-    mkdirSync(this.coversDir, { recursive: true });
-    writeFileSync(join(this.coversDir, file), bytes);
-  }
-
-  deleteCover(file: string): void {
+  private currentVersion(slug: string): string | null {
     try {
-      unlinkSync(join(this.coversDir, file));
+      return contentVersion(readFileSync(this.file(slug), "utf8"));
     } catch {
-      /* already gone */
+      return null;
     }
   }
-
-  copyCover(from: string, to: string): boolean {
-    const source = join(this.coversDir, from);
-    if (!existsSync(source)) return false;
-    copyFileSync(source, join(this.coversDir, to));
-    return true;
+  async has(slug: string) { return existsSync(this.file(slug)); }
+  async slugs() {
+    if (!existsSync(this.dir)) return [];
+    return readdirSync(this.dir).filter((f) => f.endsWith(".json") && !f.startsWith(".")).map((f) => basename(f, ".json")).sort(byCodepoint);
   }
+  async all() {
+    const out: StoredDeck[] = [];
+    for (const slug of await this.slugs()) {
+      const d = await this.get(slug);
+      if (d) out.push(d);
+    }
+    return out;
+  }
+  /**
+   * Atomic replace: a reader never sees a half-written file. The version check and the write run with no await in
+   * between, so saves within one process (the web server's concurrent requests, the agent) can't interleave; across
+   * processes the window is a few microseconds.
+   */
+  async put(slug: string, data: DeckFile, opts: PutOptions = {}) {
+    const from = opts.from && opts.from !== slug ? opts.from : null;
+    const expected = opts.expected ?? null;
+    if (!opts.overwrite && expected !== null && this.currentVersion(from ?? slug) !== expected) {
+      throw new DeckConflict(`Deck '${from ?? slug}' changed elsewhere since it was loaded (another site, the CLI or the agent); reload it and try again`);
+    }
+    mkdirSync(this.dir, { recursive: true });
+    const text = JSON.stringify(data, null, 2) + "\n";
+    const tmp = join(this.dir, `.${slug}.json.${process.pid}.${Math.random().toString(36).slice(2)}.tmp`);
+    writeFileSync(tmp, text);
+    try {
+      if (opts.overwrite || (expected !== null && !from)) renameSync(tmp, this.file(slug));
+      else this.createFrom(tmp, slug); // new deck or rename: the slug must be free
+    } finally {
+      try { unlinkSync(tmp); } catch { /* renamed away */ }
+    }
+    if (from) {
+      try { unlinkSync(this.file(from)); } catch { /* already gone */ } // the new file is written first: nothing is lost if this fails
+    }
+    return contentVersion(text);
+  }
+  /** Put `tmp` at `slug` only if no deck is there: a hard link fails atomically when the target exists. */
+  private createFrom(tmp: string, slug: string) {
+    const target = this.file(slug);
+    try {
+      linkSync(tmp, target);
+    } catch (e) {
+      const code = (e as NodeJS.ErrnoException).code;
+      if (code === "EEXIST") throw new DeckConflict(`Deck '${slug}' already exists (it was just created elsewhere); pick another name or reload`);
+      if (code !== "EPERM" && code !== "ENOTSUP" && code !== "ENOSYS" && code !== "EXDEV") throw e;
+      // a file system without hard links: check, then replace
+      if (existsSync(target)) throw new DeckConflict(`Deck '${slug}' already exists (it was just created elsewhere); pick another name or reload`);
+      renameSync(tmp, target);
+    }
+  }
+  async delete(slug: string) {
+    try {
+      unlinkSync(this.file(slug));
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  async getCover(name: string) {
+    const p = join(this.coversDir, name);
+    if (!safeCoverName(name) || !existsSync(p)) return null;
+    return new Uint8Array(readFileSync(p));
+  }
+  /** The type is implied by the name's extension here, so it isn't stored. */
+  async putCover(name: string, bytes: Uint8Array, _type?: string) {
+    if (!safeCoverName(name)) throw new Error(`Bad cover name '${name}'`);
+    mkdirSync(this.coversDir, { recursive: true });
+    writeFileSync(join(this.coversDir, name), bytes);
+  }
+  async deleteCover(name: string) {
+    if (!safeCoverName(name)) return;
+    try { unlinkSync(join(this.coversDir, name)); } catch { /* already gone */ }
+  }
+  async covers() {
+    if (!existsSync(this.coversDir)) return [];
+    return readdirSync(this.coversDir).filter(safeCoverName).sort(byCodepoint);
+  }
+  async close() {}
 }
 
-// ---------------- moving decks between stores ----------------
-
-export interface TransferResult {
-  copied: string[];
-  /** Already in the target store (kept as they were, unless overwrite). */
-  skipped: string[];
-  /** Couldn't be read or written; the reason is given. */
-  failed: { slug: string; error: string }[];
-}
+// The Postgres backend is a separate package with the `postgres` driver; a variable specifier keeps tsc from
+// type-checking core against it and keeps `import` lazy, so the CLI runs without it when no URL is set.
+const POSTGRES_PACKAGE = "@deck-helper/store-postgres";
 
 /**
- * Copies every deck, with its uploaded cover, from one store to another: files into the database for a user, or a
- * user's decks out to files. Slugs, history, blocks and notes come across unchanged. A deck the target already has
- * is skipped unless overwrite is set, so running it twice is safe.
+ * Opens the store the config (or `spec`) names. For the database, `owner` (an account's email, default
+ * DECKHELPER_OWNER) picks whose decks; without one the decks with no owner are used, which is refused once the
+ * database has accounts.
  */
-export function transferDecks(from: DeckStore, to: DeckStore, options: { overwrite?: boolean } = {}): TransferResult {
-  const result: TransferResult = { copied: [], skipped: [], failed: [] };
-  for (const { slug } of from.list()) {
-    try {
-      if (to.exists(slug) && !options.overwrite) {
-        result.skipped.push(slug);
-        continue;
-      }
-      const deck = from.load(slug);
-      if (deck.slug !== slug) throw new Error(`loading '${slug}' found '${deck.slug}' instead`);
-      if (deck.cover && "upload" in deck.cover) {
-        const bytes = /^[\w.-]+$/.test(deck.cover.upload) ? from.readCover(deck.cover.upload) : null;
-        if (bytes) to.writeCover(deck.cover.upload, bytes);
-        else deck.cover = null; // the image is missing: fall back to the default cover rather than a broken one
-      }
-      to.save(deck);
-      result.copied.push(slug);
-    } catch (error) {
-      result.failed.push({ slug, error: (error as Error).message });
-    }
+export async function openStore(spec: { databaseUrl?: string; decksDir?: string; owner?: string } = {}): Promise<DeckStore> {
+  const url = spec.databaseUrl ?? config.databaseUrl;
+  if (!url) return new FileStore(spec.decksDir ?? config.decksDir);
+  let mod: { PostgresStore: { open(url: string, opts: { ownerEmail?: string }): Promise<DeckStore> } };
+  try {
+    mod = await import(POSTGRES_PACKAGE);
+  } catch (e) {
+    throw new DeckStoreUnavailable(`DECKHELPER_DATABASE_URL is set but ${POSTGRES_PACKAGE} could not be loaded (run \`npm install\`): ${(e as Error).message}`);
   }
-  return result;
+  try {
+    return await mod.PostgresStore.open(url, { ownerEmail: spec.owner ?? config.owner });
+  } catch (e) {
+    throw new DeckStoreUnavailable((e as Error).message); // its message names the (redacted) address and the fix
+  }
 }
 
-// ---------------- the current store ----------------
+/** The configured store can't be opened: the database is unreachable, or it has accounts and no owner was given. */
+export class DeckStoreUnavailable extends Error {
+  override name = "DeckStoreUnavailable";
+}
+
+let current: { key: string; store: Promise<DeckStore> } | null = null;
 
 const requestStore = new AsyncLocalStorage<DeckStore>();
-let defaultStore: DeckStore | null = new FileDeckStore();
+/** undefined: the config's store. null: none (a hosted server). */
+let defaultStore: DeckStore | null | undefined;
 
-/** Thrown when no store applies: a hosted server reached deck code outside a signed-in request. */
+/** No store applies: a hosted server reached deck code outside a signed-in request. */
 export class NoDeckStore extends Error {
   override name = "NoDeckStore";
-}
-
-export function currentStore(): DeckStore {
-  const store = requestStore.getStore() ?? defaultStore;
-  if (!store) throw new NoDeckStore("No deck store: deck operations on this server need a signed-in user");
-  return store;
 }
 
 /** Runs fn (and everything it starts, including async work) with this store as the current one. */
@@ -217,7 +238,79 @@ export function withStore<T>(store: DeckStore, fn: () => T): T {
   return requestStore.run(store, fn);
 }
 
-/** The store used outside withStore. A hosted server passes null so that nothing falls back to a shared store. */
-export function setDefaultStore(store: DeckStore | null): void {
+/**
+ * The store used outside withStore: a store, null for none (a hosted server: deck code outside a signed-in request
+ * then fails instead of reaching a shared store), or undefined to go back to the config's store.
+ */
+export function setDefaultStore(store: DeckStore | null | undefined): void {
   defaultStore = store;
 }
+
+/**
+ * The store every deck operation uses: the current request's (withStore), else the default (setDefaultStore), else
+ * the one the config names, chosen on each call (so tests and a long-running server can switch it) and opened once
+ * per choice.
+ */
+export function deckStore(): Promise<DeckStore> {
+  const scoped = requestStore.getStore();
+  if (scoped) return Promise.resolve(scoped);
+  if (defaultStore === null) return Promise.reject(new NoDeckStore("No deck store: deck operations on this server need a signed-in user"));
+  if (defaultStore) return Promise.resolve(defaultStore);
+  const url = config.databaseUrl;
+  const key = url ? `pg:${url}#${config.owner ?? ""}` : `files:${config.decksDir}`;
+  if (current?.key !== key) {
+    const previous = current?.store;
+    const store = openStore();
+    current = { key, store };
+    store.catch(() => { if (current?.store === store) current = null; }); // a failed connect is retried on the next call
+    previous?.then((s) => s.close()).catch(() => {});
+  }
+  return current.store;
+}
+
+/** Close the shared store's connections (the CLI calls this before exiting). */
+export async function closeDeckStore(): Promise<void> {
+  const c = current;
+  current = null;
+  if (c) await (await c.store.catch(() => null))?.close();
+}
+
+/**
+ * Copy every deck and cover from one store into another: deck files into the database, one user's decks out to
+ * files, a backup. Slugs, history, blocks and notes come across unchanged. Decks the target already has are skipped
+ * unless `overwrite`, so running it twice is safe. A deck whose uploaded image is missing falls back to the default
+ * cover rather than a broken one. A deck that can't be copied is listed in `failed` and the rest still go.
+ */
+export async function copyStore(from: DeckStore, to: DeckStore, opts: { overwrite?: boolean } = {}) {
+  const copied: string[] = [], skipped: string[] = [], failed: { slug: string; error: string }[] = [];
+  let covers = 0;
+  for (const d of await from.all()) {
+    try {
+      if (!opts.overwrite && (await to.has(d.slug))) {
+        skipped.push(d.slug);
+        continue;
+      }
+      let data = d.data as DeckFile;
+      const cover = data.cover;
+      if (cover && "upload" in cover) {
+        const bytes = safeCoverName(cover.upload) ? await from.getCover(cover.upload) : null;
+        if (bytes) {
+          await to.putCover(cover.upload, bytes, coverType(cover.upload));
+          covers++;
+        } else {
+          const { cover: _missing, ...rest } = data;
+          data = rest;
+        }
+      }
+      await to.put(d.slug, data, { overwrite: true });
+      copied.push(d.slug);
+    } catch (e) {
+      failed.push({ slug: d.slug, error: (e as Error).message });
+    }
+  }
+  return { from: from.location, to: to.location, copied, skipped, failed, covers };
+}
+
+const COVER_EXT: Record<string, string> = { png: "image/png", jpg: "image/jpeg", webp: "image/webp", gif: "image/gif" };
+/** The image type an uploaded cover's name implies (uploads are named by their checked type). */
+export const coverType = (name: string): string => COVER_EXT[name.split(".").pop()?.toLowerCase() ?? ""] ?? "application/octet-stream";

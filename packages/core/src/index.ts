@@ -3,13 +3,12 @@
  * runs these .ts files directly; node:sqlite backs the HTTP cache).
  */
 
-export { config, paths, DECK_SCHEMA, REPO_ROOT } from "./config.ts";
+export { config, paths, redactUrl, DECK_SCHEMA, REPO_ROOT } from "./config.ts";
+export { DeckConflict, DeckStoreUnavailable, FileStore, NoDeckStore,closeDeckStore, copyStore, coverType, deckStore, openStore, safeCoverName, setDefaultStore, withStore } from "./store.ts";
+export type { DeckStore, PutOptions, StoredDeck } from "./store.ts";
 export { HttpError, cache, getJson, requestJson, stableStringify } from "./http.ts";
 export { BOARDS, Deck, DeckNotFound, byCodepoint, diffBoards, slugify, splitTags } from "./deck.ts";
 export type { Block, Board, BoardMap, Cover, DeckFile, DeckJson, HistoryEntry, ManabaseSettings } from "./deck.ts";
-export { FileDeckStore, NoDeckStore, currentStore, listingOf, setDefaultStore, transferDecks, withStore } from "./store.ts";
-export type { DeckListing, DeckStore, TransferResult } from "./store.ts";
-export { SqliteDeckStore, deckCountsByOwner, deleteOwnerDecks, migrateDeckTables, openDeckDatabase } from "./sqliteStore.ts";
 export type { Analysis } from "./analysis.ts";
 export type { Candidate, RecommendRequest } from "./recommend.ts";
 export type { DeckView, BlockSpec } from "./service.ts";

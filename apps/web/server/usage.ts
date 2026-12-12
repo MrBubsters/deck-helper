@@ -6,7 +6,7 @@
  * estimated from list prices at that moment. The Anthropic Console has the exact figure.
  */
 
-import type { DatabaseSync } from "node:sqlite";
+import { migrateSchema, type Pool } from "@deck-helper/store-postgres";
 
 export interface UsageEntry {
   kind: "chat" | "scan";
@@ -55,40 +55,30 @@ export function estimateCost(entry: Omit<UsageEntry, "kind">): number | null {
   return (entry.input * price.input + entry.output * price.output + entry.cache_read * price.cache_read + entry.cache_write * price.cache_write) / 1e6;
 }
 
-const SCHEMA_VERSION = 1;
+/** The usage table's schema versions ('usage_schema' in deck_helper_meta); index 0 is unused. */
+const MIGRATIONS = [
+  "",
+  `CREATE TABLE agent_usage (
+     user_id     text NOT NULL,
+     at          timestamptz NOT NULL,
+     kind        text NOT NULL,
+     model       text NOT NULL,
+     input       bigint NOT NULL,
+     output      bigint NOT NULL,
+     cache_read  bigint NOT NULL,
+     cache_write bigint NOT NULL,
+     cost_usd    double precision
+   );
+   CREATE INDEX agent_usage_at ON agent_usage (at);`,
+];
 
-export function migrateUsageTable(db: DatabaseSync): void {
-  db.exec("CREATE TABLE IF NOT EXISTS deck_helper_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
-  const row = db.prepare("SELECT value FROM deck_helper_meta WHERE key = 'usage_schema'").get() as { value: string } | undefined;
-  const current = row ? Number(row.value) : 0;
-  if (current > SCHEMA_VERSION) throw new Error(`The usage table is version ${current}, newer than this deck-helper. Update deck-helper.`);
-  if (current === SCHEMA_VERSION) return;
-  db.exec("BEGIN");
-  try {
-    db.exec(`CREATE TABLE agent_usage (
-      user_id     TEXT NOT NULL,
-      at          TEXT NOT NULL,
-      kind        TEXT NOT NULL,
-      model       TEXT NOT NULL,
-      input       INTEGER NOT NULL,
-      output      INTEGER NOT NULL,
-      cache_read  INTEGER NOT NULL,
-      cache_write INTEGER NOT NULL,
-      cost_usd    REAL
-    );
-    CREATE INDEX agent_usage_at ON agent_usage (at);`);
-    db.prepare("INSERT OR REPLACE INTO deck_helper_meta (key, value) VALUES ('usage_schema', ?)").run(String(SCHEMA_VERSION));
-    db.exec("COMMIT");
-  } catch (error) {
-    db.exec("ROLLBACK");
-    throw error;
-  }
-}
+export const migrateUsageTable = (pool: Pool) => migrateSchema(pool, "usage_schema", MIGRATIONS);
 
-export function recordUsage(db: DatabaseSync, userId: string, entry: UsageEntry, at = new Date()): void {
-  db.prepare(
-    "INSERT INTO agent_usage (user_id, at, kind, model, input, output, cache_read, cache_write, cost_usd) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-  ).run(userId, at.toISOString(), entry.kind, entry.model, entry.input, entry.output, entry.cache_read, entry.cache_write, estimateCost(entry));
+export async function recordUsage(pool: Pool, userId: string, entry: UsageEntry, at = new Date()): Promise<void> {
+  await pool.query(
+    "INSERT INTO agent_usage (user_id, at, kind, model, input, output, cache_read, cache_write, cost_usd) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
+    [userId, at.toISOString(), entry.kind, entry.model, entry.input, entry.output, entry.cache_read, entry.cache_write, estimateCost(entry)],
+  );
 }
 
 export interface MonthlyUsage {
@@ -103,15 +93,14 @@ export interface MonthlyUsage {
 }
 
 /** Usage per user in one month (YYYY-MM, UTC), most expensive first. */
-export function monthlyUsage(db: DatabaseSync, month: string): MonthlyUsage[] {
-  migrateUsageTable(db);
-  const rows = db
-    .prepare(
-      `SELECT user_id, count(*) AS calls, sum(input + cache_read + cache_write) AS input, sum(output) AS output,
-              coalesce(sum(cost_usd), 0) AS cost, sum(cost_usd IS NULL) AS unpriced
-       FROM agent_usage WHERE substr(at, 1, 7) = ? GROUP BY user_id ORDER BY cost DESC`,
-    )
-    .all(month) as { user_id: string; calls: number; input: number; output: number; cost: number; unpriced: number }[];
+export async function monthlyUsage(pool: Pool, month: string): Promise<MonthlyUsage[]> {
+  await migrateUsageTable(pool);
+  const { rows } = await pool.query<{ user_id: string; calls: string; input: string; output: string; cost: number; unpriced: string }>(
+    `SELECT user_id, count(*) AS calls, sum(input + cache_read + cache_write) AS input, sum(output) AS output,
+            coalesce(sum(cost_usd), 0) AS cost, count(*) FILTER (WHERE cost_usd IS NULL) AS unpriced
+     FROM agent_usage WHERE to_char(at AT TIME ZONE 'UTC', 'YYYY-MM') = $1 GROUP BY user_id ORDER BY cost DESC`,
+    [month],
+  );
   return rows.map((row) => ({
     userId: row.user_id, calls: Number(row.calls), input: Number(row.input), output: Number(row.output), cost: Number(row.cost), unpriced: Number(row.unpriced),
   }));

@@ -25,7 +25,7 @@ Each layer works on its own, so one mistake doesn't expose everything.
 | **Security headers** | A strict Content-Security-Policy (scripts, styles and API calls only from the site itself), no framing, HSTS, `nosniff`, `noindex`, and `no-store` caching for deck data. |
 | **Startup refuses unsafe setups** | `--require-auth` stops the server unless the database, the session secret, the public address and email are all configured. Without accounts, the server refuses any address but `127.0.0.1` unless you pass `--no-auth`. |
 | **HTTPS reverse proxy** (Caddy or nginx) | The only way in. The app listens on `127.0.0.1:8787`, which the internet can't reach. |
-| **systemd sandbox** (`deploy/deck-helper.service`) | The app runs as an unprivileged `deckhelper` user that can write only its database and cache. The rest of the system is read-only; `/home`, `/root`, `/srv`, `/var/www`, `/var/backups`, `/etc/deck-helper` and other users' processes are invisible. There are no Linux capabilities, a system-call filter applies, the cloud metadata address is blocked, and memory is capped. |
+| **systemd sandbox** (`deploy/deck-helper.service`) | The app runs as an unprivileged `deckhelper` user that can write only its home and cache folders (accounts and decks are in PostgreSQL). The rest of the system is read-only; `/home`, `/root`, `/srv`, `/var/www`, `/var/backups`, `/etc/deck-helper` and other users' processes are invisible. There are no Linux capabilities, a system-call filter applies, the cloud metadata address is blocked, and memory is capped. |
 | **Secrets file** | The Anthropic key, the Resend key and the session-signing secret are in `/etc/deck-helper/deck-helper.env`, readable only by root. systemd reads it before dropping privileges, so even the app's own user can't read the file. Nothing the app can write is read back as configuration, so code that once broke in can't plant settings (such as a different API address) that would capture a rotated key. The keys are never sent to the browser: no API route returns them, and the in-app agent has no tool that reads files or the environment. |
 | **Anthropic-side limits** | A dedicated workspace with a monthly spend limit and an expiring key (step 1). The spend limit is the shared agent budget: when it's reached, everyone sees "the shared agent budget for this month is used up" until it resets, and deck editing keeps working. |
 
@@ -110,13 +110,15 @@ node -v && command -v node               # expect v22.18+ and /usr/bin/node
 
 ```bash
 sudo useradd --system --home-dir /var/lib/deck-helper --shell /usr/sbin/nologin deckhelper
-sudo install -d -o deckhelper -g deckhelper -m 0700 /var/lib/deck-helper /var/lib/deck-helper/backups
+sudo install -d -o deckhelper -g deckhelper -m 0700 /var/lib/deck-helper
 sudo install -d -o root -g root -m 0700 /etc/deck-helper
 sudo install -d -o "$USER" -g "$USER" -m 0755 /opt/deck-helper
 ```
 
 - `/opt/deck-helper` holds the code. It is owned by **you**, not by `deckhelper`, so a compromised app can't modify its own code.
-- `/var/lib/deck-helper` holds the database: accounts, sessions, everyone's decks and agent usage. Only `deckhelper` can read it.
+- `/var/lib/deck-helper` is the service's home. Only `deckhelper` can read it. Accounts, sessions, everyone's decks and
+  agent usage are in the PostgreSQL database, set up as in [DATABASE.md](DATABASE.md) step 1 (on this machine or
+  another one; the dev site can share it).
 - `/etc/deck-helper` holds the secrets. Only root can read it.
 
 The repository is private, so give the server a **read-only deploy key**:
@@ -167,17 +169,28 @@ DECKHELPER_USER_AGENT=deck-helper/0.3 (personal deckbuilding tool)
 # DECKHELPER_LOGIN_WRONG_CODES_PER_HOUR=50   wrong codes from everyone together before guessers are paused; raise with more members
 ```
 
-Check: `sudo ls -l /etc/deck-helper/` shows `-rw------- root root`.
-
-The server commands below run as the service user against the database. Save typing with an alias in your
-`~/.bashrc` on the server:
+The database address goes in a file of its own, so the admin commands below can read it without the other secrets:
 
 ```bash
-alias dh-web='sudo -u deckhelper env DECKHELPER_DATABASE=/var/lib/deck-helper/deck-helper.db DECKHELPER_CONFIG_DIR=/etc/deck-helper/no-config node /opt/deck-helper/apps/web/server/main.ts'
+sudo install -o root -g root -m 0600 /dev/null /etc/deck-helper/database.env
+sudoedit /etc/deck-helper/database.env
 ```
 
-They never need the secrets file. (Running them as root instead would leave root-owned database files the service
-can't write.)
+```ini
+DECKHELPER_DATABASE_URL=postgres://deckhelper:...password...@db.example.lan:5432/deckhelper
+```
+
+Check: `sudo ls -l /etc/deck-helper/` shows `-rw------- root root` for both files.
+
+The server commands below run as the service user against the database. Save typing with a function in your
+`~/.bashrc` on the server. It reads only the database address, as root, and passes it in the environment (never on a
+command line, where `ps` would show it):
+
+```bash
+dh-web() {
+  sudo bash -c 'set -a; . /etc/deck-helper/database.env; exec runuser -u deckhelper -- env DECKHELPER_CONFIG_DIR=/etc/deck-helper/no-config node /opt/deck-helper/apps/web/server/main.ts "$@"' dh-web "$@"
+}
+```
 
 ## 6. Create your account and move your decks
 
@@ -187,7 +200,17 @@ Allowlist yourself as the admin:
 dh-web users add you@example.com --admin
 ```
 
-**(laptop)** Stop the local web app (and anything else editing decks) so nothing changes mid-copy, then send the decks to
+**If your decks are already in this database** (you moved them in with `dh store migrate`, see
+[DATABASE.md](DATABASE.md)), they have no owner yet. Give them to your account, and skip the rest of this step:
+
+```bash
+dh-web users claim-decks you@example.com    # "gave 17 decks to you@example.com: ..."
+```
+
+From then on, `dh` and `dh-mcp` on your laptop (and a no-login `dh-web` on the dev site) need
+`DECKHELPER_OWNER=you@example.com` next to `DECKHELPER_DATABASE_URL`; they refuse to start without it.
+
+**Otherwise (decks are files on your laptop):** stop the local web app (and anything else editing decks) so nothing changes mid-copy, then send the decks to
 a staging folder in your server home:
 
 ```bash
@@ -220,7 +243,7 @@ sudo systemctl enable --now deck-helper
 journalctl -u deck-helper -n 20 --no-pager
 ```
 
-The log must say `accounts: on, decks in /var/lib/deck-helper/deck-helper.db (client address from X-Forwarded-For)`.
+The log must say `accounts: on, decks in postgres://deckhelper@db.example.lan:5432/deckhelper (client address from X-Forwarded-For)`.
 If it names a missing setting instead, fix the secrets file and run `sudo systemctl restart deck-helper`.
 If `command -v node` isn't `/usr/bin/node`, change the `ExecStart=` line in the unit to match first.
 
@@ -285,27 +308,25 @@ address you haven't added: the page looks the same, and no email arrives.
 - **Updating:** `cd /opt/deck-helper && ./deploy/update.sh` (fast-forwards to `main`, installs, builds, restarts).
 - **Logs:** `journalctl -u deck-helper -f`. Failed codes show as `deck-helper: failed login code for "<email>" from "<address>"`:
   `journalctl -u deck-helper | grep "failed login"`. Email delivery problems show as `Resend refused a login email`.
-- **The `dh` CLI and Claude Code's MCP server** work on deck *files*, so on the server they don't see the database. Use the
-  web app's Agent panel, which has the same tools. To work on your decks locally for a while, export them
-  (`dh-web export-decks you@example.com <dir>`), copy them down, and import them back with `--overwrite` when done.
+- **The `dh` CLI and Claude Code's MCP server** work on the same database from any machine that can reach it: set
+  `DECKHELPER_DATABASE_URL` and `DECKHELPER_OWNER=you@example.com` in their `.env` (see [DATABASE.md](DATABASE.md)).
+  They see only that account's decks, and a save from a stale copy is refused instead of overwriting a web edit.
 
 ### Backups
 
-Everything now lives in one database file. Back it up nightly with root's crontab (`sudo crontab -e`), keeping 30 days.
-`dh-web backup` takes a consistent copy even while the app is running (copying the file itself with `cp` or `tar` can
-catch it mid-write), and writes it readable by the service user only:
+Accounts, sessions, decks and usage all live in the PostgreSQL database. Back it up nightly on the **database server**
+with `pg_dump`, keeping 30 days (root's crontab there, `sudo crontab -e`; with Docker, run it through
+`docker compose exec -T db`):
 
 ```cron
-15 3 * * * runuser -u deckhelper -- env DECKHELPER_DATABASE=/var/lib/deck-helper/deck-helper.db DECKHELPER_CONFIG_DIR=/etc/deck-helper/no-config node /opt/deck-helper/apps/web/server/main.ts backup /var/lib/deck-helper/backups/deck-helper-$(date +\%F).db && find /var/lib/deck-helper/backups -name 'deck-helper-*.db' -mtime +30 -delete
+15 3 * * * install -d -m 0700 /var/backups/deckhelper && runuser -u postgres -- pg_dump -Fc deckhelper > /var/backups/deckhelper/deckhelper-$(date +\%F).dump && chmod 0600 /var/backups/deckhelper/*.dump && find /var/backups/deckhelper -name 'deckhelper-*.dump' -mtime +30 -delete
 ```
 
-The backups sit on the same disk, so copy one off the server now and then. On the server, hand yourself a copy:
-`sudo install -m 0600 -o "$USER" /var/lib/deck-helper/backups/deck-helper-<date>.db ~/deck-helper-backup.db`. Then **(laptop)**
-`scp server:deck-helper-backup.db . && ssh server rm deck-helper-backup.db`. It holds everyone's decks and sessions, so
-keep it as private as the server.
+The dumps sit on the same disk, so copy one off the server now and then. A dump holds everyone's decks and login
+sessions, so keep it as private as the server.
 
-To restore: `sudo systemctl stop deck-helper`, move the current `deck-helper.db` (and any `-wal`/`-shm` files) aside, copy
-the backup to `/var/lib/deck-helper/deck-helper.db`, `sudo chown deckhelper:deckhelper` and `chmod 0600` it, and start the service.
+To restore: `sudo systemctl stop deck-helper` on every site that uses the database, then
+`pg_restore --clean -d deckhelper deckhelper-<date>.dump`, and start the sites again.
 
 ## If something goes wrong
 
