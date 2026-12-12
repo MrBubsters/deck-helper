@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { beforeEach, describe, test } from "node:test";
-import { Deck, DeckNotFound, diffBoards, splitTags } from "../src/index.ts";
+import { Deck, DeckNotFound, FileStore, copyStore, diffBoards, splitTags } from "../src/index.ts";
 import * as moxfield from "../src/moxfield.ts";
 import { FIXTURES, isolate } from "./helpers.ts";
 
@@ -65,31 +65,49 @@ describe("compatibility with decks written by the Python version", () => {
     assert.equal(JSON.stringify(d.toJSON(), null, 2) + "\n", readFileSync(join(FIXTURES, "python-written.json"), "utf8"));
   });
 
-  test("load + save of a Python file leaves it byte-identical", () => {
+  test("load + save of a Python file leaves it byte-identical", async () => {
     const original = readFileSync(join(FIXTURES, "python-written.json"), "utf8");
-    const d = Deck.load(join(FIXTURES, "python-written.json"));
+    const d = await Deck.load(join(FIXTURES, "python-written.json"));
     assert.equal(JSON.stringify(d.toJSON(), null, 2) + "\n", original);
   });
 
-  test("same text export, with and without tags", () => {
-    const d = Deck.load(join(FIXTURES, "python-written.json"));
+  test("same text export, with and without tags", async () => {
+    const d = await Deck.load(join(FIXTURES, "python-written.json"));
     assert.equal(d.toText(), readFileSync(join(FIXTURES, "sample.export.txt"), "utf8"));
     assert.equal(d.toText({ tags: true }), readFileSync(join(FIXTURES, "sample.export-tags.txt"), "utf8"));
   });
 });
 
 describe("store", () => {
-  test("save, load by slug and by unique partial slug, list", () => {
+  test("save, load by slug and by unique partial slug, list", async () => {
     const d = Deck.fromText(SAMPLE, "Round Trip");
-    d.save();
-    assert.deepEqual(Deck.load("round-trip").boards, d.boards);
-    assert.equal(Deck.load("round").name, "Round Trip");
-    new Deck({ name: "Round Two" }).save();
-    assert.throws(() => Deck.load("round"), DeckNotFound); // ambiguous
-    assert.throws(() => Deck.load("nope"), DeckNotFound);
-    const list = Deck.listAll();
+    await d.save();
+    assert.deepEqual((await Deck.load("round-trip")).boards, d.boards);
+    assert.equal((await Deck.load("round")).name, "Round Trip");
+    await new Deck({ name: "Round Two" }).save();
+    await assert.rejects(Deck.load("round"), DeckNotFound); // ambiguous
+    await assert.rejects(Deck.load("nope"), DeckNotFound);
+    const list = await Deck.listAll();
     assert.deepEqual(list.map((x) => x.slug), ["round-trip", "round-two"]);
     assert.equal(list[0].cards, 15);
+  });
+
+  test("the file store writes the same bytes as before, and copyStore moves decks and covers between stores", async () => {
+    const { decks } = isolate();
+    const d = await Deck.load(join(FIXTURES, "python-written.json"));
+    const where = await d.save();
+    assert.equal(where, join(decks, "python-written.json"));
+    assert.equal(readFileSync(where, "utf8"), readFileSync(join(FIXTURES, "python-written.json"), "utf8"));
+    const from = new FileStore(decks);
+    await from.putCover("python-written-ab12cd34.png", new Uint8Array([0x89, 0x50, 0x4e, 0x47]), "image/png");
+    const raw = JSON.parse(readFileSync(where, "utf8"));
+    await from.put("python-written", { ...raw, cover: { upload: "python-written-ab12cd34.png" } });
+    const to = new FileStore(join(decks, "..", "copy"));
+    const r = await copyStore(from, to);
+    assert.deepEqual([r.copied, r.covers], [["python-written"], 1]);
+    assert.deepEqual(await to.getCover("python-written-ab12cd34.png"), new Uint8Array([0x89, 0x50, 0x4e, 0x47]));
+    assert.deepEqual((await copyStore(from, to)).skipped, ["python-written"]); // already there
+    assert.equal(await from.getCover("../python-written.json"), null); // cover names never leave the covers dir
   });
 });
 

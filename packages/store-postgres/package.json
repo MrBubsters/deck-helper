@@ -1,0 +1,25 @@
+{
+  "name": "@deck-helper/store-postgres",
+  "version": "0.3.0",
+  "description": "deck-helper PostgreSQL deck store: keeps decks and cover images in a database that several deck-helper sites share. Used when DECKHELPER_DATABASE_URL is set.",
+  "type": "module",
+  "license": "MIT",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "files": [
+    "src"
+  ],
+  "scripts": {
+    "test": "node --test test/*.test.ts",
+    "typecheck": "tsc -p ."
+  },
+  "dependencies": {
+    "@deck-helper/core": "0.3.0",
+    "postgres": "^4.3.0"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "^0.6.3",
+    "@electric-sql/pglite-socket": "^0.3.3"
+  }
+}

@@ -6,13 +6,14 @@
 
 import { readFileSync } from "node:fs";
 import {
-  BadRequest, Deck, HttpError, NotFound, analysis, cache, edhrec, moxfield, paths, recommend, scryfall, service as svc,
-  type Candidate,
+  BadRequest, Deck, DeckConflict, FileStore, HttpError, NotFound, analysis, cache, closeDeckStore, config, copyStore, deckStore, edhrec,
+  moxfield, paths, recommend, scryfall, service as svc, type Candidate,
 } from "@deck-helper/core";
 import { type CommandSpec, UsageError, parse, usage } from "./args.ts";
 
-const emit = (obj: unknown): void => {
-  process.stdout.write(JSON.stringify(obj, null, 2) + "\n");
+/** Print a result (or a promise of one) as JSON. Return or await it so errors reach main(). */
+const emit = async (obj: unknown): Promise<void> => {
+  process.stdout.write(JSON.stringify(await obj, null, 2) + "\n");
 };
 const fixed2 = (n: number) => n.toFixed(2);
 
@@ -54,7 +55,7 @@ const TOP: Record<string, Command | Group> = {
       }
       if (a.fuzzy) return emit(await Promise.all(names(a.names).map((n) => scryfall.named(n, true))));
       const { found, missing } = await scryfall.collection(names(a.names));
-      emit({ cards: Object.values(found), not_found: missing });
+      await emit({ cards: Object.values(found), not_found: missing });
     },
   },
   search: {
@@ -163,12 +164,12 @@ const TOP: Record<string, Command | Group> = {
           "moxfield-id": { type: "string", help: "the deck's Moxfield URL or id (links it, marks it synced)" },
           "as-synced": { type: "boolean", help: "treat the imported list as matching the host" }, force: { type: "boolean" },
         },
-        run(a) {
+        async run(a) {
           const text = a.file === "-" ? readFileSync(0, "utf8") : readFileSync(a.file, "utf8");
           const source = a.moxfieldId ? moxfield.deckUrl(moxfield.publicId(a.moxfieldId)) : undefined;
-          const r = svc.importText(text, a.name, { format: a.format, commanders: a.commander, slug: a.slug, source_url: source, force: a.force });
-          if (a.asSynced && !source) svc.markSynced(r.slug);
-          emit(r);
+          const r = await svc.importText(text, a.name, { format: a.format, commanders: a.commander, slug: a.slug, source_url: source, force: a.force });
+          if (a.asSynced && !source) await svc.markSynced(r.slug);
+          await emit(r);
         },
       },
       rename: {
@@ -193,8 +194,8 @@ const TOP: Record<string, Command | Group> = {
         positionals: [{ name: "deck" }],
         options: { text: { type: "boolean" } },
         async run(a) {
-          if (a.text) return void process.stdout.write(svc.deckText(a.deck));
-          emit(await svc.getDeck(a.deck, { history: 10 }));
+          if (a.text) return void process.stdout.write(await svc.deckText(a.deck));
+          await emit(svc.getDeck(a.deck, { history: 10 }));
         },
       },
       add: {
@@ -226,7 +227,7 @@ const TOP: Record<string, Command | Group> = {
             return emit(svc.uploadCover(a.deck, readFileSync(a.file), type));
           }
           if (!a.card && !a.url && !a.clear) throw new Error("Give --card, --url, --file or --clear");
-          emit(await svc.setCover(a.deck, a.clear ? null : { card: a.card, url: a.url }));
+          await emit(svc.setCover(a.deck, a.clear ? null : { card: a.card, url: a.url }));
         },
       },
       formats: { help: "Formats a deck can use", run: () => emit(svc.listFormats()) },
@@ -289,14 +290,14 @@ const TOP: Record<string, Command | Group> = {
           discount: { type: "string", multiple: true }, ignore: { type: "string", multiple: true },
           "free-mulligan": { type: "boolean" }, "no-free-mulligan": { type: "boolean" }, clear: { type: "boolean" },
         },
-        run(a) {
+        async run(a) {
           const discounts: Record<string, number> = {};
           for (const x of (a.discount as string[] | undefined) ?? []) {
             const m = /^(\d+)\s+(.+)$/.exec(x.trim());
             if (!m) throw new Error(`--discount takes "<amount> <card name>", got: ${x}`);
             discounts[m[2]] = Number(m[1]);
           }
-          emit(svc.setManabaseSettings(a.deck, {
+          await emit(svc.setManabaseSettings(a.deck, {
             clear: a.clear,
             free_mulligan: a.freeMulligan ? true : a.noFreeMulligan ? false : undefined,
             ...(Object.keys(discounts).length ? { discounts } : {}), ...(a.ignore ? { ignore: a.ignore as string[] } : {}),
@@ -307,7 +308,7 @@ const TOP: Record<string, Command | Group> = {
         help: "The deck as text (Moxfield bulk-edit format)",
         positionals: [{ name: "deck" }],
         options: { "no-maybe": { type: "boolean" }, tags: { type: "boolean", help: "append blocks as Moxfield #tags" } },
-        run: (a) => void process.stdout.write(svc.deckText(a.deck, { include_maybe: !a.noMaybe, tags: a.tags })),
+        run: async (a) => void process.stdout.write(await svc.deckText(a.deck, { include_maybe: !a.noMaybe, tags: a.tags })),
       },
       diff: { help: "Local vs. last sync snapshot", positionals: [{ name: "deck" }], run: (a) => emit(svc.diff(a.deck)) },
       history: {
@@ -343,9 +344,9 @@ const TOP: Record<string, Command | Group> = {
           purpose: { type: "string" }, rename: { type: "string" }, add: { type: "string", variadic: true }, remove: { type: "string", variadic: true },
           accept: { type: "boolean", help: "accept a suggested block" }, delete: { type: "boolean" },
         },
-        run(a) {
+        async run(a) {
           if (a.delete) return emit(svc.deleteBlock(a.deck, a.name));
-          emit(svc.editBlock(a.deck, a.name, { purpose: a.purpose, rename: a.rename, add: a.add.length ? a.add : null, remove: a.remove.length ? a.remove : null, accept: a.accept ? true : null }));
+          await emit(svc.editBlock(a.deck, a.name, { purpose: a.purpose, rename: a.rename, add: a.add.length ? a.add : null, remove: a.remove.length ? a.remove : null, accept: a.accept ? true : null }));
         },
       },
     },
@@ -360,7 +361,7 @@ const TOP: Record<string, Command | Group> = {
         options: { slug: { type: "string" } },
         async run(a) {
           const d = await moxfield.pull(a.ref, a.slug);
-          emit({ pulled: d.save(), name: d.name, commanders: d.commanders, cards: d.count() });
+          await emit({ pulled: await d.save(), name: d.name, commanders: d.commanders, cards: d.count() });
         },
       },
       "pull-all": {
@@ -372,24 +373,56 @@ const TOP: Record<string, Command | Group> = {
           for (const info of await moxfield.userDecks(a.username)) {
             if (a.format && info.format !== a.format) continue;
             const d = await moxfield.pull(info.public_id);
-            d.save();
+            await d.save();
             out.push({ slug: d.slug, name: d.name });
           }
-          emit(out);
+          await emit(out);
         },
       },
       push: {
         help: "Bulk Edit text + changes since the last sync",
         positionals: [{ name: "deck" }],
         options: { "text-only": { type: "boolean" } },
-        run(a) {
-          const plan = svc.publishPlan(a.deck);
+        async run(a) {
+          const plan = await svc.publishPlan(a.deck);
           if (a.textOnly) return void process.stdout.write(plan.bulk_edit_text);
-          emit(plan);
+          await emit(plan);
         },
       },
       "mark-synced": { help: "Record that Moxfield now matches", positionals: [{ name: "deck" }], run: (a) => emit(svc.markSynced(a.deck)) },
       link: { help: "Link the deck to its Moxfield URL", positionals: [{ name: "deck" }, { name: "ref" }], run: (a) => emit(svc.linkSource(a.deck, a.ref)) },
+    },
+  },
+  store: {
+    help: "The deck store: files (default) or a PostgreSQL database (DECKHELPER_DATABASE_URL)",
+    commands: {
+      info: {
+        help: "Which store is in use and how many decks and covers it holds",
+        async run() {
+          const s = await deckStore();
+          await emit({ kind: s.kind, location: s.location, decks: (await s.slugs()).length, covers: (await s.covers()).length });
+        },
+      },
+      migrate: {
+        help: "Copy the deck files (and uploaded covers) into the database; decks it already has are skipped unless --overwrite",
+        options: {
+          "from-dir": { type: "string", help: "decks directory to read (default: the decks dir, see `dh paths`)" },
+          overwrite: { type: "boolean", help: "replace decks the database already has" },
+        },
+        async run(a) {
+          if (!config.databaseUrl) throw new BadRequest("Set DECKHELPER_DATABASE_URL (in the environment or a .env file) to the database to migrate into.");
+          const from = new FileStore(a.fromDir ?? config.decksDir);
+          await emit(copyStore(from, await deckStore(), { overwrite: a.overwrite }));
+        },
+      },
+      export: {
+        help: "Copy every deck (and uploaded cover) from the current store into a directory of deck files (a backup, or to move back to files)",
+        positionals: [{ name: "dir" }],
+        options: { overwrite: { type: "boolean", help: "replace deck files the directory already has" } },
+        async run(a) {
+          await emit(copyStore(await deckStore(), new FileStore(a.dir), { overwrite: a.overwrite }));
+        },
+      },
     },
   },
   paths: { help: "Where decks, cache and config live", run: () => emit(paths()) },
@@ -438,10 +471,12 @@ export async function main(argv: string[]): Promise<number> {
     return 0;
   } catch (e) {
     if (e instanceof UsageError) console.error(`dh: ${e.message}\n(run \`dh --help\`)`);
-    else if (e instanceof NotFound || e instanceof BadRequest || e instanceof moxfield.MoxfieldUnavailable) console.error(e.message);
+    else if (e instanceof NotFound || e instanceof BadRequest || e instanceof DeckConflict || e instanceof moxfield.MoxfieldUnavailable) console.error(e.message);
     else if (e instanceof HttpError) console.error(`HTTP error ${e.status}: ${e.url}`);
     else throw e;
     return e instanceof UsageError ? 2 : 1;
+  } finally {
+    await closeDeckStore(); // a database connection would otherwise hold the process open
   }
 }
 

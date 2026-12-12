@@ -71,6 +71,7 @@ before(() => {
   const root = mkdtempSync(join(tmpdir(), "dh-web-test-"));
   process.env.DECKHELPER_DECKS_DIR = join(root, "decks");
   process.env.DECKHELPER_CACHE_DIR = join(root, "cache");
+  process.env.DECKHELPER_DATABASE_URL = ""; // reads as unset: a URL in a developer's .env never gets test decks
   delete process.env.DECKHELPER_MODEL;
   restoreFetch = fakeScryfall();
 });
@@ -210,7 +211,7 @@ describe("agent", () => {
   });
 
   test("full turn over SSE: thinking, tool call, deck change, answer", async () => {
-    Deck.fromText("Commander\n1 Krenko, Mob Boss\n\nDeck\n1 Mountain\n", "Agent Deck").save();
+    await Deck.fromText("Commander\n1 Krenko, Mob Boss\n\nDeck\n1 Mountain\n", "Agent Deck").save();
     const { client, calls } = fakeClaude([
       [{ type: "thinking", thinking: "Need draw." }, { type: "tool_use", id: "tu1", name: "add_cards", input: { deck: "agent-deck", names: ["Skullclamp"], board: "maybeboard", reason: "draw" } }],
       [{ type: "text", text: "Added Skullclamp to the maybeboard." }],
@@ -222,7 +223,7 @@ describe("agent", () => {
     const events = await sse(res);
     assert.deepEqual(events.map((e) => e.type), ["thinking", "tool_start", "tool_use", "tool_result", "deck_changed", "text", "done"]);
     assert.equal((events[3] as any).ok, true);
-    assert.deepEqual(Deck.load("agent-deck").boards.maybeboard, { Skullclamp: 1 });
+    assert.deepEqual((await Deck.load("agent-deck")).boards.maybeboard, { Skullclamp: 1 });
     // request shape: system context, shared tools, Haiku without fallbacks, history passed back
     assert.equal(calls[0].model, "claude-haiku-5-5");
     assert.ok(!("fallbacks" in calls[0]));
@@ -254,7 +255,7 @@ describe("agent", () => {
   });
 
   test("renaming the viewed deck: the session follows it and the page is told the new slug", async () => {
-    Deck.fromText("Deck\n1 Mountain\n", "Old Name").save();
+    await Deck.fromText("Deck\n1 Mountain\n", "Old Name").save();
     const { client, calls } = fakeClaude([
       [{ type: "tool_use", id: "tu1", name: "rename_deck", input: { deck: "old-name", name: "New Name" } }],
       [{ type: "text", text: "Renamed." }],
@@ -264,12 +265,12 @@ describe("agent", () => {
     const s = await j(await app.request("/api/agent/sessions", json("POST", { deck: "old-name" })));
     const events = await sse(await app.request(`/api/agent/sessions/${s.id}/messages`, json("POST", { text: "rename it", deck: "old-name" })));
     assert.deepEqual(events.find((e) => e.type === "deck_changed"), { type: "deck_changed", slug: "new-name" });
-    assert.equal(Deck.load("new-name").name, "New Name");
+    assert.equal((await Deck.load("new-name")).name, "New Name");
     await sse(await app.request(`/api/agent/sessions/${s.id}/messages`, json("POST", { text: "hi" })));
     assert.match(calls[2].system[1].text, /deck slug 'new-name': "New Name"/);
     // A rename from the page: the next message carries the new slug.
     await app.request("/api/decks/new-name", json("PATCH", { name: "Third", notes: "plan" }));
-    assert.equal(Deck.load("third").notes, "plan"); // the rest of the patch followed the move
+    assert.equal((await Deck.load("third")).notes, "plan"); // the rest of the patch followed the move
     const { client: c2, calls: calls2 } = fakeClaude([[{ type: "text", text: "Hi." }]]);
     const app2 = createApp(new Agent(() => c2));
     const s2 = await j(await app2.request("/api/agent/sessions", json("POST", { deck: "new-name" })));

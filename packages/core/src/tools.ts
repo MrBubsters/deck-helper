@@ -12,6 +12,7 @@ import { FORMATS } from "./formats.ts";
 import { HttpError } from "./http.ts";
 import { type JsonSchema, s, validate } from "./schema.ts";
 import * as svc from "./service.ts";
+import { DeckConflict } from "./store.ts";
 
 export interface Tool {
   name: string;
@@ -80,7 +81,7 @@ export const TOOLS: Tool[] = [
     name: "deck_text", title: "Deck as text", network: false,
     description: "The deck as plain text in the format Moxfield, Archidekt, ManaBox and Arena all accept. tags=true appends accepted blocks as Moxfield ` #Tag` suffixes.",
     inputSchema: s.object({ deck, include_maybe: s.boolean("Include the maybeboard.", { default: true }), tags: s.boolean("Append blocks as #tags.", { default: false }) }, ["deck"]),
-    run: (a) => ({ text: svc.deckText(a.deck, { include_maybe: a.include_maybe, tags: a.tags }) }),
+    run: async (a) => ({ text: await svc.deckText(a.deck, { include_maybe: a.include_maybe, tags: a.tags }) }),
   }),
   tool({
     name: "create_deck", title: "Create a deck", mutates: true,
@@ -158,7 +159,7 @@ export const TOOLS: Tool[] = [
     name: "deck_history", title: "Deck history", network: false,
     description: "Recent changes to the deck with reasons.",
     inputSchema: s.object({ deck, n: s.integer("How many entries.", { default: 20, minimum: 1 }) }, ["deck"]),
-    run: (a) => ({ history: svc.history(a.deck, a.n) }),
+    run: async (a) => ({ history: await svc.history(a.deck, a.n) }),
   }),
   tool({
     name: "analyze_deck", title: "Analyze deck",
@@ -331,6 +332,7 @@ export async function callTool(name: string, args: unknown): Promise<ToolResult>
   } catch (e) {
     if (e instanceof svc.NotFound) return { ok: false, data: { error: "not_found", message: e.message } };
     if (e instanceof svc.BadRequest) return { ok: false, data: { error: "bad_request", message: e.message } };
+    if (e instanceof DeckConflict) return { ok: false, data: { error: "conflict", message: `${e.message}. Nothing was changed; run the tool again.` } };
     if (e instanceof HttpError) return { ok: false, data: { error: "upstream_http", status: e.status, url: e.url } };
     if (e instanceof TypeError && /fetch failed/i.test(e.message)) return { ok: false, data: { error: "network", message: "Could not reach an external service (offline?)" } };
     throw e;

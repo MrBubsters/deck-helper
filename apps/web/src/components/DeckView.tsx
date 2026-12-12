@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { api } from "../api";
+import { ApiError, api } from "../api";
 import type { Board, Deck, FormatInfo } from "../types";
 import { coverImage, money } from "../util";
 import type { DragSource } from "../dnd";
@@ -110,6 +110,18 @@ export default function DeckView({ slug, onChanged, onDeleted, onOpen, onRenamed
     refresh();
   }, [refresh]);
 
+  // Another site sharing the deck database (prod/dev), the CLI or the agent may have changed this deck while the tab
+  // was in the background: re-read it when the tab comes back, and only re-render if something actually changed.
+  useEffect(() => {
+    const same = (a: Deck, b: Deck) => JSON.stringify({ ...a, cards: undefined }) === JSON.stringify({ ...b, cards: undefined });
+    const onVisible = () => {
+      if (document.visibilityState !== "visible") return;
+      api.getDeck(slug).then((d) => setDeck((prev) => (prev && same(prev, d) ? prev : d))).catch(() => { /* offline: keep what we have */ });
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => document.removeEventListener("visibilitychange", onVisible);
+  }, [slug]);
+
   const run = async (p: Promise<{ not_found?: string[]; not_in_board?: string[] }>) => {
     try {
       const r = await p;
@@ -117,7 +129,10 @@ export default function DeckView({ slug, onChanged, onDeleted, onOpen, onRenamed
       if (r.not_in_board?.length) toast.error(`Not in that board: ${r.not_in_board.join(", ")}`);
       await refresh();
     } catch (e) {
-      toast.error((e as Error).message);
+      if (e instanceof ApiError && e.status === 409) {
+        toast.error("This deck was just changed elsewhere, so the edit wasn't saved. It's reloaded now: try again.");
+        await refresh();
+      } else toast.error((e as Error).message);
     }
   };
 
