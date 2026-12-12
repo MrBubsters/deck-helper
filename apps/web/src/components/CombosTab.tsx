@@ -4,6 +4,7 @@ import type { Combo, CombosResult, Deck } from "../types";
 import type { DeckOps } from "./DeckView";
 import { Icon, ManaCost, OracleText } from "../brand";
 import { useToast } from "./Toast";
+import CardDetail from "./CardDetail";
 
 /** Pieces you have access to right now (hand / battlefield), remembered per deck for the current game. */
 function useGamePieces(slug: string): [Set<string>, (name: string) => void, () => void] {
@@ -38,12 +39,13 @@ function Badges({ c }: { c: Combo }) {
   );
 }
 
-function ComboCardView({ c, mode, have, onToggle, onAddMissing }: {
+function ComboCardView({ c, mode, have, onToggle, onAddMissing, onOpen }: {
   c: Combo;
   mode: "build" | "game";
   have?: Set<string>;
   onToggle?: (name: string) => void;
   onAddMissing?: (name: string) => void;
+  onOpen: (name: string) => void;
 }) {
   const got = have ? c.cards.filter((x) => have.has(x.name)).length : 0;
   const ready = mode === "game" && got === c.cards.length;
@@ -59,13 +61,15 @@ function ComboCardView({ c, mode, have, onToggle, onAddMissing }: {
                 type="button"
                 className={`combo-piece ${x.in_deck ? "" : "missing"} ${mode === "game" ? "tappable" : ""} ${on ? "have" : ""}`}
                 title={`${x.name}${x.zones.length ? ` (${x.zones.join(" / ")})` : ""}${x.must_be_commander ? " — must be your commander" : ""}`}
-                onClick={() => mode === "game" && onToggle?.(x.name)}
-                disabled={mode !== "game"}
+                onClick={() => (mode === "game" ? onToggle?.(x.name) : onOpen(x.name))}
               >
                 {x.image ? <img src={x.image} alt={x.name} loading="lazy" /> : <span className="combo-piece-name">{x.name}</span>}
                 {!x.in_deck && <span className="combo-piece-flag">missing</span>}
                 {mode === "game" && on && <span className="combo-piece-check">✓</span>}
               </button>
+              {mode === "game" && (
+                <button type="button" className="btn small combo-piece-info" onClick={() => onOpen(x.name)} aria-label={`Details for ${x.name}`} title="Card details">ⓘ</button>
+              )}
             </span>
           );
         })}
@@ -117,7 +121,9 @@ export default function CombosTab({ deck, ops }: { deck: Deck; ops: DeckOps }) {
   const [error, setError] = useState<string | null>(null);
   const [mode, setMode] = useState<"build" | "game">("build");
   const [have, toggle, reset] = useGamePieces(deck.slug);
+  const [selected, setSelected] = useState<string | null>(null);
   const toast = useToast();
+  const open = (name: string) => setSelected((cur) => (cur === name ? null : name));
 
   useEffect(() => {
     setError(null);
@@ -139,7 +145,10 @@ export default function CombosTab({ deck, ops }: { deck: Deck; ops: DeckOps }) {
   const est = data.bracket_estimate;
   const ready = mode === "game" ? data.included.filter((c) => c.cards.every((x) => have.has(x.name))).length : 0;
 
+  const card = selected ? deck.cards?.[selected] : undefined;
+
   return (
+    <div className={`combos-tab${selected ? " with-detail" : ""}`}>
     <div className="combos">
       <div className="combos-bar">
         <div className="combos-summary">
@@ -181,7 +190,7 @@ export default function CombosTab({ deck, ops }: { deck: Deck; ops: DeckOps }) {
         <section className="combo-section">
           <h4>Your maybeboard would complete {data.maybeboard_completes.length === 1 ? "a combo" : `${data.maybeboard_completes.length} combos`}</h4>
           <p className="muted small pad-h-none">Promoting these maybeboard cards adds a combo to the deck. Check it fits the power level you want.</p>
-          {data.maybeboard_completes.map((c) => <ComboCardView key={c.id} c={c} mode="build" />)}
+          {data.maybeboard_completes.map((c) => <ComboCardView key={c.id} c={c} mode="build" onOpen={open} />)}
         </section>
       )}
 
@@ -190,14 +199,14 @@ export default function CombosTab({ deck, ops }: { deck: Deck; ops: DeckOps }) {
         {included.length === 0 ? (
           <p className="muted">No complete combos. Commander Spellbook knows of {data.almost_total} that are one card away.</p>
         ) : (
-          included.map((c) => <ComboCardView key={c.id} c={c} mode={mode} have={have} onToggle={toggle} />)
+          included.map((c) => <ComboCardView key={c.id} c={c} mode={mode} have={have} onToggle={toggle} onOpen={open} />)
         )}
       </section>
 
       {mode === "build" && data.almost.length > 0 && (
         <section className="combo-section">
           <h4>One card away <span className="muted">{data.almost.length < data.almost_total ? `top ${data.almost.length} of ${data.almost_total}` : data.almost_total}</span></h4>
-          {data.almost.map((c) => <ComboCardView key={c.id} c={c} mode="build" onAddMissing={addMissing} />)}
+          {data.almost.map((c) => <ComboCardView key={c.id} c={c} mode="build" onAddMissing={addMissing} onOpen={open} />)}
           {data.almost_other_colors > 0 && (
             <p className="muted small">{data.almost_other_colors} more need cards outside this deck's colors.</p>
           )}
@@ -207,6 +216,8 @@ export default function CombosTab({ deck, ops }: { deck: Deck; ops: DeckOps }) {
       <p className="pad-h muted small attribution">
         Combo data from <a href={data.source.url} target="_blank" rel="noreferrer">{data.source.name}</a>.
       </p>
+    </div>
+    {selected && <CardDetail name={selected} card={card} onClose={() => setSelected(null)} />}
     </div>
   );
 }
