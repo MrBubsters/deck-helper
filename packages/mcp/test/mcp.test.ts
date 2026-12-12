@@ -15,15 +15,16 @@ const MAIN = join(import.meta.dirname, "../src/main.ts");
 
 function tempDirs() {
   const root = mkdtempSync(join(tmpdir(), "dh-mcp-test-"));
-  return { DECKHELPER_DECKS_DIR: join(root, "decks"), DECKHELPER_CACHE_DIR: join(root, "cache") };
+  // "" reads as unset and keeps a DECKHELPER_DATABASE_URL from a developer's .env out of the tests
+  return { DECKHELPER_DECKS_DIR: join(root, "decks"), DECKHELPER_CACHE_DIR: join(root, "cache"), DECKHELPER_DATABASE_URL: "" };
 }
 
 /** A sample deck written straight to the store (no network needed). */
-function seed(dirs: Record<string, string>) {
+async function seed(dirs: Record<string, string>) {
   Object.assign(process.env, dirs);
   const d = Deck.fromText("Commander\n1 Krenko, Mob Boss #Engine\n\nDeck\n1 Skullclamp #Draw\n12 Mountain\n", "Krenko Goblins");
   d.notes = "Go wide.";
-  d.save();
+  await d.save();
 }
 
 const text = (r: any) => JSON.parse(r.content[0].text);
@@ -31,7 +32,7 @@ const text = (r: any) => JSON.parse(r.content[0].text);
 describe("in-process (in-memory transport)", () => {
   let client: Client;
   before(async () => {
-    seed(tempDirs());
+    await seed(tempDirs());
     // fake Scryfall: every name resolves
     mock.method(globalThis, "fetch", async (_u: unknown, init?: RequestInit) => {
       const body = init?.body ? JSON.parse(String(init.body)) : { identifiers: [] };
@@ -94,7 +95,7 @@ describe("in-process (in-memory transport)", () => {
 describe("dh-mcp as a real process", () => {
   test("stdio: the way Claude Desktop / Claude Code launch it", async () => {
     const dirs = tempDirs();
-    seed(dirs);
+    await seed(dirs);
     const transport = new StdioClientTransport({ command: process.execPath, args: [MAIN], env: { ...(process.env as Record<string, string>), ...dirs }, stderr: "pipe" });
     const client = new Client({ name: "test", version: "1" });
     await client.connect(transport);
@@ -108,12 +109,12 @@ describe("dh-mcp as a real process", () => {
       await client.close();
     }
     Object.assign(process.env, dirs);
-    assert.equal(Deck.load("krenko-goblins").notes, "Go wide.\nImpact Tremors wins."); // written to the same store
+    assert.equal((await Deck.load("krenko-goblins")).notes, "Go wide.\nImpact Tremors wins."); // written to the same store
   });
 
   test("streamable HTTP", async () => {
     const dirs = tempDirs();
-    seed(dirs);
+    await seed(dirs);
     const port = 20000 + Math.floor(Math.random() * 20000);
     const proc = spawn(process.execPath, [MAIN, "--http", "--port", String(port)], { env: { ...process.env, ...dirs }, stdio: ["ignore", "ignore", "pipe"] });
     try {

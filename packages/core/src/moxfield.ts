@@ -88,7 +88,7 @@ export async function pull(ref: string, slug?: string): Promise<Deck> {
   const d = await fetchDeck(ref);
   let deck: Deck | undefined;
   if (slug) {
-    try { deck = Deck.load(slug); } catch { deck = undefined; }
+    try { deck = await Deck.load(slug); } catch { deck = undefined; }
   }
   deck ??= new Deck({ name: d.name || d.public_id, slug });
   deck.name = d.name || deck.name;

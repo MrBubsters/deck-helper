@@ -54,7 +54,7 @@ export function createServer(): Server {
   });
 
   server.setRequestHandler(ListResourcesRequestSchema, async () => ({
-    resources: Deck.listAll().map((d) => ({
+    resources: (await Deck.listAll()).map((d) => ({
       uri: `deck://${d.slug}`,
       name: d.slug,
       title: d.name,
@@ -71,7 +71,7 @@ export function createServer(): Server {
     const m = /^deck:\/\/([^/?#]+)$/.exec(req.params.uri);
     if (!m) throw new Error(`Unknown resource ${req.params.uri}`);
     try {
-      const text = Deck.load(decodeURIComponent(m[1])).toText();
+      const text = (await Deck.load(decodeURIComponent(m[1]))).toText();
       return { contents: [{ uri: req.params.uri, mimeType: "text/plain", text }] };
     } catch (e) {
       if (e instanceof DeckNotFound) throw new Error(e.message);

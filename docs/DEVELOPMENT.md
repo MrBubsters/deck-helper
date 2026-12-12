@@ -32,6 +32,7 @@ cp .env.example ~/.config/deck-helper/.env    # or ./.env in the repo root; both
 | `ANTHROPIC_API_KEY` | in-app agent | Without it the agent panel shows setup instructions; everything else works. |
 | `DECKHELPER_MODEL`, `DECKHELPER_EFFORT` | agent defaults | Default `claude-sonnet-5-5` / `medium`; the panel can switch per message. |
 | `DECKHELPER_DECKS_DIR`, `DECKHELPER_CACHE_DIR` | moving data | Defaults: `~/.local/share/deck-helper/decks`, `~/.cache/deck-helper`. |
+| `DECKHELPER_DATABASE_URL` | shared deck database | `postgres://...`: decks and covers live in PostgreSQL instead of the decks dir. See [DATABASE.md](DATABASE.md). Tests blank it, so they never touch a real database. |
 | `MOXFIELD_USER_AGENT` | Moxfield read API | Only with a User-Agent approved by Moxfield support. Never spoof a browser UA. |
 
 `./dh paths` prints where decks, cache and config resolve to. **Never commit `.env`** (it is git-ignored).
@@ -68,6 +69,10 @@ Point the app at a scratch directory so experiments don't touch your real decks:
 mkdir -p .devdata/decks          # git-ignored
 DECKHELPER_DECKS_DIR=$PWD/.devdata/decks npm run web -- --no-browser
 ```
+
+If your `.env` sets `DECKHELPER_DATABASE_URL`, also pass `DECKHELPER_DATABASE_URL=` (empty) to use the scratch
+directory: otherwise the app keeps using the shared database. The Postgres store's tests run against PGlite (an
+in-process Postgres), so `npm test` needs no database server.
 
 ## 4. Tests and checks
 

@@ -7,7 +7,10 @@ Data sources:
 - **Scryfall** is the source of truth for card text, color identity, legality, price, images and Game Changer status.
 - **Commander Spellbook** supplies combos (in a decklist, one card away) and a bracket estimate. Credit it when citing combos.
 - **EDHREC** supplies what people actually play: synergy, inclusion %, trending/new cards, themes, average decks and combos.
-- **The local store** (`dh paths` shows where; default `~/.local/share/deck-helper/decks/<slug>.json`) is where decks live. Moxfield and Archidekt are import sources and
+- **The deck store** (`dh paths` / `dh store info` show where; default `~/.local/share/deck-helper/decks/<slug>.json`,
+  or a shared PostgreSQL database when `DECKHELPER_DATABASE_URL` is set, see `docs/DATABASE.md`) is where decks live.
+  With the database, prod and dev sites edit the same decks; a save from a stale copy fails with a `conflict` error:
+  re-run the operation. Moxfield and Archidekt are import sources and
   publish targets only (no host has a supported write API; see `docs/ROADMAP.md`).
   The user may also edit the same decks in the web app (`dh-web`), so re-read a deck before a batch of edits.
 
@@ -63,6 +66,8 @@ dh deck block <d> "Name" [--purpose ".."] [--add "Card" ..] [--remove "Card" ..]
 dh deck export <d> --tags                # text with blocks as Moxfield #tags
 dh deck combos <d> [--brief] [--limit N] # combos in the deck / one card away + bracket estimate (Commander Spellbook)
 dh deck tokens <d> [--maybe] [--brief]   # tokens/emblems the deck's cards make, and which cards make them (Scryfall)
+
+dh store info | migrate [--from-dir D] [--overwrite] | export <dir>   # files vs. PostgreSQL deck store
 
 dh mox decks [user] | pull <url|id> | pull-all [user]    # needs MOXFIELD_USER_AGENT (see below)
 dh mox push <d> [--text-only] | mark-synced <d> | link <d> <url>
@@ -129,7 +134,8 @@ TypeScript npm workspace; Node runs the `.ts` files directly.
   in-app agent both publish exactly these tools.
 - `packages/core/src/`: `scryfall.ts` (cards, images, prices; cached), `edhrec.ts`, `spellbook.ts` (combos,
   bracket estimate), `archidekt.ts` (read-only import), `moxfield.ts` (text publish plan), `deck.ts` (deck files,
-  text import/export, blocks, history, diff), `analysis.ts` (roles, curve, legality), `recommend.ts` (pool + scoring)
+  text import/export, blocks, history, diff), `store.ts` (deck store: files or PostgreSQL via
+  `packages/store-postgres`, versioned saves), `analysis.ts` (roles, curve, legality), `recommend.ts` (pool + scoring)
 - `packages/cli/` (`dh`), `packages/mcp/` (`dh-mcp`), `apps/web/` (React UI in `src/`, Hono server + agent in `server/`)
 - Tests sit next to each package (`node --test`). Run everything with `npm test`; types with `npm run typecheck`.
 

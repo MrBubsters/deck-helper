@@ -7,7 +7,7 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import { extname, join, normalize, resolve } from "node:path";
 import { Hono, type Context } from "hono";
 import { streamSSE } from "hono/streaming";
-import { BadRequest, HttpError, NotFound, paths, service as svc } from "@deck-helper/core";
+import { BadRequest, DeckConflict, HttpError, NotFound, paths, service as svc } from "@deck-helper/core";
 import { Agent, SCAN_MAX_BYTES, SCAN_MEDIA_TYPES, ScanError, defaultModel, type ScanMediaType } from "./agent.ts";
 
 export const DIST = resolve(import.meta.dirname, "../dist");
@@ -42,6 +42,7 @@ export function createApp(agent = new Agent()) {
   app.onError((e, c) => {
     if (e instanceof NotFound) return c.json({ error: "not_found", message: e.message }, 404);
     if (e instanceof BadRequest) return c.json({ error: "bad_request", message: e.message }, 400);
+    if (e instanceof DeckConflict) return c.json({ error: "conflict", message: e.message }, 409);
     if (e instanceof ScanError) return c.json({ error: "scan_failed", message: e.message }, 502);
     if (e instanceof HttpError) return c.json({ error: "upstream_http", status: e.status, url: e.url }, 502);
     console.error(e);
@@ -72,7 +73,7 @@ export function createApp(agent = new Agent()) {
   app.post("/api/decks/import-text", async (c) => {
     const b = await body(c);
     need(b, "text", "name");
-    return c.json(svc.importText(b.text, b.name, { format: b.format, commanders: b.commanders, source_url: b.source_url, force: !!b.force }));
+    return c.json(await svc.importText(b.text, b.name, { format: b.format, commanders: b.commanders, source_url: b.source_url, force: !!b.force }));
   });
   app.post("/api/decks/import-url", async (c) => {
     const b = await body(c);
@@ -83,19 +84,19 @@ export function createApp(agent = new Agent()) {
     c.json(await svc.getDeck(c.req.param("slug"), { with_cards: bool(c.req.query("cards"), true), history: int(c.req.query("history"), 20) })));
   app.post("/api/decks/:slug/duplicate", async (c) => {
     const b = await body(c).catch(() => ({}) as Record<string, any>);
-    return c.json(svc.duplicateDeck(c.req.param("slug"), { name: b.name }));
+    return c.json(await svc.duplicateDeck(c.req.param("slug"), { name: b.name }));
   });
-  app.delete("/api/decks/:slug", (c) => c.json(svc.deleteDeck(c.req.param("slug"))));
+  app.delete("/api/decks/:slug", async (c) => c.json(await svc.deleteDeck(c.req.param("slug"))));
   app.patch("/api/decks/:slug", async (c) => {
     let slug = c.req.param("slug");
     const b = await body(c);
     let out: Record<string, unknown> = {};
     if ("name" in b) {
-      out = { ...out, ...svc.renameDeck(slug, b.name) };
+      out = { ...out, ...(await svc.renameDeck(slug, b.name)) };
       slug = out.slug as string; // a rename can move the deck to a new slug; the rest of the patch follows it
     }
-    if ("notes" in b) out = { ...out, ...svc.setNotes(slug, b.notes, !!b.append) };
-    if ("format" in b) out = { ...out, ...svc.setFormat(slug, b.format) };
+    if ("notes" in b) out = { ...out, ...(await svc.setNotes(slug, b.notes, !!b.append)) };
+    if ("format" in b) out = { ...out, ...(await svc.setFormat(slug, b.format)) };
     if ("commanders" in b) out = { ...out, ...(await svc.setCommanders(slug, b.commanders)) };
     return c.json(out);
   });
@@ -108,26 +109,26 @@ export function createApp(agent = new Agent()) {
     const len = Number(c.req.header("content-length") ?? 0);
     if (len > svc.COVER_MAX_BYTES) throw new BadRequest("Cover image is larger than 8 MB");
     const bytes = new Uint8Array(await c.req.arrayBuffer());
-    return c.json(svc.uploadCover(c.req.param("slug"), bytes, c.req.header("content-type") ?? ""));
+    return c.json(await svc.uploadCover(c.req.param("slug"), bytes, c.req.header("content-type") ?? ""));
   });
-  app.get("/api/decks/:slug/cover", (c) => {
-    const f = svc.coverFile(c.req.param("slug"));
+  app.get("/api/decks/:slug/cover", async (c) => {
+    const f = await svc.coverFile(c.req.param("slug"));
     if (!f) return c.json({ error: "not_found", message: "No uploaded cover" }, 404);
     return c.body(f.bytes, 200, { "Content-Type": f.type, "X-Content-Type-Options": "nosniff", "Cache-Control": "private, max-age=31536000, immutable" });
   });
-  app.get("/api/decks/:slug/text", (c) =>
-    c.text(svc.deckText(c.req.param("slug"), { include_maybe: bool(c.req.query("maybe"), true), tags: bool(c.req.query("tags"), false) })));
+  app.get("/api/decks/:slug/text", async (c) =>
+    c.text(await svc.deckText(c.req.param("slug"), { include_maybe: bool(c.req.query("maybe"), true), tags: bool(c.req.query("tags"), false) })));
   app.get("/api/decks/:slug/combos", async (c) => c.json(await svc.combos(c.req.param("slug"), int(c.req.query("almost_limit"), 40))));
-  app.get("/api/decks/:slug/blocks", (c) => c.json(svc.getBlocks(c.req.param("slug"))));
+  app.get("/api/decks/:slug/blocks", async (c) => c.json(await svc.getBlocks(c.req.param("slug"))));
   app.post("/api/decks/:slug/blocks", async (c) => {
     const b = await body(c);
     need(b, "name");
-    return c.json(svc.editBlock(c.req.param("slug"), b.name, { purpose: b.purpose, rename: b.rename, add: b.add, remove: b.remove, accept: b.accept }));
+    return c.json(await svc.editBlock(c.req.param("slug"), b.name, { purpose: b.purpose, rename: b.rename, add: b.add, remove: b.remove, accept: b.accept }));
   });
-  app.delete("/api/decks/:slug/blocks/:name", (c) => c.json(svc.deleteBlock(c.req.param("slug"), c.req.param("name"))));
+  app.delete("/api/decks/:slug/blocks/:name", async (c) => c.json(await svc.deleteBlock(c.req.param("slug"), c.req.param("name"))));
   app.post("/api/decks/:slug/blocks/review", async (c) => {
     const b = await body(c).catch(() => ({}) as Record<string, any>);
-    return c.json(svc.reviewSuggestions(c.req.param("slug"), { accept: b.accept, dismiss_rest: !!b.dismiss_rest }));
+    return c.json(await svc.reviewSuggestions(c.req.param("slug"), { accept: b.accept, dismiss_rest: !!b.dismiss_rest }));
   });
   app.post("/api/decks/:slug/cards", async (c) => {
     const b = await body(c);
@@ -137,12 +138,12 @@ export function createApp(agent = new Agent()) {
   app.post("/api/decks/:slug/cards/remove", async (c) => {
     const b = await body(c);
     need(b, "names");
-    return c.json(svc.removeCards(c.req.param("slug"), b.names, { board: b.board ?? "mainboard", reason: b.reason ?? "" }));
+    return c.json(await svc.removeCards(c.req.param("slug"), b.names, { board: b.board ?? "mainboard", reason: b.reason ?? "" }));
   });
   app.post("/api/decks/:slug/cards/move", async (c) => {
     const b = await body(c);
     need(b, "names");
-    return c.json(svc.moveCards(c.req.param("slug"), b.names, { src: b.src ?? "maybeboard", dst: b.dst ?? "mainboard", reason: b.reason ?? "" }));
+    return c.json(await svc.moveCards(c.req.param("slug"), b.names, { src: b.src ?? "maybeboard", dst: b.dst ?? "mainboard", reason: b.reason ?? "" }));
   });
   app.put("/api/decks/:slug/cards/qty", async (c) => {
     const b = await body(c);
@@ -153,7 +154,7 @@ export function createApp(agent = new Agent()) {
     const b = await body(c);
     need(b, "cards");
     if (typeof b.cards !== "object" || Array.isArray(b.cards)) throw new BadRequest("'cards' must be an object of card name -> quantity");
-    return c.json(svc.comparePhysical(c.req.param("slug"), b.cards));
+    return c.json(await svc.comparePhysical(c.req.param("slug"), b.cards));
   });
   app.get("/api/decks/:slug/tokens", async (c) => c.json(await svc.deckTokens(c.req.param("slug"), { maybe: bool(c.req.query("maybe"), false) })));
   app.get("/api/decks/:slug/manabase", async (c) => {
@@ -163,18 +164,18 @@ export function createApp(agent = new Agent()) {
       free_mulligan: fm === undefined ? undefined : bool(fm, true),
     }));
   });
-  app.put("/api/decks/:slug/manabase-settings", async (c) => c.json(svc.setManabaseSettings(c.req.param("slug"), await body(c))));
+  app.put("/api/decks/:slug/manabase-settings", async (c) => c.json(await svc.setManabaseSettings(c.req.param("slug"), await body(c))));
   app.get("/api/decks/:slug/analyze", async (c) => c.json(await svc.analyze(c.req.param("slug"), bool(c.req.query("role_cards"), true))));
-  app.get("/api/decks/:slug/history", (c) => c.json({ history: svc.history(c.req.param("slug"), int(c.req.query("n"), 50)) }));
-  app.get("/api/decks/:slug/publish", (c) => {
+  app.get("/api/decks/:slug/history", async (c) => c.json({ history: await svc.history(c.req.param("slug"), int(c.req.query("n"), 50)) }));
+  app.get("/api/decks/:slug/publish", async (c) => {
     const slug = c.req.param("slug");
-    return c.json({ ...svc.publishPlan(slug), diff: svc.diff(slug) });
+    return c.json({ ...(await svc.publishPlan(slug)), diff: await svc.diff(slug) });
   });
-  app.post("/api/decks/:slug/mark-synced", (c) => c.json(svc.markSynced(c.req.param("slug"))));
+  app.post("/api/decks/:slug/mark-synced", async (c) => c.json(await svc.markSynced(c.req.param("slug"))));
   app.post("/api/decks/:slug/link", async (c) => {
     const b = await body(c);
     need(b, "url");
-    return c.json(svc.linkSource(c.req.param("slug"), b.url));
+    return c.json(await svc.linkSource(c.req.param("slug"), b.url));
   });
 
   // ---------------- recommendations / EDHREC ----------------
