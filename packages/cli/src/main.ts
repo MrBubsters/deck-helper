@@ -361,7 +361,7 @@ const TOP: Record<string, Command | Group> = {
         options: { slug: { type: "string" } },
         async run(a) {
           const d = await moxfield.pull(a.ref, a.slug);
-          await emit({ pulled: await d.save(), name: d.name, commanders: d.commanders, cards: d.count() });
+          await emit({ pulled: await d.save({ overwrite: true }), name: d.name, commanders: d.commanders, cards: d.count() });
         },
       },
       "pull-all": {
@@ -373,7 +373,7 @@ const TOP: Record<string, Command | Group> = {
           for (const info of await moxfield.userDecks(a.username)) {
             if (a.format && info.format !== a.format) continue;
             const d = await moxfield.pull(info.public_id);
-            await d.save();
+            await d.save({ overwrite: true }); // a pull replaces the local deck (moxfield.pull)
             out.push({ slug: d.slug, name: d.name });
           }
           await emit(out);

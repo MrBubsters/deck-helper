@@ -23,7 +23,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { basename, extname, join } from "node:path";
 import { DECK_SCHEMA } from "./config.ts";
-import { deckStore } from "./store.ts";
+import { deckStore, type StoredDeck } from "./store.ts";
 
 export const BOARDS = ["mainboard", "maybeboard", "sideboard"] as const;
 export type Board = (typeof BOARDS)[number];
@@ -205,7 +205,7 @@ export class Deck {
   // ---------- persistence ----------
   /**
    * The store version this deck was loaded at (store.ts); save() refuses to overwrite a newer one. null for a deck
-   * that was never loaded (new, imported) and for the file store, which doesn't version decks.
+   * that was never loaded (new, imported): its save creates, and is refused if the slug is taken.
    */
   version: string | null = null;
 
@@ -229,12 +229,13 @@ export class Deck {
 
   /**
    * Write the deck to the store and return where it went (a file path, or the database and slug). Refused with
-   * DeckConflict if the deck was saved elsewhere since it was loaded. `from` renames: the deck stored under that old
-   * slug is replaced by this one in the same step.
+   * DeckConflict if the deck was saved elsewhere since it was loaded, or (a new deck) if its slug was taken in the
+   * meantime. `from` renames: the deck stored under that old slug is replaced by this one in the same step.
+   * `overwrite` skips those checks and replaces whatever is stored (forced re-imports, Moxfield pulls).
    */
-  async save(opts: { from?: string } = {}): Promise<string> {
+  async save(opts: { from?: string; overwrite?: boolean } = {}): Promise<string> {
     const store = await deckStore();
-    this.version = await store.put(this.slug, this.toJSON(), { expected: this.version, from: opts.from });
+    this.version = await store.put(this.slug, this.toJSON(), { expected: this.version, from: opts.from, overwrite: opts.overwrite });
     return store.kind === "files" ? join(store.location, `${this.slug}.json`) : `${store.location}#${this.slug}`;
   }
 
@@ -264,21 +265,23 @@ export class Deck {
   }
 
   static async listAll() {
-    const store = await deckStore();
-    return (await store.all()).map(({ slug, data: d }) => {
-      const main = d.boards?.mainboard ?? {};
-      return {
-        slug,
-        name: d.name,
-        commanders: d.commanders ?? [],
-        cards: Object.values(main).reduce((a, b) => a + b, 0) + (d.commanders?.length ?? 0),
-        format: d.format ?? "commander",
-        moxfield_id: d.moxfield_id ?? null,
-        sources: d.sources ?? {},
-        updated: d.history?.at(-1)?.at ?? null,
-        cover: d.cover ?? null,
-      };
-    });
+    return (await (await deckStore()).all()).map(Deck.summary);
+  }
+
+  /** A stored deck as `listAll` lists it. */
+  static summary({ slug, data: d }: StoredDeck) {
+    const main = d.boards?.mainboard ?? {};
+    return {
+      slug,
+      name: d.name,
+      commanders: d.commanders ?? [],
+      cards: Object.values(main).reduce((a, b) => a + b, 0) + (d.commanders?.length ?? 0),
+      format: d.format ?? "commander",
+      moxfield_id: d.moxfield_id ?? null,
+      sources: d.sources ?? {},
+      updated: d.history?.at(-1)?.at ?? null,
+      cover: d.cover ?? null,
+    };
   }
 
   // ---------- editing ----------

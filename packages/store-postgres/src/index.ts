@@ -14,7 +14,7 @@
  */
 
 import postgres from "postgres";
-import { DeckConflict, redactUrl, type DeckFile, type DeckJson, type DeckStore, type StoredDeck } from "@deck-helper/core";
+import { DeckConflict, redactUrl, type DeckFile, type DeckJson, type DeckStore, type PutOptions, type StoredDeck } from "@deck-helper/core";
 
 /** Serializes schema setup when two sites start at once (CREATE TABLE IF NOT EXISTS can race). */
 const SCHEMA_LOCK = 0x64656b68; // "dekh"
@@ -87,30 +87,35 @@ export class PostgresStore implements DeckStore {
     return rows.map((r) => ({ slug: r.slug, data: r.data, version: String(r.version) }));
   }
 
-  async put(slug: string, data: DeckFile, opts: { expected?: string | null; from?: string } = {}): Promise<string> {
+  async put(slug: string, data: DeckFile, opts: PutOptions = {}): Promise<string> {
     // Sent as text and cast by the server (`::text::json`): with a bare `::json` the driver learns the parameter is
     // json and JSON-encodes the string a second time, storing a JSON string instead of the deck.
     const json = JSON.stringify(data, null, 2);
     const expected = opts.expected ?? null;
+    const overwrite = !!opts.overwrite;
+    const upsert = (q: postgres.Sql | postgres.TransactionSql) => q<{ version: string }[]>`
+      INSERT INTO decks (slug, data) VALUES (${slug}, ${json}::text::json)
+      ON CONFLICT (slug) DO UPDATE SET data = excluded.data, version = decks.version + 1, updated_at = now()
+      RETURNING version`;
+    const create = (q: postgres.Sql | postgres.TransactionSql) => q<{ version: string }[]>`
+      INSERT INTO decks (slug, data) VALUES (${slug}, ${json}::text::json)
+      ON CONFLICT (slug) DO NOTHING RETURNING version`;
     if (opts.from && opts.from !== slug) {
       const from = opts.from;
       return this.sql.begin(async (tx) => {
-        const gone = expected === null
+        const gone = overwrite || expected === null
           ? await tx`DELETE FROM decks WHERE slug = ${from} RETURNING slug`
           : await tx`DELETE FROM decks WHERE slug = ${from} AND version = ${expected} RETURNING slug`;
-        if (!gone.length) throw new DeckConflict(`Deck '${from}' changed or was removed elsewhere; reload it and try again`);
-        const [row] = await tx<{ version: string }[]>`
-          INSERT INTO decks (slug, data) VALUES (${slug}, ${json}::text::json)
-          ON CONFLICT (slug) DO NOTHING RETURNING version`;
+        if (!gone.length && !overwrite) throw new DeckConflict(`Deck '${from}' changed or was removed elsewhere; reload it and try again`);
+        const [row] = await (overwrite ? upsert(tx) : create(tx));
         if (!row) throw new DeckConflict(`Deck '${slug}' was just created elsewhere; pick another name`);
         return String(row.version);
       });
     }
+    if (overwrite) return String((await upsert(this.sql))[0].version);
     if (expected === null) {
-      const [row] = await this.sql<{ version: string }[]>`
-        INSERT INTO decks (slug, data) VALUES (${slug}, ${json}::text::json)
-        ON CONFLICT (slug) DO UPDATE SET data = excluded.data, version = decks.version + 1, updated_at = now()
-        RETURNING version`;
+      const [row] = await create(this.sql);
+      if (!row) throw new DeckConflict(`Deck '${slug}' already exists (it was just created elsewhere); pick another name or reload`);
       return String(row.version);
     }
     const [row] = await this.sql<{ version: string }[]>`

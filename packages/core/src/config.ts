@@ -70,11 +70,15 @@ export const config = {
 /** Deck JSON schema version, written into every deck file. */
 export const DECK_SCHEMA = 1;
 
-/** `postgres://user:secret@host/db` -> `postgres://user@host/db`, for anything shown or returned. */
+/**
+ * `postgres://user:secret@host/db` -> `postgres://user@host/db`, for anything shown or returned. Credentials in the
+ * query string (`?password=...`, which the postgres driver also reads, `?sslpassword=...`) are removed too.
+ */
 export function redactUrl(url: string): string {
   try {
     const u = new URL(url);
     u.password = "";
+    for (const key of [...u.searchParams.keys()]) if (/pass|secret|token/i.test(key)) u.searchParams.delete(key);
     return u.toString();
   } catch {
     return "(database URL)";

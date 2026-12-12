@@ -7,11 +7,13 @@
  *             keeps no runtime dependencies; it is loaded only when the URL is set.
  *
  * Every deck carries a version. A save names the version it was loaded at, and the store refuses it (DeckConflict)
- * when someone else saved the deck in between, so two sites never silently overwrite each other's edits.
- * The file store has no versions (null): it keeps the single-machine behavior it always had.
+ * when someone else saved the deck in between, so two writers (sites, the CLI, the agent, the web UI) never silently
+ * overwrite each other's edits. A new deck is saved create-only, so two sites creating the same slug can't clobber
+ * each other either. The file store's version is a hash of the file's contents.
  */
 
-import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { existsSync, linkSync, mkdirSync, readFileSync, readdirSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { config } from "./config.ts";
 import type { DeckFile, DeckJson } from "./deck.ts";
@@ -28,6 +30,18 @@ export class DeckConflict extends Error {
   override name = "DeckConflict";
 }
 
+export interface PutOptions {
+  /** The version the deck was loaded at; null/absent for a new deck (create-only). */
+  expected?: string | null;
+  /** Rename: the slug the deck is moving from. */
+  from?: string;
+  /** Write whatever is stored (no version check, replaces an existing deck). */
+  overwrite?: boolean;
+}
+
+/** The file store's version of a deck file: a hash of its text. */
+const contentVersion = (text: string) => createHash("sha256").update(text).digest("hex").slice(0, 16);
+
 export interface DeckStore {
   readonly kind: "files" | "postgres";
   /** Where the decks are, for `dh paths` and messages. Never includes a password. */
@@ -40,10 +54,11 @@ export interface DeckStore {
   all(): Promise<StoredDeck[]>;
   /**
    * Write a deck and return its new version. `expected` is the version it was loaded at: if the stored deck has
-   * moved on (or is gone) the write is refused with DeckConflict. `expected: null` writes unconditionally (new decks,
-   * forced re-imports). `from` renames: the deck at `from` is removed in the same step; the new slug must be free.
+   * moved on (or is gone) the write is refused with DeckConflict. No `expected` creates: refused if the slug is
+   * taken. `overwrite` writes unconditionally (forced re-imports, Moxfield pulls, store copies). `from` renames: the
+   * deck at `from` is removed in the same step; the new slug must be free unless `overwrite`.
    */
-  put(slug: string, data: DeckFile, opts?: { expected?: string | null; from?: string }): Promise<string | null>;
+  put(slug: string, data: DeckFile, opts?: PutOptions): Promise<string | null>;
   /** Remove a deck; false if there was none. */
   delete(slug: string): Promise<boolean>;
   getCover(name: string): Promise<Uint8Array<ArrayBuffer> | null>;
@@ -73,7 +88,15 @@ export class FileStore implements DeckStore {
   async get(slug: string): Promise<StoredDeck | null> {
     const p = this.file(slug);
     if (!existsSync(p)) return null;
-    return { slug, data: JSON.parse(readFileSync(p, "utf8")) as DeckJson, version: null };
+    const text = readFileSync(p, "utf8");
+    return { slug, data: JSON.parse(text) as DeckJson, version: contentVersion(text) };
+  }
+  private currentVersion(slug: string): string | null {
+    try {
+      return contentVersion(readFileSync(this.file(slug), "utf8"));
+    } catch {
+      return null;
+    }
   }
   async has(slug: string) { return existsSync(this.file(slug)); }
   async slugs() {
@@ -88,14 +111,45 @@ export class FileStore implements DeckStore {
     }
     return out;
   }
-  /** Atomic replace: a reader (or a concurrent save from the agent/UI) never sees a half-written file. */
-  async put(slug: string, data: DeckFile, opts: { expected?: string | null; from?: string } = {}) {
+  /**
+   * Atomic replace: a reader never sees a half-written file. The version check and the write run with no await in
+   * between, so saves within one process (the web server's concurrent requests, the agent) can't interleave; across
+   * processes the window is a few microseconds.
+   */
+  async put(slug: string, data: DeckFile, opts: PutOptions = {}) {
+    const from = opts.from && opts.from !== slug ? opts.from : null;
+    const expected = opts.expected ?? null;
+    if (!opts.overwrite && expected !== null && this.currentVersion(from ?? slug) !== expected) {
+      throw new DeckConflict(`Deck '${from ?? slug}' changed elsewhere since it was loaded (another site, the CLI or the agent); reload it and try again`);
+    }
     mkdirSync(this.dir, { recursive: true });
+    const text = JSON.stringify(data, null, 2) + "\n";
     const tmp = join(this.dir, `.${slug}.json.${process.pid}.${Math.random().toString(36).slice(2)}.tmp`);
-    writeFileSync(tmp, JSON.stringify(data, null, 2) + "\n");
-    renameSync(tmp, this.file(slug));
-    if (opts.from && opts.from !== slug) unlinkSync(this.file(opts.from)); // the new file is written first: nothing is lost if this fails
-    return null;
+    writeFileSync(tmp, text);
+    try {
+      if (opts.overwrite || (expected !== null && !from)) renameSync(tmp, this.file(slug));
+      else this.createFrom(tmp, slug); // new deck or rename: the slug must be free
+    } finally {
+      try { unlinkSync(tmp); } catch { /* renamed away */ }
+    }
+    if (from) {
+      try { unlinkSync(this.file(from)); } catch { /* already gone */ } // the new file is written first: nothing is lost if this fails
+    }
+    return contentVersion(text);
+  }
+  /** Put `tmp` at `slug` only if no deck is there: a hard link fails atomically when the target exists. */
+  private createFrom(tmp: string, slug: string) {
+    const target = this.file(slug);
+    try {
+      linkSync(tmp, target);
+    } catch (e) {
+      const code = (e as NodeJS.ErrnoException).code;
+      if (code === "EEXIST") throw new DeckConflict(`Deck '${slug}' already exists (it was just created elsewhere); pick another name or reload`);
+      if (code !== "EPERM" && code !== "ENOTSUP" && code !== "ENOSYS" && code !== "EXDEV") throw e;
+      // a file system without hard links: check, then replace
+      if (existsSync(target)) throw new DeckConflict(`Deck '${slug}' already exists (it was just created elsewhere); pick another name or reload`);
+      renameSync(tmp, target);
+    }
   }
   async delete(slug: string) {
     try {
@@ -181,7 +235,7 @@ export async function copyStore(from: DeckStore, to: DeckStore, opts: { overwrit
       skipped.push(d.slug);
       continue;
     }
-    await to.put(d.slug, d.data as DeckFile, { expected: null });
+    await to.put(d.slug, d.data as DeckFile, { overwrite: true });
     copied.push(d.slug);
     const cover = d.data.cover;
     if (cover && "upload" in cover && safeCoverName(cover.upload)) {

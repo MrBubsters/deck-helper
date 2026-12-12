@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { beforeEach, describe, test } from "node:test";
-import { Deck, DeckNotFound, FileStore, copyStore, diffBoards, splitTags } from "../src/index.ts";
+import { Deck, DeckConflict, DeckNotFound, FileStore, copyStore, diffBoards, redactUrl, splitTags } from "../src/index.ts";
 import * as moxfield from "../src/moxfield.ts";
 import { FIXTURES, isolate } from "./helpers.ts";
 
@@ -101,13 +101,48 @@ describe("store", () => {
     const from = new FileStore(decks);
     await from.putCover("python-written-ab12cd34.png", new Uint8Array([0x89, 0x50, 0x4e, 0x47]), "image/png");
     const raw = JSON.parse(readFileSync(where, "utf8"));
-    await from.put("python-written", { ...raw, cover: { upload: "python-written-ab12cd34.png" } });
+    await from.put("python-written", { ...raw, cover: { upload: "python-written-ab12cd34.png" } }, { overwrite: true });
     const to = new FileStore(join(decks, "..", "copy"));
     const r = await copyStore(from, to);
     assert.deepEqual([r.copied, r.covers], [["python-written"], 1]);
     assert.deepEqual(await to.getCover("python-written-ab12cd34.png"), new Uint8Array([0x89, 0x50, 0x4e, 0x47]));
     assert.deepEqual((await copyStore(from, to)).skipped, ["python-written"]); // already there
     assert.equal(await from.getCover("../python-written.json"), null); // cover names never leave the covers dir
+  });
+
+  test("the file store versions decks: stale saves, slug collisions and lost renames are conflicts", async () => {
+    const { decks } = isolate();
+    const s = new FileStore(decks);
+    const v1 = await s.put("ver", { ...new Deck({ name: "Ver" }).toJSON() });
+    assert.equal((await s.get("ver"))!.version, v1);
+    await assert.rejects(s.put("ver", new Deck({ name: "Ver", notes: "other" }).toJSON()), DeckConflict); // create-only
+    const v2 = await s.put("ver", { ...new Deck({ name: "Ver" }).toJSON(), notes: "A" }, { expected: v1 });
+    await assert.rejects(s.put("ver", { ...new Deck({ name: "Ver" }).toJSON(), notes: "B" }, { expected: v1 }), DeckConflict);
+    assert.equal((await s.get("ver"))!.data.notes, "A");
+    await s.put("taken", new Deck({ name: "Taken" }).toJSON());
+    await assert.rejects(s.put("taken", new Deck({ name: "Taken" }).toJSON(), { expected: v2, from: "ver" }), DeckConflict);
+    assert.equal(await s.has("ver"), true);
+    const moved = await s.put("ver-2", new Deck({ name: "Ver 2" }).toJSON(), { expected: v2, from: "ver" });
+    assert.deepEqual([await s.has("ver"), (await s.get("ver-2"))!.version], [false, moved]);
+    await assert.rejects(s.put("ver", new Deck({ name: "Ver" }).toJSON(), { expected: v2 }), DeckConflict); // deleted elsewhere
+    await s.put("taken", new Deck({ name: "Forced" }).toJSON(), { overwrite: true });
+    assert.equal((await s.get("taken"))!.data.name, "Forced");
+    assert.deepEqual(await s.slugs(), ["taken", "ver-2"]); // no temp files left behind
+  });
+
+  test("two concurrent edits of one deck: the second save is refused, not lost", async () => {
+    await new Deck({ name: "Race" }).save();
+    const [a, b] = await Promise.all([Deck.load("race"), Deck.load("race")]);
+    a.add(["Sol Ring"]);
+    b.add(["Mountain"]);
+    await a.save();
+    await assert.rejects(b.save(), DeckConflict);
+    assert.deepEqual((await Deck.load("race")).boards.mainboard, { "Sol Ring": 1 });
+  });
+
+  test("redactUrl removes passwords from the userinfo and the query string", () => {
+    assert.equal(redactUrl("postgres://u:secret@db:5432/x"), "postgres://u@db:5432/x");
+    assert.equal(redactUrl("postgres://u@db/x?password=secret&sslmode=require&sslpassword=k"), "postgres://u@db/x?sslmode=require");
   });
 });
 

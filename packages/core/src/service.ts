@@ -75,11 +75,13 @@ export const autocomplete = (partial: string) => scryfall.autocomplete(partial);
  * commanders' art and color identity; other formats use their most-played nonland card's art and the main deck's colors.
  */
 export async function listDecks() {
-  const decks = await Promise.all((await Deck.listAll()).map(async (d) => {
+  // One read of the store: loading each deck again could fail if another site renamed or deleted it meanwhile.
+  const decks = (await (await deckStore()).all()).map((stored) => {
+    const d = Deck.summary(stored);
     const rules = formatRules(d.format);
-    const mainboard = rules.commander ? {} : ((await Deck.load(d.slug)).boards.mainboard ?? {});
+    const mainboard = rules.commander ? {} : (stored.data.boards?.mainboard ?? {});
     return { d, rules, mainboard };
-  }));
+  });
   const wanted = new Set(decks.flatMap(({ d, mainboard }) => [...d.commanders, ...Object.keys(mainboard), ...(d.cover && "card" in d.cover ? [d.cover.card] : [])]));
   let found: Record<string, scryfall.CardSummary> = {};
   try {
@@ -179,7 +181,7 @@ export async function createDeck(name: string, opts: { format?: string; commande
   }
   d.notes = opts.notes ?? "";
   d.log("create", [], "all", opts.notes ?? "");
-  const path = await d.save();
+  const path = await d.save({ overwrite: opts.force });
   return { slug: d.slug, path, commanders: d.commanders, cards: d.count() };
 }
 
@@ -201,7 +203,7 @@ export async function importText(text: string, name: string, opts: { format?: st
     moxfield.markSynced(d);
   } else if (url) d.sources.url = url;
   d.log("import", [], "all", `imported from ${url || "text"}`);
-  await d.save();
+  await d.save({ overwrite: opts.force });
   return { slug: d.slug, commanders: d.commanders, cards: d.count() };
 }
 
@@ -219,7 +221,7 @@ export async function importUrl(url: string, opts: { name?: string; slug?: strin
     if (opts.name) d.name = opts.name;
   } else throw new BadRequest("Only archidekt.com and moxfield.com URLs are supported; paste text for other sites.");
   await claimSlug(d, opts);
-  await d.save();
+  await d.save({ overwrite: opts.force });
   return { slug: d.slug, name: d.name, commanders: d.commanders, cards: d.count(), sources: d.sources };
 }
 

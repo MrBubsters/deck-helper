@@ -65,7 +65,10 @@ describe("PostgresStore", () => {
       assert.notEqual(v2, v1);
       await assert.rejects(s.put("ver", deck("Ver", { notes: "site B" }), { expected: v1 }), DeckConflict);
       assert.equal((await s.get("ver"))!.data.notes, "site A"); // B's write changed nothing
-      await s.put("ver", deck("Ver", { notes: "forced" })); // expected: null overwrites (re-import with force)
+      // no expected version creates: refused when the slug is taken (two sites creating the same deck)
+      await assert.rejects(s.put("ver", deck("Ver", { notes: "other site" })), DeckConflict);
+      assert.equal((await s.get("ver"))!.data.notes, "site A");
+      await s.put("ver", deck("Ver", { notes: "forced" }), { overwrite: true }); // re-import with force
       const cur = (await s.get("ver"))!;
       assert.equal(cur.data.notes, "forced");
 
