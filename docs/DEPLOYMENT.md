@@ -17,7 +17,7 @@ Each layer works on its own, so one mistake doesn't expose everything.
 | Layer | What it does |
 |---|---|
 | **Invite-only login** (`apps/web/server/accounts.ts`, `auth.ts`) | Every page and API call needs a session, except the login pages. Only emails you add with `dh-web users add` can log in; there is no sign-up. Someone types their email and gets an 8-digit code (stored hashed, valid 10 minutes, 3 tries). An address that isn't allowlisted gets the same pages and the same limits, but no email is sent, so nothing tells anyone who has access. Sessions are [better-auth](https://www.better-auth.com)'s signed `__Host-` cookies (`HttpOnly`, `Secure`, `SameSite=Strict`, no `Domain`, so a sibling subdomain can't set or replace them), checked against the database on every request, valid 14 days. Removing someone ends their sessions at once. |
-| **Guessing and flooding limits** | Per client address (an IPv6 /64 counts as one): 10 code requests or checks per 15 minutes. Per email: 3 codes per 15 minutes and 10 per day; 10 wrong codes per day, after which that email can't log in for up to 24 hours and the log shows a `SECURITY:` line. A successful login clears that email's wrong-code count. Everyone together: 200 wrong codes per hour, and 80 login emails per day (`DECKHELPER_MAIL_DAILY_LIMIT`, under Resend's free 100). At 100 million possible codes and 10 guesses a day, guessing a code is hopeless (about 1 in 270,000 per year). Failed codes are logged with the address. The limits are kept in memory, so a restart clears them. |
+| **Guessing and flooding limits** | Per client address (an IPv6 /64 counts as one): 10 code requests or checks per 15 minutes. Per email: 3 codes per 15 minutes and 10 per day; 10 wrong codes per day, after which the addresses that sent wrong codes for that email are paused for it for up to 24 hours and the log shows a `SECURITY:` line. A successful login clears that email's wrong-code count. Everyone together: 50 wrong codes per hour (`DECKHELPER_LOGIN_WRONG_CODES_PER_HOUR`), after which the addresses that sent wrong codes are paused for up to an hour, and 80 login emails per day (`DECKHELPER_MAIL_DAILY_LIMIT`, under Resend's free 100). The wrong-code pauses never hold back an address that sent no wrong code, so a stranger who knows a member's email can't lock the member out. Guessing stays hopeless: an email gets at most 10 codes a day with 3 tries each, and past its 10th wrong code each guess needs a new address. Even an attacker with endless addresses gets at most 30 guesses a day at 100 million possible codes (about 1 in 9,000 per member per year); one address gets 10 a day (about 1 in 27,000 per year). 50 wrong codes an hour suits an alpha with a few members; raise it as the member count grows. Failed codes are logged with the address. The limits are kept in memory, so a restart clears them. |
 | **Host check** | The server answers only to its public host name (and loopback names and IP addresses); any other `Host` gets a 421. This stops DNS rebinding, where a website points its own name at the server's address. |
 | **Safe card text filter** | The recommendation `text` filter is plain words with `a\|b` and `a.*b`, matched in linear time; it is never run as a regular expression, so no request can tie up the server with a slow pattern. |
 | **Each user sees only their own decks** | Every request runs against the signed-in user's decks only; every database query is limited to their account. Deck code that runs outside a signed-in request fails instead of falling back to some default. A test drives every API route and every agent tool as one user against another user's deck. Agent chats belong to the user who opened them, and server paths are shown to admins only. |
@@ -164,6 +164,7 @@ DECKHELPER_USER_AGENT=deck-helper/0.3 (personal deckbuilding tool)
 # Optional:
 # DECKHELPER_MODEL=claude-sonnet-5-5     the agent's default model (everyone can pick any of the three)
 # DECKHELPER_SESSION_DAYS=14
+# DECKHELPER_LOGIN_WRONG_CODES_PER_HOUR=50   wrong codes from everyone together before guessers are paused; raise with more members
 ```
 
 Check: `sudo ls -l /etc/deck-helper/` shows `-rw------- root root`.
@@ -321,10 +322,13 @@ the backup to `/var/lib/deck-helper/deck-helper.db`, `sudo chown deckhelper:deck
   isn't verified in Resend, `DECKHELPER_MAIL_FROM` uses a different domain than the verified one, the server's own cap of
   80 emails a day was reached (a `SECURITY: 80 login emails` line), or the free plan's 100 emails a day ran out. Codes
   also land in spam if the DNS records are missing. People who are already logged in keep working meanwhile.
-- **"Too many tries" or "too many wrong codes":** wait it out: at most 15 minutes for one address, up to an hour if
-  someone is sending wrong codes from many addresses, and up to 24 hours for an email that got 10 wrong codes in a day.
-  That last one logs a `SECURITY: 10 wrong codes for ...` line with the address: someone may be guessing that person's
-  codes. Browsers that are already logged in keep working meanwhile. Restarting the service clears all the counters.
+- **"Too many tries" or "too many wrong codes":** these only reach an address that has been trying a lot or sending
+  wrong codes; anyone else logs in as usual. Wait it out: at most 15 minutes for too many tries, up to an hour once
+  wrong codes from everyone together pass `DECKHELPER_LOGIN_WRONG_CODES_PER_HOUR` (a `SECURITY: wrong login codes from
+  everyone together` line), and up to 24 hours for an email that got 10 wrong codes in a day (a `SECURITY: 10 wrong
+  codes for ...` line with the address: someone may be guessing that person's codes). If members trip the hourly
+  limit through honest typos, raise it. Browsers that are already logged in keep working meanwhile. Restarting the
+  service clears all the counters.
 - **A 421 "doesn't answer to that host name":** the request's host isn't `DECKHELPER_PUBLIC_URL`'s. Check that the
   proxy passes the original `Host` (Caddy does by default; nginx needs `proxy_set_header Host $host`) and that the
   public URL is the address people type.

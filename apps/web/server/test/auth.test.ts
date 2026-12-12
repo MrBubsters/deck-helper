@@ -6,7 +6,7 @@ import { after, before, describe, mock, test } from "node:test";
 import { FileDeckStore, setDefaultStore } from "@deck-helper/core";
 import { CODE_LENGTH } from "../accounts.ts";
 import { MAX_BODY_BYTES, createApp, hostAllowed } from "../app.ts";
-import { EMAIL_LIMITS, LoginLimiter, WRONG_CODES_OVERALL, limitKey, safeNextPath } from "../auth.ts";
+import { DEFAULT_WRONG_CODES_PER_HOUR, EMAIL_LIMITS, LoginLimiter, limitKey, safeNextPath } from "../auth.ts";
 import { withDailyLimit } from "../mail.ts";
 import { SESSION_COOKIE, askCode, form, formHeaders, hostedApp, localRequest, logIn, noClaude, request, sendCode, sessionCookie } from "./hosted.ts";
 
@@ -185,7 +185,7 @@ describe("hosted app: login", () => {
     }
   });
 
-  test("10 wrong codes in a day pause logins for that email, known or not, and say so in the log", async () => {
+  test("10 wrong codes in a day pause that email for the clients that sent them, known or not, and say so in the log", async () => {
     let now = Date.parse("2026-12-10T12:00:00Z");
     const hosted = await hostedApp({ trustProxy: true, now: () => now });
     const from = (i: number) => ({ "x-forwarded-for": `198.51.100.${i}` }); // a different client each time
@@ -195,13 +195,35 @@ describe("hosted app: login", () => {
           assert.equal((await sendCode(hosted.app, email, ZEROS, from(i))).status, 401);
           now += 60_000;
         }
-        assert.equal((await askCode(hosted.app, email, from(50))).status, 429, `no new code for ${email}`);
-        assert.equal((await sendCode(hosted.app, email, ZEROS, from(51))).status, 429);
+        for (const i of [0, 9]) {
+          assert.equal((await askCode(hosted.app, email, from(i))).status, 429, `no new code for ${email} from a guessing client`);
+          assert.equal((await sendCode(hosted.app, email, ZEROS, from(i))).status, 429);
+        }
       }
     });
     assert.ok(errors.some((line) => /SECURITY: 10 wrong codes for "bob@example.com"/.test(line)), errors.join("\n"));
     now += 24 * 3600_000;
-    await logIn(hosted, "bob@example.com", from(60)); // a day later it works again
+    await logIn(hosted, "bob@example.com", from(0)); // a day later it works again, even from a guessing client
+  });
+
+  test("wrong codes from strangers can't lock a member out: their own client still logs in", async () => {
+    const hosted = await hostedApp({ trustProxy: true });
+    await quietly(async () => {
+      for (let i = 0; i < EMAIL_LIMITS.wrongCodesPerDay.perClient + 5; i++)
+        await sendCode(hosted.app, "bob@example.com", ZEROS, { "x-forwarded-for": `198.51.100.${i}` });
+    });
+    await logIn(hosted, "bob@example.com", { "x-forwarded-for": "203.0.113.7" });
+  });
+
+  test("past an email's pause, a guesser gets at most one wrong code per new client", async () => {
+    const hosted = await hostedApp({ trustProxy: true });
+    await quietly(async () => {
+      for (let i = 0; i < EMAIL_LIMITS.wrongCodesPerDay.perClient; i++)
+        await sendCode(hosted.app, "bob@example.com", ZEROS, { "x-forwarded-for": "198.51.100.1" });
+      const fresh = { "x-forwarded-for": "198.51.100.2" };
+      assert.equal((await sendCode(hosted.app, "bob@example.com", ZEROS, fresh)).status, 401);
+      assert.equal((await sendCode(hosted.app, "bob@example.com", ZEROS, fresh)).status, 429);
+    });
   });
 
   test("a successful login forgives that email's earlier wrong codes", async () => {
@@ -228,16 +250,29 @@ describe("hosted app: login", () => {
     assert.ok(!codes.has("bob@example.com"));
   });
 
-  test("200 wrong codes in an hour, from anyone, pause code checks; asking for codes still works", async () => {
+  test(`${DEFAULT_WRONG_CODES_PER_HOUR} wrong codes in an hour pause code checks for the clients that sent them, and only them`, async () => {
     const hosted = await hostedApp({ trustProxy: true });
-    await quietly(async () => {
-      // 20 clients x 10 tries, each guessing a different email: no per-client or per-email limit is hit
-      for (let i = 0; i < WRONG_CODES_OVERALL.perClient; i++)
-        assert.equal((await sendCode(hosted.app, `guess${i}@example.com`, ZEROS, { "x-forwarded-for": `198.51.100.${Math.floor(i / 10)}` })).status, 401);
-      const blocked = await sendCode(hosted.app, "bob@example.com", ZEROS, { "x-forwarded-for": "203.0.113.1" });
+    const errors = await quietly(async () => {
+      // 9 tries per client, each guessing a different email: no per-client or per-email limit is hit
+      const guesser = (i: number) => ({ "x-forwarded-for": `198.51.100.${Math.floor(i / 9)}` });
+      for (let i = 0; i < DEFAULT_WRONG_CODES_PER_HOUR; i++)
+        assert.equal((await sendCode(hosted.app, `guess${i}@example.com`, ZEROS, guesser(i))).status, 401);
+      const blocked = await sendCode(hosted.app, "bob@example.com", ZEROS, { "x-forwarded-for": "198.51.100.0" });
       assert.equal(blocked.status, 429);
-      assert.match(await blocked.text(), /from everyone/);
-      assert.equal((await askCode(hosted.app, "bob@example.com", { "x-forwarded-for": "203.0.113.2" })).status, 200);
+      assert.match(await blocked.text(), /Too many wrong codes lately/);
+      // a client that sent no wrong code isn't held back
+      await logIn(hosted, "bob@example.com", { "x-forwarded-for": "203.0.113.2" });
+    });
+    assert.ok(errors.some((line) => /SECURITY: wrong login codes from everyone together/.test(line)), errors.join("\n"));
+  });
+
+  test("the everyone-together limit can be raised for more members", async () => {
+    const hosted = await hostedApp({ trustProxy: true, wrongCodesPerHour: DEFAULT_WRONG_CODES_PER_HOUR * 2 });
+    await quietly(async () => {
+      for (let i = 0; i < DEFAULT_WRONG_CODES_PER_HOUR + 1; i++)
+        await sendCode(hosted.app, `guess${i}@example.com`, ZEROS, { "x-forwarded-for": `198.51.100.${Math.floor(i / 10)}` });
+      // one more wrong code from a client that already sent some is still checked (401), not paused (429)
+      assert.equal((await sendCode(hosted.app, "bob@example.com", ZEROS, { "x-forwarded-for": "198.51.100.5" })).status, 401);
     });
   });
 

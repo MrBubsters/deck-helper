@@ -8,8 +8,13 @@
  *
  * Every request after the gate runs inside the signed-in user's deck store (withStore), so deck code can only see
  * that user's decks. Requests for a code and code checks are limited per client (an IPv6 /64 counts as one client),
- * per email address (codes asked for, and wrong codes, per 15 minutes and per day), and wrong codes overall. With
- * 100 million possible codes and 10 wrong codes per email per day, guessing a member's code is hopeless.
+ * per email address (codes asked for, and wrong codes, per 15 minutes and per day), and wrong codes overall.
+ *
+ * The wrong-code pauses (per email, and everyone together) hold back only the clients that sent wrong codes. A
+ * client with no recent wrong code still logs in, so a stranger who knows a member's email can't lock the member out
+ * by sending wrong codes for it. Guessing stays bounded: each email gets at most 10 codes a day with 3 tries each,
+ * and an email's own pause kicks in after 10 wrong codes, so a guesser needs a fresh client for each further try.
+ * With 100 million possible codes, guessing a member's code is hopeless.
  *
  * Every state-changing request, with or without auth, must come from the app's own origin (isSameOriginRequest).
  * That stops other websites from editing decks through the user's browser.
@@ -46,14 +51,23 @@ export const EMAIL_LIMITS = {
   codes: { perClient: 3, perClientWindowMs: 15 * MINUTE, ...NO_OVERALL },
   /** ...and 10 per day, so nobody can flood a member's inbox or use up the email quota through one address */
   codesPerDay: { perClient: 10, perClientWindowMs: DAY, ...NO_OVERALL },
-  /** wrong codes: 10 per day, then that email can't log in until the oldest leaves the window (logged loudly) */
+  /**
+   * wrong codes: 10 per day (logged loudly), then that email is paused until the oldest leaves the window, for
+   * every client that sent a wrong code for it that day. Other clients, such as the member at home, aren't paused.
+   */
   wrongCodesPerDay: { perClient: 10, perClientWindowMs: DAY, ...NO_OVERALL },
 };
 /**
- * Wrong codes from everyone together: 200 per hour. Only failures count, so someone flooding the code form with
- * requests can't lock others out, and successful logins never use it up.
+ * Wrong codes from everyone together, per hour. Past it, code checks pause for every client that sent a wrong code
+ * in the last hour; clients without one aren't held back, so a flood of wrong codes can't lock members out. Only
+ * failures count, and successful logins never use it up. The default suits an alpha with a few members; raise it
+ * with DECKHELPER_LOGIN_WRONG_CODES_PER_HOUR (main.ts) as the member count grows.
  */
-export const WRONG_CODES_OVERALL = { perClient: 200, perClientWindowMs: 60 * MINUTE, ...NO_OVERALL };
+export const DEFAULT_WRONG_CODES_PER_HOUR = 50;
+const HOUR = 60 * MINUTE;
+const overallWrongCodes = (perHour: number): LoginLimits => ({ perClient: perHour, perClientWindowMs: HOUR, ...NO_OVERALL });
+/** One wrong code in the window marks a client (or a client and email) as one a pause applies to. */
+const failedWithin = (windowMs: number): LoginLimits => ({ perClient: 1, perClientWindowMs: windowMs, ...NO_OVERALL });
 
 export class LoginLimiter {
   private readonly byClient = new Map<string, number[]>();
@@ -258,6 +272,8 @@ export interface AuthOptions {
   /** Take the client address from X-Forwarded-For (only when the server is reachable through the proxy alone). */
   trustProxy?: boolean;
   limits?: LoginLimits;
+  /** Wrong codes from everyone together per hour before clients that sent them are paused (DEFAULT_WRONG_CODES_PER_HOUR). */
+  wrongCodesPerHour?: number;
   now?: () => number;
 }
 
@@ -277,8 +293,17 @@ export function installAuth(app: Hono<any>, options: AuthOptions): void {
   const codesPerEmail = new LoginLimiter(EMAIL_LIMITS.codes, now);
   const codesPerEmailPerDay = new LoginLimiter(EMAIL_LIMITS.codesPerDay, now);
   const wrongCodesPerEmail = new LoginLimiter(EMAIL_LIMITS.wrongCodesPerDay, now);
-  const wrongCodesOverall = new LoginLimiter(WRONG_CODES_OVERALL, now);
+  const wrongCodesOverall = new LoginLimiter(overallWrongCodes(options.wrongCodesPerHour ?? DEFAULT_WRONG_CODES_PER_HOUR), now);
+  /** Clients that sent a wrong code for an email today (key: client and email): an email's pause applies to them. */
+  const failedForEmail = new LoginLimiter(failedWithin(DAY), now);
+  /** Clients that sent a wrong code in the last hour: the everyone-together pause applies to them. */
+  const failedLately = new LoginLimiter(failedWithin(HOUR), now);
   const EVERYONE = "everyone";
+  const clientEmail = (client: string, email: string) => `${client} ${email}`;
+  let warnedOverall = false;
+  /** Seconds this client waits for this email's pause: 0 when the email isn't paused, or the client sent it no wrong code. */
+  const emailPause = (client: string, email: string) =>
+    failedForEmail.retryAfter(clientEmail(client, email)) ? wrongCodesPerEmail.retryAfter(email) : 0;
   const hoursOrMinutes = (seconds: number) => (seconds > 3600 ? plural(Math.ceil(seconds / 3600), "hour") : minutes(seconds));
   const pausedForEmail = (wait: number) => `Too many wrong codes for this address today. Try again in ${hoursOrMinutes(wait)}.`;
   const noStore = { "Cache-Control": "no-store" };
@@ -325,10 +350,10 @@ export function installAuth(app: Hono<any>, options: AuthOptions): void {
   // Step 1: ask for a code. The answer is the same whether or not the email is allowlisted.
   app.post("/login", smallBody, async (c) => {
     const { next, email } = await readForm(c);
-    const { wait } = limited(c);
+    const { client, wait } = limited(c);
     if (wait) return c.html(emailPage(next, `Too many tries. Wait ${minutes(wait)} and try again.`, email), 429, { ...noStore, "Retry-After": String(wait) });
     if (!email) return c.html(emailPage(next, "Type your email address."), 400, noStore);
-    const lockedWait = wrongCodesPerEmail.retryAfter(email);
+    const lockedWait = emailPause(client, email);
     if (lockedWait) return c.html(emailPage(next, pausedForEmail(lockedWait), email), 429, { ...noStore, "Retry-After": String(lockedWait) });
     const emailWait = Math.max(codesPerEmail.retryAfter(email), codesPerEmailPerDay.retryAfter(email));
     if (emailWait)
@@ -346,26 +371,35 @@ export function installAuth(app: Hono<any>, options: AuthOptions): void {
     const { next, email, code } = await readForm(c);
     const { client, wait } = limited(c);
     if (wait) return c.html(codePage(next, email, `Too many tries. Wait ${minutes(wait)} and try again.`), 429, { ...noStore, "Retry-After": String(wait) });
-    const lockedWait = wrongCodesPerEmail.retryAfter(email);
+    const lockedWait = emailPause(client, email);
     if (lockedWait) return c.html(emailPage(next, pausedForEmail(lockedWait), email), 429, { ...noStore, "Retry-After": String(lockedWait) });
-    const busyWait = wrongCodesOverall.retryAfter(EVERYONE);
+    const busyWait = failedLately.retryAfter(client) ? wrongCodesOverall.retryAfter(EVERYONE) : 0;
     if (busyWait)
-      return c.html(codePage(next, email, `Too many wrong codes from everyone lately. Wait ${minutes(busyWait)} and try again.`), 429, { ...noStore, "Retry-After": String(busyWait) });
+      return c.html(codePage(next, email, `Too many wrong codes lately. Wait ${minutes(busyWait)} and try again.`), 429, { ...noStore, "Retry-After": String(busyWait) });
     const result = await accounts.signIn(email, code.replace(/\s/g, ""));
     if (!result.ok) {
       const from = JSON.stringify(clientAddress(c, !!options.trustProxy));
       console.warn(`deck-helper: failed login code for ${JSON.stringify(email)} from ${from}`);
       wrongCodesOverall.recordAttempt(EVERYONE);
+      failedLately.recordAttempt(client);
+      if (wrongCodesOverall.retryAfter(EVERYONE)) {
+        if (!warnedOverall)
+          console.error(`deck-helper: SECURITY: wrong login codes from everyone together reached the hourly limit (DECKHELPER_LOGIN_WRONG_CODES_PER_HOUR); clients that sent one are paused. Someone may be guessing, or the limit is too low for the member count.`);
+        warnedOverall = true;
+      } else warnedOverall = false;
       if (email) {
         wrongCodesPerEmail.recordAttempt(email);
+        failedForEmail.recordAttempt(clientEmail(client, email));
         if (wrongCodesPerEmail.retryAfter(email))
-          console.error(`deck-helper: SECURITY: ${EMAIL_LIMITS.wrongCodesPerDay.perClient} wrong codes for ${JSON.stringify(email)} in a day (last from ${from}); logins for it are paused for up to 24 hours. Someone may be guessing.`);
+          console.error(`deck-helper: SECURITY: ${EMAIL_LIMITS.wrongCodesPerDay.perClient} wrong codes for ${JSON.stringify(email)} in a day (last from ${from}); clients that sent them are paused for that address for up to 24 hours. Someone may be guessing.`);
       }
       // one message for every failure (wrong, expired, used up, unknown email), so it tells nothing about the email
       return c.html(codePage(next, email, "That code is wrong or has expired."), 401, noStore);
     }
     clients.recordSuccess(client, 2); // the code request and this check
     wrongCodesPerEmail.recordSuccess(email, Number.POSITIVE_INFINITY); // a typo or two earlier today doesn't count against them
+    failedForEmail.recordSuccess(clientEmail(client, email));
+    failedLately.recordSuccess(client);
     appendCookies(c, result.setCookies);
     return c.redirect(next, 303);
   });

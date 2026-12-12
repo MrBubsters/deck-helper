@@ -26,7 +26,7 @@ import { openAccounts } from "./accounts.ts";
 import { ADMIN_COMMANDS, ADMIN_USAGE, runAdmin } from "./admin.ts";
 import { Agent } from "./agent.ts";
 import { DIST, createApp } from "./app.ts";
-import type { AuthOptions } from "./auth.ts";
+import { DEFAULT_WRONG_CODES_PER_HOUR, type AuthOptions } from "./auth.ts";
 import { DEFAULT_DAILY_EMAILS, consoleSender, resendSender, withDailyLimit, type CodeSender } from "./mail.ts";
 import { migrateUsageTable, recordUsage } from "./usage.ts";
 
@@ -46,6 +46,8 @@ hosted mode (accounts) is on when DECKHELPER_DATABASE is set; it also needs
   RESEND_API_KEY and DECKHELPER_MAIL_FROM   to email login codes (or DECKHELPER_MAIL=console, local testing only)
   DECKHELPER_SESSION_DAYS  how long a login lasts (default 14)
   DECKHELPER_MAIL_DAILY_LIMIT  most login emails per 24 hours, everyone together (default ${DEFAULT_DAILY_EMAILS})
+  DECKHELPER_LOGIN_WRONG_CODES_PER_HOUR  wrong login codes per hour, everyone together, before the clients that
+                           sent them are paused (default ${DEFAULT_WRONG_CODES_PER_HOUR}; raise it as the member count grows)
 
 ${ADMIN_USAGE}`;
 
@@ -116,6 +118,10 @@ async function loadHosted(): Promise<{ auth: AuthOptions; agent: Agent; database
   const days = env("DECKHELPER_SESSION_DAYS");
   const sessionDays = days ? Number(days) : 14;
   if (!(sessionDays >= 1 && sessionDays <= 365)) fail("DECKHELPER_SESSION_DAYS must be a number of days from 1 to 365");
+  const wrongCodes = env("DECKHELPER_LOGIN_WRONG_CODES_PER_HOUR");
+  const wrongCodesPerHour = wrongCodes ? Number(wrongCodes) : DEFAULT_WRONG_CODES_PER_HOUR;
+  if (!(Number.isInteger(wrongCodesPerHour) && wrongCodesPerHour >= 1))
+    fail("DECKHELPER_LOGIN_WRONG_CODES_PER_HOUR must be a whole number of wrong codes, 1 or more");
   const baseURL = publicUrl();
   const deliverCode = mailer();
 
@@ -129,7 +135,7 @@ async function loadHosted(): Promise<{ auth: AuthOptions; agent: Agent; database
   return {
     baseURL,
     database: resolve(database),
-    auth: { accounts, storeFor: (user) => new SqliteDeckStore(db, user.id), trustProxy: values["trust-proxy"] },
+    auth: { accounts, storeFor: (user) => new SqliteDeckStore(db, user.id), trustProxy: values["trust-proxy"], wrongCodesPerHour },
     agent: new Agent(undefined, { onUsage: (owner, entry) => recordUsage(db, owner, entry) }),
   };
 }
