@@ -40,7 +40,7 @@ a login works on every site that shares it.
 ## 1. Set up the database server
 
 Any PostgreSQL 13 or newer works. Only the deck-helper machines should be able to reach it on port 5432, so put
-it on a private network or a VPN such as Tailscale or WireGuard, never on a public address.
+it on a private network or a private VPN, never on a public address.
 
 With Docker on the database server, **edit two lines before you start it**: the password, and the address in
 `ports`. `10.0.0.5` below stands for the database server's own address on the private network; replace it with

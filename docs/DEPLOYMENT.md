@@ -384,5 +384,5 @@ It can't protect against:
   any process's memory, including the keys. Run your other apps as their own unprivileged users too. The spend limit,
   key expiration and optional IP allowlist (step 1) cap the damage.
 - **A compromised laptop, browser or email account.** For a second factor, put an identity-aware proxy in front of the
-  site, such as Cloudflare Access (with Cloudflare Tunnel, so the server needs no open ports at all) or Tailscale (private
-  access only). The app's own login stays on behind either.
+  site, such as Cloudflare Access (with Cloudflare Tunnel, so the server needs no open ports at all). The app's own
+  login stays on behind it.

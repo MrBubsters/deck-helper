@@ -38,8 +38,8 @@ server has, at your expense.
 That is fine on a home network where you trust every device. It follows that:
 
 - **Use it only on a network you trust.** Not on shared, office, dorm or guest Wi-Fi.
-- **Never forward port 8787 on your router and never expose it to the internet.** For access away from home, use a
-  private VPN (see [Away from home](#away-from-home)).
+- **Never forward port 8787 on your router and never expose it to the internet** (see
+  [Away from home](#away-from-home)).
 - **Everyone shares one set of decks.** There are no separate users.
 - **Check whether the AI features are on before you open the port.** They can be on even if you never put
   `ANTHROPIC_API_KEY` in deck-helper's settings: the server uses any Anthropic credentials its process can find,
@@ -304,29 +304,14 @@ are in the database and `decks_dir` is not where they live: use the command abov
 
 ## Away from home
 
-Don't open the port to the internet. To reach your home deck-helper from elsewhere, put your devices and the
-server on a private VPN such as [Tailscale](https://tailscale.com) or [WireGuard](https://www.wireguard.com), and
-open the server by its VPN address (`http://100.x.y.z:8787` with Tailscale). If you open it by a VPN name instead
-of the address, add that name with `--allowed-host`.
+Don't open the port to the internet: never forward port 8787 on your router. This guide covers your home network
+only.
 
-**A VPN is only as private as its member list.** deck-helper still has no login there, so every device that the
-VPN lets reach this server can edit the decks and spend on its Anthropic credentials. Before you rely on it:
-
-- Check who and what is on the VPN. A Tailscale network can include other people's accounts and devices shared
-  into it; a WireGuard setup can have peers you have forgotten. Remove what you don't trust.
-- If the VPN has access rules (Tailscale's access controls), allow port 8787 on this server only from your own
-  devices.
-- In the server's firewall, allow the trusted devices one by one, not the whole VPN. With `ufw`, one rule per
-  device, using that device's VPN address in place of `100.64.0.2`:
-
-  ```bash
-  sudo ufw allow in on tailscale0 from 100.64.0.2 to any port 8787 proto tcp
-  ```
-
-  For WireGuard, use the name of your WireGuard interface (often `wg0`) in place of `tailscale0`.
-
-The firewall rule from step 4 covers your home network's range only. If the page doesn't load over the VPN while
-that firewall is on, a rule like the one above for that device is what is missing.
+If you already run a private VPN into your home network and reach deck-helper through it, remember that
+deck-helper has no login there either. Every device the VPN lets reach this server can edit the decks and spend
+on its Anthropic credentials, so the VPN must admit only devices you trust. The firewall rule from step 4 covers
+your home network's range only; a device arriving from another range needs a rule of its own, for that device's
+address. If you open deck-helper by a VPN name instead of an address, add that name with `--allowed-host`.
 
 ## Turning it off
 
@@ -343,8 +328,7 @@ Then remove the firewall rules you added. Repeat each `ufw allow ...` command yo
 
 ```bash
 sudo ufw delete allow from 192.168.1.0/24 to any port 8787 proto tcp
-sudo ufw delete allow in on tailscale0 from 100.64.0.2 to any port 8787 proto tcp   # each VPN rule you added
-sudo ufw status                                                        # no rule for port 8787 should be left
+sudo ufw status                                          # no rule for port 8787 should be left
 ```
 
 If you delete by number instead (`sudo ufw status numbered`, then `sudo ufw delete <number>`), look the numbers
