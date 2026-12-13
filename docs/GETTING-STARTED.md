@@ -113,7 +113,7 @@ the web app after changing them.
 
 | Setting | What it does | Default |
 |---|---|---|
-| `ANTHROPIC_API_KEY` | Turns on the agent panel and photo reading (step 4). | not set: those two features are off |
+| `ANTHROPIC_API_KEY` | Turns on the agent panel and photo reading (step 4). | not set: those two features are off, unless other Anthropic credentials are found (step 4) |
 | `DECKHELPER_MODEL` | The Claude model the agent starts with. The panel can switch for each message. | `claude-sonnet-5-5` |
 | `DECKHELPER_EFFORT` | How hard the agent thinks: `low`, `medium`, `high`, `xhigh` or `max`. Higher costs more. | `medium` |
 | `DECKHELPER_DECKS_DIR` | Folder that holds your decks. | `~/.local/share/deck-helper/decks` |
@@ -148,6 +148,12 @@ is used. Everything else in deck-helper is free and works without it.
 
 Open a deck and press **Agent**. If the panel says "The agent isn't configured yet", the key was not found: check
 the file's location with `./dh paths` (it lists the settings files it read under `env_files`) and restart.
+
+The settings file is not the only place deck-helper looks. It uses any Anthropic credentials available to the
+program: an `ANTHROPIC_API_KEY` or `ANTHROPIC_AUTH_TOKEN` variable in the shell you start it from, or a profile
+saved by `ant auth login`. So these features can be on without step 2, billed to those credentials. To see
+whether they are on, look at the Agent panel, or run `curl -s http://127.0.0.1:8787/api/config` while the app is
+running and read `"agent":{"available": ...}`.
 
 The agent uses Claude Sonnet 5.5 unless you choose otherwise. The menu in the panel switches between Haiku 5.5
 (fastest and cheapest), Sonnet 5.5 and Opus 5.5 (strongest) for your next message. The key stays on your computer:
@@ -252,11 +258,16 @@ Then restart the web app. Your decks and settings are outside the code folder an
 ## Backing up and moving your decks
 
 ```bash
-./dh store export ~/deck-backup-$(date +%F)
+./dh store export ~/deck-backup-$(date +%F-%H%M%S)
 ```
 
-This writes every deck, and every uploaded cover image, into a new folder of deck files. It works wherever your
-decks are kept, and the folder it makes is a complete backup.
+This writes every deck, and every uploaded cover image, into a new folder of deck files, named with the date and
+time. It works wherever your decks are kept.
+
+**Always export into a folder that doesn't exist yet**, as the command above does. A deck that is already in the
+destination folder is skipped, not updated, and the command still reports success, so exporting into an old
+backup folder leaves the old copies in place. Check the output: `skipped` and `failed` must both be empty (`[]`)
+for the backup to be complete.
 
 Unless you have set `DECKHELPER_DATABASE_URL`, your decks are already plain files: one JSON file per deck in the
 decks folder (normally `~/.local/share/deck-helper/decks`), with cover images in its `covers` subfolder. Then

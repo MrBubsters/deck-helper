@@ -143,9 +143,13 @@ There is no downgrade: to go back, restore the dump from step 1.
 
 ```bash
 pg_dump -Fc deckhelper > deckhelper-$(date +%F).dump   # everything: decks, covers, accounts, sessions, usage
-./dh store export ~/deck-backup-$(date +%F)            # one owner's decks + covers as deck files (DECKHELPER_OWNER)
-dh-web export-decks you@example.com ~/deck-backup      # the same, by account, from the server's admin commands
+./dh store export ~/deck-backup-$(date +%F-%H%M%S)     # one owner's decks + covers as deck files (DECKHELPER_OWNER)
+dh-web export-decks you@example.com ~/deck-backup-$(date +%F-%H%M%S)   # the same, by account, from the server's admin commands
 ```
+
+Both export commands skip a deck that is already in the destination folder and still finish successfully, so
+export into a folder that doesn't exist yet (as above), or pass `--overwrite`. The export is complete when nothing
+is reported as skipped ("already there") or failed.
 
 Restore a dump with `pg_restore --clean -d deckhelper deckhelper-<date>.dump`. A dump holds everyone's decks and
 login sessions: keep it private (mode 0600, never in a shared folder).

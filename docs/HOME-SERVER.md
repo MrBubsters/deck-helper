@@ -23,7 +23,8 @@ already works at `http://127.0.0.1:8787`.
 ## Read this first: there is no login
 
 In this setup deck-helper has **no accounts and no password**. Anyone who can reach the computer on port 8787 can
-see, edit and delete every deck, and can use the agent on your Anthropic API key if you have set one.
+see, edit and delete every deck, and can use the agent and the photo reader on whatever Anthropic credentials the
+server has, at your expense.
 
 That is fine on a home network where you trust every device. It follows that:
 
@@ -31,8 +32,19 @@ That is fine on a home network where you trust every device. It follows that:
 - **Never forward port 8787 on your router and never expose it to the internet.** For access away from home, use a
   private VPN (see [Away from home](#away-from-home)).
 - **Everyone shares one set of decks.** There are no separate users.
-- **If you set an API key, set a monthly spend limit** for it in the [Claude Console](https://platform.claude.com),
-  because everyone on the network can spend on it.
+- **Check whether the AI features are on before you open the port.** They can be on even if you never put
+  `ANTHROPIC_API_KEY` in deck-helper's settings: the server uses any Anthropic credentials its process can find,
+  which includes an `ANTHROPIC_API_KEY` or `ANTHROPIC_AUTH_TOKEN` variable in the environment it is started from
+  and a saved `ant auth login` profile of the user it runs as. With deck-helper running, ask it:
+
+  ```bash
+  curl -s http://127.0.0.1:8787/api/config
+  ```
+
+  `"agent":{"available":false, ...}` means nobody can spend anything. `"available":true` means everyone on the
+  network can.
+- **If they are on, set a monthly spend limit** for those credentials in the
+  [Claude Console](https://platform.claude.com), because everyone on the network can spend on them.
 
 deck-helper enforces the first point as far as it can: it refuses to listen beyond the computer it runs on unless
 you add `--no-auth`, which is you confirming the network is trusted.
@@ -201,11 +213,15 @@ sudo systemctl restart deck-helper
 On the server, in the `deck-helper` folder, as the user the service runs as:
 
 ```bash
-./dh store export ~/deck-backup-$(date +%F)
+./dh store export ~/deck-backup-$(date +%F-%H%M%S)
 ```
 
-This writes every deck and uploaded cover image into a new folder of deck files. Copy that folder off the server
-from time to time. It works wherever the decks are kept.
+This writes every deck and uploaded cover image into a new folder of deck files, named with the date and time.
+Copy that folder off the server from time to time. It works wherever the decks are kept.
+
+**Always export into a folder that doesn't exist yet**, as the command above does. A deck that is already in the
+destination folder is skipped, not updated, and the command still reports success. Check the output: `skipped`
+and `failed` must both be empty (`[]`) for the backup to be complete.
 
 If `./dh paths` shows `"deck_store": "files"` (the default), the decks are also plain files in the folder it
 prints as `decks_dir`, and copying that folder is an equally complete backup. If it shows `"postgres"`, the decks
