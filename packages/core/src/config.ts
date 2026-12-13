@@ -7,6 +7,7 @@
  *   cache   $DECKHELPER_CACHE_DIR   default $XDG_CACHE_HOME/deck-helper        (~/.cache/deck-helper)
  *   config  $DECKHELPER_CONFIG_DIR  default $XDG_CONFIG_HOME/deck-helper       (~/.config/deck-helper)
  *   store   $DECKHELPER_DATABASE_URL  postgres://... keeps decks in PostgreSQL instead of the decks dir (store.ts)
+ *   owner   $DECKHELPER_OWNER         whose decks (an account's email) once the database has accounts
  *
  * .env files are read from the repo root (when running from a checkout) and from the config dir;
  * variables already set in the environment win. Values are read on every access so tests (and a
@@ -52,6 +53,11 @@ export const config = {
   get decksDir() { return env("DECKHELPER_DECKS_DIR") ?? join(xdg("XDG_DATA_HOME", ".local/share"), "deck-helper", "decks"); },
   /** Keep decks in PostgreSQL instead of decksDir (store.ts), e.g. one database shared by a prod and a dev site. */
   get databaseUrl() { return env("DECKHELPER_DATABASE_URL"); },
+  /**
+   * Whose decks the CLI, the MCP server and a local dh-web use in a database that has accounts (an account's email).
+   * The hosted web app ignores it: there each signed-in user works on their own decks.
+   */
+  get owner() { return env("DECKHELPER_OWNER"); },
   get cacheDir() { return env("DECKHELPER_CACHE_DIR") ?? join(xdg("XDG_CACHE_HOME", ".cache"), "deck-helper"); },
   get configDir() { return configDir(); },
   /** Identify ourselves honestly; Scryfall requires a User-Agent and Accept header. */
@@ -91,6 +97,7 @@ export function paths() {
     /** Where decks are kept: "files" (decks_dir) or "postgres" (database, password removed). */
     deck_store: db ? "postgres" : "files",
     database: db ? redactUrl(db) : null,
+    owner: db ? (config.owner ?? null) : null,
     decks_dir: config.decksDir,
     cache_dir: config.cacheDir,
     config_dir: config.configDir,

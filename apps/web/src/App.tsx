@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api } from "./api";
+import { api, watchAccount } from "./api";
 import type { DeckSummary } from "./types";
 import DeckView from "./components/DeckView";
 import NewDeckDialog from "./components/NewDeckDialog";
@@ -118,6 +118,10 @@ function Shell() {
     api.listDecks().then(setDecks).catch((e) => toast.error(String(e.message)));
   }, [toast]);
   useEffect(reload, [reload]);
+  // the signed-in account on a hosted server; null when running locally without accounts
+  const [account, setAccount] = useState<string | null>(null);
+  useEffect(() => { api.session().then((s) => setAccount(s.auth ? (s.user?.email ?? "") : null)).catch(() => {}); }, []);
+  useEffect(watchAccount, []); // a tab shown again after someone else logged in on this browser reloads as them
   useEffect(() => { setShowNew(false); setNavOpen(false); }, [slug]); // navigating closes the dialog and the phone menu
 
   return (
@@ -161,8 +165,14 @@ function Shell() {
           ))}
         </nav>
         <div className="sidebar-foot">
-          Card data from Scryfall · synergy from EDHREC. Decks live on this computer; Moxfield and Archidekt are import
-          sources and publish targets.
+          Card data from Scryfall · synergy from EDHREC. Decks live {account === null ? "on this computer" : "on this server, in your account"};
+          Moxfield and Archidekt are import sources and publish targets.
+          {account !== null && (
+            <form method="post" action="/logout" className="logout-form">
+              {account && <span className="account" title={account}>{account}</span>}
+              <button type="submit" className="btn small">Log out</button>
+            </form>
+          )}
         </div>
       </aside>
       <main className="main">

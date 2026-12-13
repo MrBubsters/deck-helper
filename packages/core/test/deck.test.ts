@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { beforeEach, describe, test } from "node:test";
+import { afterEach, beforeEach, describe, test } from "node:test";
 import { Deck, DeckConflict, DeckNotFound, FileStore, copyStore, diffBoards, redactUrl, splitTags } from "../src/index.ts";
 import * as moxfield from "../src/moxfield.ts";
 import { FIXTURES, isolate } from "./helpers.ts";
@@ -22,7 +22,13 @@ MAYBEBOARD
 1 Goblin Lackey
 `;
 
-beforeEach(() => isolate());
+beforeEach(() => {
+  isolate();
+  Deck.filePaths = true; // these tests load fixtures by path, as the dh CLI may
+});
+afterEach(() => {
+  Deck.filePaths = false;
+});
 
 describe("text import/export", () => {
   test("parses sections, quantities, set codes and foil markers", () => {

@@ -12,6 +12,7 @@
 
 import Anthropic from "@anthropic-ai/sdk";
 import { BadRequest, NotFound, TOOLS, TOOLS_BY_NAME, callTool, config, scryfall, service, type CardSummary } from "@deck-helper/core";
+import type { UsageEntry } from "./usage.ts";
 
 export interface AgentModel {
   id: string;
@@ -36,7 +37,11 @@ export function models(): AgentModel[] {
 
 const MAX_RESULT_CHARS = 40_000;
 const MAX_TOOL_ROUNDS = 25;
-const MAX_SESSIONS = 50;
+const MAX_SESSIONS = 200;
+/** Each user's oldest chats go first, so one user's new chats never push out another user's. */
+const MAX_SESSIONS_PER_OWNER = 10;
+/** The owner of every chat when the server runs without accounts (one local user). */
+export const LOCAL_OWNER = "local";
 
 export const SYSTEM = `You are the deck-helper agent, working inside a Commander (EDH) deck editor the user has open in
 their browser. You have the same tools an agent gets through deck-helper's MCP server.
@@ -143,9 +148,38 @@ type Msg = Anthropic.Beta.Messages.BetaMessageParam;
 
 interface Session {
   id: string;
+  /** The user who opened the chat; nobody else can read or continue it. */
+  owner: string;
   deck: string | null;
   messages: Msg[];
   busy: boolean;
+}
+
+export const BUDGET_USED_UP =
+  "The shared agent budget for this month is used up, so Claude can't answer until it resets. Deck editing still works.";
+
+/**
+ * True when Anthropic refused a request because a spend limit was reached
+ * (https://platform.claude.com/docs/en/api/rate-limits): a workspace or organization limit you set is a 400
+ * invalid_request_error "You have reached your specified ... API usage limits"; the tier's monthly cap is a 429
+ * with error_code enforced_spend_limit_reached; an empty prepaid balance says "Your credit balance is too low".
+ */
+export function isBudgetError(e: unknown): boolean {
+  if (!(e instanceof Anthropic.APIError)) return false;
+  const body = e.error as { error?: { type?: string; message?: string; details?: { error_code?: string } } } | undefined;
+  const message = body?.error?.message ?? e.message ?? "";
+  if (e.status === 429 && body?.error?.details?.error_code === "enforced_spend_limit_reached") return true;
+  if (e.status === 400 && /you have reached your specified (workspace )?API usage limits/i.test(message)) return true;
+  return /credit balance is too low/i.test(message);
+}
+
+/** What the user sees when a Claude API call fails, or null for errors that aren't from the API. */
+export function apiErrorMessage(e: unknown): string | null {
+  if (isBudgetError(e)) return BUDGET_USED_UP;
+  if (e instanceof Anthropic.RateLimitError) return "The agent is busy right now (rate limited). Try again in a minute.";
+  if (e instanceof Anthropic.APIConnectionError) return "Could not reach the Claude API (network).";
+  if (e instanceof Anthropic.APIError) return `API error ${e.status ?? ""}: ${e.message}`;
+  return null;
 }
 
 /** Tool definitions for the Claude API, straight from the shared registry. */
@@ -158,10 +192,27 @@ export class Agent {
   private status_: AgentStatus | undefined;
 
   private readonly makeClient: () => Anthropic;
+  private readonly onUsage: (owner: string, entry: UsageEntry) => void;
 
-  /** `makeClient` is injectable for tests. */
-  constructor(makeClient: () => Anthropic = () => new Anthropic()) {
+  /** `makeClient` is injectable for tests. `onUsage` hears about every API call's token counts (usage.ts). */
+  constructor(makeClient: () => Anthropic = () => new Anthropic(), options: { onUsage?: (owner: string, entry: UsageEntry) => void } = {}) {
     this.makeClient = makeClient;
+    this.onUsage = options.onUsage ?? (() => {});
+  }
+
+  private record(owner: string, kind: UsageEntry["kind"], message: Anthropic.Beta.Messages.BetaMessage): void {
+    try {
+      this.onUsage(owner, {
+        kind,
+        model: message.model,
+        input: message.usage.input_tokens,
+        output: message.usage.output_tokens,
+        cache_read: message.usage.cache_read_input_tokens ?? 0,
+        cache_write: message.usage.cache_creation_input_tokens ?? 0,
+      });
+    } catch (error) {
+      console.error(`deck-helper: couldn't record agent usage: ${(error as Error).message}`);
+    }
   }
 
   private api(): Anthropic {
@@ -187,17 +238,29 @@ export class Agent {
     return this.status_;
   }
 
-  newSession(deck: string | null): Session {
-    const s: Session = { id: crypto.randomUUID().replaceAll("-", "").slice(0, 12), deck, messages: [], busy: false };
+  newSession(deck: string | null, owner: string = LOCAL_OWNER): Session {
+    const s: Session = { id: crypto.randomUUID().replaceAll("-", ""), owner, deck, messages: [], busy: false };
+    const mine = [...this.sessions.values()].filter((other) => other.owner === owner && !other.busy);
+    for (const old of mine.slice(0, Math.max(0, mine.length - MAX_SESSIONS_PER_OWNER + 1))) this.sessions.delete(old.id);
     this.sessions.set(s.id, s);
-    while (this.sessions.size > MAX_SESSIONS) this.sessions.delete(this.sessions.keys().next().value!);
+    for (const old of this.sessions.values()) {
+      if (this.sessions.size <= MAX_SESSIONS) break;
+      if (!old.busy) this.sessions.delete(old.id);
+    }
     return s;
   }
 
-  get(id: string): Session {
+  /** A chat, only for the user who opened it: someone else's chat id is "not found", like a made-up one. */
+  get(id: string, owner: string = LOCAL_OWNER): Session {
     const s = this.sessions.get(id);
-    if (!s) throw new NotFound(`No agent session ${id}`);
+    if (!s || s.owner !== owner) throw new NotFound(`No agent session ${id}`);
     return s;
+  }
+
+  /** True while this user has a chat turn running (one at a time per user, across all their chats). */
+  isRunning(owner: string): boolean {
+    for (const s of this.sessions.values()) if (s.owner === owner && s.busy) return true;
+    return false;
   }
 
   private async system(s: Session): Promise<Anthropic.Beta.Messages.BetaTextBlockParam[]> {
@@ -228,7 +291,7 @@ export class Agent {
    * Read the cards in one photo: Claude lists the names it sees (structured output), then every name is
    * checked against Scryfall so only real cards come back.
    */
-  async scan(image: { media_type: ScanMediaType; data: string }, model?: string | null): Promise<ScanResult> {
+  async scan(image: { media_type: ScanMediaType; data: string }, model?: string | null, owner: string = LOCAL_OWNER): Promise<ScanResult> {
     const params = Agent.modelParams(model || defaultModel());
     let final: Anthropic.Beta.Messages.BetaMessage;
     try {
@@ -246,11 +309,11 @@ export class Agent {
         }],
       }).finalMessage();
     } catch (e) {
-      if (e instanceof Anthropic.RateLimitError) throw new ScanError(`Rate limited by the API (${e.message}). Try again shortly.`);
-      if (e instanceof Anthropic.APIConnectionError) throw new ScanError("Could not reach the Claude API (network).");
-      if (e instanceof Anthropic.APIError) throw new ScanError(`API error ${e.status ?? ""}: ${e.message}`);
-      throw e;
+      const message = apiErrorMessage(e);
+      if (message === null) throw e;
+      throw new ScanError(message);
     }
+    this.record(owner, "scan", final);
     if (final.stop_reason === "refusal") throw new ScanError("The model declined to read this photo.");
     if (final.stop_reason === "max_tokens") throw new ScanError("The answer was cut off (too many cards in one photo?). Try fewer cards per photo.");
     const text = final.content.filter((b): b is Anthropic.Beta.Messages.BetaTextBlock => b.type === "text").map((b) => b.text).join("");
@@ -286,9 +349,9 @@ export class Agent {
   }
 
   /** Run one user turn: yields events until Claude is done (or an error stops it). */
-  async *chat(sessionId: string, text: string, model?: string | null): AsyncGenerator<AgentEvent> {
-    const s = this.get(sessionId);
-    if (s.busy) {
+  async *chat(sessionId: string, text: string, model?: string | null, owner: string = LOCAL_OWNER): AsyncGenerator<AgentEvent> {
+    const s = this.get(sessionId, owner);
+    if (this.isRunning(owner)) {
       yield { type: "error", message: "The agent is still working on the previous message." };
       return;
     }
@@ -328,12 +391,12 @@ export class Agent {
           final = await stream.finalMessage();
         } catch (e) {
           if (round === 0) s.messages.pop(); // nothing happened this turn; let the user retry cleanly
-          if (e instanceof Anthropic.RateLimitError) yield { type: "error", message: `Rate limited by the API (${e.message}). Try again shortly.` };
-          else if (e instanceof Anthropic.APIConnectionError) yield { type: "error", message: "Could not reach the Claude API (network)." };
-          else if (e instanceof Anthropic.APIError) yield { type: "error", message: `API error ${e.status ?? ""}: ${e.message}` };
-          else throw e;
+          const message = apiErrorMessage(e);
+          if (message === null) throw e;
+          yield { type: "error", message };
           return;
         }
+        this.record(owner, "chat", final);
         usage.input += final.usage.input_tokens;
         usage.output += final.usage.output_tokens;
         usage.cache_read += final.usage.cache_read_input_tokens ?? 0;

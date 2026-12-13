@@ -27,8 +27,11 @@ under `/api` **and** the built UI from `apps/web/dist`. There is no separate bac
 
 ```bash
 npm run web                               # API + built UI on http://127.0.0.1:8787 (needs `npm run build` first)
-npm run web -- --no-browser --port 9000   # options: --host, --port, --no-browser
+npm run web -- --no-browser --port 9000   # options: --host, --port, --no-browser (all: npm run web -- --help)
 ```
+
+To host it on a server you and invited friends can reach from anywhere, each with their own decks and an emailed
+login code, see [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
 
 ### Development (hot reload): two terminals
 
@@ -74,6 +77,8 @@ Decks: `~/.local/share/deck-helper/decks`, cache: `~/.cache/deck-helper`, config
 (XDG variables respected). Override with `DECKHELPER_DECKS_DIR` / `DECKHELPER_CACHE_DIR`; `./dh paths` prints them.
 To share decks between several sites (e.g. prod and dev), keep them in PostgreSQL instead: set
 `DECKHELPER_DATABASE_URL` and run `./dh store migrate` once. See [docs/DATABASE.md](docs/DATABASE.md).
+The same database can hold invite-only accounts for a hosted site ([docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)); then
+the CLI and MCP server also need `DECKHELPER_OWNER=<your account's email>`.
 `.env` is read from the repo root and from `~/.config/deck-helper/.env`.
 
 ### In-app agent

@@ -44,7 +44,8 @@ dh recommend --deck <slug> [filters]    # candidates for an existing deck (exclu
 dh recommend --commander "Name" [--commander "Partner"] --theme <slug> ...
 dh recommend --colors WB --theme lifegain --query 'o:"gain life"'   # no commander yet
    filters: --role ramp|draw|removal|wipe|tutor|counterspell|protection|recursion|tokens|sac_outlet
-            --type Creature   --text '<regex>'   --max-usd 5   --no-game-changers
+            --type Creature   --text 'dies|sacrifice'   --max-usd 5   --no-game-changers
+            (--text: words, 'a|b' either, 'a.*b' a then b; no other regex syntax)
             --new (EDHREC hot/new cards)   --since 2026-01-01   --no-lands   --limit N
             --brief (readable) | --no-text (JSON without oracle text)
 
@@ -134,9 +135,20 @@ TypeScript npm workspace; Node runs the `.ts` files directly.
   in-app agent both publish exactly these tools.
 - `packages/core/src/`: `scryfall.ts` (cards, images, prices; cached), `edhrec.ts`, `spellbook.ts` (combos,
   bracket estimate), `archidekt.ts` (read-only import), `moxfield.ts` (text publish plan), `deck.ts` (deck files,
-  text import/export, blocks, history, diff), `store.ts` (deck store: files or PostgreSQL via
-  `packages/store-postgres`, versioned saves), `analysis.ts` (roles, curve, legality), `recommend.ts` (pool + scoring)
+  text import/export, blocks, history, diff), `analysis.ts` (roles, curve, legality), `recommend.ts` (pool + scoring)
+- **Deck storage:** `store.ts` (the async, versioned `DeckStore` interface, `FileStore`, and which store applies:
+  `deckStore()`, the per-request `withStore`, `setDefaultStore`) and `packages/store-postgres` (`PostgresStore`: one
+  owner's decks in PostgreSQL; '' = decks with no owner). Deck code must go through `deckStore()`, never the file
+  system directly: on a hosted server there is no default store, so code outside a signed-in request fails instead of
+  reaching another user's decks. Only the `dh` CLI may load a deck by `.json` path (`Deck.filePaths`).
 - `packages/cli/` (`dh`), `packages/mcp/` (`dh-mcp`), `apps/web/` (React UI in `src/`, Hono server + agent in `server/`)
+- **Hosted mode** (`apps/web/server/`, on when `DECKHELPER_AUTH_SECRET` is set; accounts, sessions, usage and decks
+  all in the `DECKHELPER_DATABASE_URL` PostgreSQL database): `accounts.ts` (better-auth, invite-only
+  email codes), `auth.ts` (login pages, limits, the gate that runs each request in the user's store), `mail.ts`
+  (Resend), `usage.ts` (agent spend per user), `admin.ts` (`dh-web users|usage|import-decks|export-decks`).
+  Once the database has accounts, `dh`, `dh-mcp` and a no-login `dh-web` need `DECKHELPER_OWNER=<email>`.
+  A new API route or agent tool is covered by `server/test/isolation.test.ts` automatically; keep it passing.
+  Design: `docs/design/multi-user.md`; operations: `docs/DEPLOYMENT.md`.
 - Tests sit next to each package (`node --test`). Run everything with `npm test`; types with `npm run typecheck`.
 
 ## Changing this repository

@@ -8,6 +8,7 @@ import { Deck, TOOLS, analysis } from "@deck-helper/core";
 import { Agent, apiTools, type AgentEvent } from "../agent.ts";
 import { createApp } from "../app.ts";
 import { ROLES, ROLE_TARGETS } from "../../src/types.ts";
+import { serialQueue } from "../../src/serialQueue.ts";
 
 // ---------- fakes ----------
 
@@ -181,6 +182,50 @@ describe("photo scan", () => {
     const res = await app.request("/api/scan", json("POST", { image: png }));
     assert.equal(res.status, 502);
     assert.equal((await j(res)).error, "scan_failed");
+  });
+
+  test("a batch of photos sent through the client's queue is read in full, past a failed photo", async () => {
+    const ok = (name: string) => [{ type: "text", text: JSON.stringify({ cards: [{ name, qty: 1, certain: true }], unreadable: 0 }) }];
+    const turns = [ok("Sol Ring"), [{ type: "text", text: "not json" }], ok("Skullclamp")];
+    const send = (app: ReturnType<typeof createApp>) => async (image: string) => app.request("/api/scan", json("POST", { image }));
+
+    // the server still reads one photo per user at a time: three at once without the queue get 429s
+    const raw = send(createApp(new Agent(() => fakeClaude(turns).client)));
+    const rawStatuses = (await Promise.all([raw(png), raw(png), raw(png)])).map((r) => r.status);
+    assert.ok(rawStatuses.includes(429), `expected a 429 without the queue, got ${rawStatuses}`);
+
+    const queued = serialQueue(send(createApp(new Agent(() => fakeClaude(turns).client))));
+    const results = await Promise.all([queued(png), queued(png), queued(png)]);
+    assert.deepEqual(results.map((r) => r.status), [200, 502, 200]);
+    assert.deepEqual((await j(results[0])).cards.map((c: any) => c.name), ["Sol Ring"]);
+    assert.deepEqual((await j(results[2])).cards.map((c: any) => c.name), ["Skullclamp"]);
+  });
+
+  test("locally, a cover can link an http image (an image server on the LAN)", async () => {
+    const app = createApp(new Agent(() => fakeClaude([]).client));
+    await app.request("/api/decks", json("POST", { name: "Lan Cover", force: true }));
+    const res = await app.request("/api/decks/lan-cover/cover", json("PUT", { url: "http://nas.lan/krenko.png" }));
+    assert.equal(res.status, 200, await res.clone().text());
+    assert.deepEqual((await j(res)).cover, { url: "http://nas.lan/krenko.png" });
+  });
+
+  test("serialQueue: one call at a time, in order; a failure fails only its own call", async () => {
+    let running = 0;
+    let most = 0;
+    const order: number[] = [];
+    const q = serialQueue(async (n: number) => {
+      running++;
+      most = Math.max(most, running);
+      await new Promise((r) => setTimeout(r, 3 - n));
+      order.push(n);
+      running--;
+      if (n === 1) throw new Error("bad photo");
+      return n;
+    });
+    const settled = await Promise.allSettled([q(0), q(1), q(2)]);
+    assert.deepEqual(settled.map((s) => s.status), ["fulfilled", "rejected", "fulfilled"]);
+    assert.deepEqual(order, [0, 1, 2]);
+    assert.equal(most, 1);
   });
 
   test("compare endpoint", async () => {

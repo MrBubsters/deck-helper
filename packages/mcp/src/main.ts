@@ -12,6 +12,7 @@ import { createServer as createHttpServer } from "node:http";
 import { parseArgs } from "node:util";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
+import { DeckStoreUnavailable, deckStore } from "@deck-helper/core";
 import { createServer } from "./server.ts";
 
 const { values } = parseArgs({
@@ -26,6 +27,16 @@ const { values } = parseArgs({
 if (values.help) {
   console.log("usage: dh-mcp [--http] [--host 127.0.0.1] [--port 8765]");
   process.exit(0);
+}
+
+// Open the deck store before serving: a database that has accounts needs DECKHELPER_OWNER, and an MCP client should
+// see the server fail to start with the reason, not a healthy server whose deck tools all fail.
+try {
+  await deckStore();
+} catch (e) {
+  if (!(e instanceof DeckStoreUnavailable)) throw e;
+  console.error(`dh-mcp: ${e.message}`);
+  process.exit(1);
 }
 
 if (!values.http) {

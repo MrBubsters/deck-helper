@@ -7,9 +7,12 @@ same setting.
 
 ```
    prod site (dh-web) ─┐
-   dev site  (dh-web) ─┼──>  PostgreSQL on its own server  (decks, deck_covers)
+   dev site  (dh-web) ─┼──>  PostgreSQL on its own server  (decks, covers, and with accounts: users, sessions, usage)
    dh / dh-mcp        ─┘
 ```
+
+The hosted web app (accounts with emailed login codes, see [DEPLOYMENT.md](DEPLOYMENT.md)) keeps its accounts,
+sessions and agent usage in the same database, so a login works on every site that shares it.
 
 **Both sites write to the same decks:** an edit on dev changes the deck on prod too. Use a separate database (and
 `dh store export` / `dh store migrate` to copy decks between them) if you want dev to be a sandbox.
@@ -72,7 +75,7 @@ DECKHELPER_DATABASE_URL=postgres://deckhelper:change-me@db.example.lan:5432/deck
 ```
 
 Add `?sslmode=require` when the connection crosses a network you don't trust. Then run `npm install` (it installs the
-`postgres` driver) and check the connection:
+`pg` driver) and check the connection:
 
 ```bash
 ./dh store info      # {"kind": "postgres", "location": "postgres://deckhelper@db.example.lan:5432/deckhelper", "decks": 0, ...}
@@ -91,21 +94,70 @@ On the machine that has the deck files (run it once):
 
 The deck files are only read, never changed, and stay where they are. Keep them as a backup until you're happy.
 
+## Accounts and owners
+
+Every deck belongs to an owner: an account of the hosted web app, or no one. Decks moved in before any account
+existed (step 3) have no owner. Once the database has accounts:
+
+- Give the unowned decks to your account (once, after `dh-web users add you@example.com --admin`):
+
+  ```bash
+  dh-web users claim-decks you@example.com    # a deck whose name you already use stays unowned, nothing is overwritten
+  ```
+
+- The CLI, the MCP server and a no-login `dh-web` must say whose decks to use. Without it, the MCP server and
+  `dh-web` refuse to start, and the CLI refuses each deck command (it opens the store per command). One that was
+  already running when the first account was added refuses its deck calls from then on, until it is restarted with:
+
+  ```bash
+  DECKHELPER_OWNER=you@example.com           # in .env next to DECKHELPER_DATABASE_URL
+  ```
+
+`dh-web users list` shows how many decks each account has, and how many have no owner.
+
+## Upgrading to accounts
+
+The first deck-helper that kept decks here (before accounts) read every deck in the database, whoever's it is. The
+upgrade to accounts moves the decks into new tables and leaves the old table names as views that raise an error.
+So once one site has upgraded, a site still running the old version stops working ("this deck database has accounts
+now: update deck-helper on this site") instead of showing or deleting everyone's decks. Upgrade every site together:
+
+1. `pg_dump` the database (see Backups below).
+2. Stop every site and client that uses the database: each `dh-web`, MCP server, and anything that runs `./dh`.
+3. Update the code on each of them (`git pull`, `npm install`).
+4. Start one site (or run `./dh store info`): it upgrades the tables in a single transaction.
+5. Add your account and claim the decks (above), set `DECKHELPER_OWNER` where needed, then start the rest.
+
+There is no downgrade: to go back, restore the dump from step 1.
+
 ## Backups and going back to files
 
 ```bash
-./dh store export ~/deck-backup-$(date +%F)     # every deck + cover as deck files (same format as before)
-pg_dump -Fc deckhelper > deckhelper.dump          # or a regular Postgres dump on the database server
+pg_dump -Fc deckhelper > deckhelper-$(date +%F).dump   # everything: decks, covers, accounts, sessions, usage
+./dh store export ~/deck-backup-$(date +%F)            # one owner's decks + covers as deck files (DECKHELPER_OWNER)
+dh-web export-decks you@example.com ~/deck-backup      # the same, by account, from the server's admin commands
 ```
+
+Restore a dump with `pg_restore --clean -d deckhelper deckhelper-<date>.dump`. A dump holds everyone's decks and
+login sessions: keep it private (mode 0600, never in a shared folder).
 
 To stop using the database, export to the decks dir, then remove `DECKHELPER_DATABASE_URL`.
 
 ## Tables
 
+deck-helper creates and upgrades its tables when it connects (a version per part is kept in `deck_helper_meta`). A
+database made by an older deck-helper is upgraded in place; one made by a newer deck-helper is refused, so update every
+site together.
+
 | Table | Columns |
 |---|---|
-| `decks` | `slug` (primary key), `data` (`json`: the deck file exactly as written), `version`, `updated_at` |
-| `deck_covers` | `name` (primary key), `type` (image MIME type), `bytes`, `created_at` |
+| `owned_decks` | `owner_id` + `slug` (primary key), `data` (`json`: the deck file exactly as written), `version`, `updated_at` |
+| `owned_deck_covers` | `owner_id` + `name` (primary key), `type` (image MIME type), `bytes`, `created_at` |
+| `decks`, `deck_covers` | views that raise an error: the first release's names, kept so its sites can't touch the decks (see "Upgrading to accounts") |
+| `deck_helper_meta` | `key`, `value`: schema versions |
+| `agent_usage` | hosted mode: one row per agent API call (user, tokens, estimated cost) |
+| `login_limits` | hosted mode: recent login tries and login emails (bucket, key such as an email or client address, time), so every site counts the login limits together; older than a day is deleted |
+| `user`, `session`, `account`, `verification` | hosted mode: accounts and logins (better-auth) |
 
-`data` is `json` rather than `jsonb` so the deck keeps its key order and `dh store export` writes the same bytes the
-file store would.
+`owner_id` is the account's id, or `''` for no owner. `data` is `json` rather than `jsonb` so the deck keeps its key
+order and `dh store export` writes the same bytes the file store would.

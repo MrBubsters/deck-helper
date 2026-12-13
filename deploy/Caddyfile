@@ -1,0 +1,22 @@
+# Caddy site for deck-helper: automatic HTTPS (Let's Encrypt) in front of the app on 127.0.0.1:8787.
+# Replace deck.example.com with your domain. See docs/DEPLOYMENT.md.
+#
+# If Caddy already serves your other apps, paste this block into the existing /etc/caddy/Caddyfile.
+
+deck.example.com {
+	# 12 MB covers the largest upload (an 8 MB cover image); the app also enforces its own limits.
+	request_body {
+		max_size 12MB
+	}
+
+	# The app sets HSTS, CSP and the other security headers itself.
+	header -Server
+
+	reverse_proxy 127.0.0.1:8787 {
+		# Replace X-Forwarded-For with the address Caddy itself sees, so a client can't forge it. The app
+		# (started with --trust-proxy) uses it to limit failed logins per client.
+		header_up X-Forwarded-For {remote_host}
+		# Stream the in-app agent's replies (server-sent events) as they arrive.
+		flush_interval -1
+	}
+}

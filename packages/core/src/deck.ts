@@ -45,7 +45,7 @@ export interface HistoryEntry {
 /**
  * The deck's cover art (thumbnail + header banner). Default (null): the commander's art, or for decks without a
  * commander the most-played nonland card. `card` picks a card's art; `url` links an image; `upload` names an image
- * in the deck store (<decksDir>/covers/ or the database's deck_covers table).
+ * in the deck store (<decksDir>/covers/ or the database's owned_deck_covers table).
  */
 export type Cover = { card: string } | { url: string } | { upload: string };
 
@@ -244,9 +244,15 @@ export class Deck {
     return (await deckStore()).has(this.slug);
   }
 
-  /** Load by slug, by unique partial slug, or (outside the store) by path to a .json file. */
+  /**
+   * Loading by a path to any .json file (`dh deck show ./x.json`). Off unless a front end turns it on: the dh CLI
+   * does, the web and MCP servers don't, so a request like /api/decks/%2Fsome%2Ffile.json can't read files.
+   */
+  static filePaths = false;
+
+  /** Load by slug, by unique partial slug, or (when Deck.filePaths is on) by path to a .json file outside the store. */
   static async load(ref: string): Promise<Deck> {
-    if (extname(ref) === ".json" && existsSync(ref)) {
+    if (Deck.filePaths && extname(ref) === ".json" && existsSync(ref)) {
       const d = JSON.parse(readFileSync(ref, "utf8")) as DeckJson;
       return new Deck({ ...d, slug: basename(ref, ".json") });
     }
@@ -258,7 +264,8 @@ export class Deck {
       if (matches.length > 1) throw new DeckNotFound(`'${ref}' is ambiguous: ${matches.join(", ")}`);
       if (matches.length === 1) stored = await store.get(matches[0]);
     }
-    if (!stored) throw new DeckNotFound(`No deck '${ref}' in ${store.location}`);
+    // a database's address isn't shown: on a hosted site this message reaches users
+    if (!stored) throw new DeckNotFound(`No deck '${ref}'${store.kind === "files" ? ` in ${store.location}` : ""}`);
     const d = new Deck({ ...stored.data, slug: stored.slug });
     d.version = stored.version;
     return d;
