@@ -20,6 +20,15 @@ flowchart LR
 Do [GETTING-STARTED.md](GETTING-STARTED.md) on that computer first. This guide picks up from a deck-helper that
 already works at `http://127.0.0.1:8787`.
 
+**The server should be a Linux computer (or a Mac). On Windows with WSL, this guide does not work as written.**
+WSL 2 normally sits behind its own private network inside Windows: the address `hostname -I` prints there cannot
+be reached from other devices, and listening on `0.0.0.0` inside WSL does not open the port on the Windows
+computer. To serve your home network from WSL you must first either switch WSL to mirrored networking or forward
+port 8787 from Windows to WSL, and allow that port through the Windows firewall. Microsoft documents both in
+[Accessing network applications with WSL](https://learn.microsoft.com/windows/wsl/networking). Other devices then
+use the **Windows** computer's address (from `ipconfig` in Windows), not the one `hostname -I` prints in WSL.
+The firewall in step 4 is then the Windows firewall, not `ufw`.
+
 ## Read this first: there is no login
 
 In this setup deck-helper has **no accounts and no password**. Anyone who can reach the computer on port 8787 can
@@ -297,18 +306,27 @@ are in the database and `decks_dir` is not where they live: use the command abov
 
 Don't open the port to the internet. To reach your home deck-helper from elsewhere, put your devices and the
 server on a private VPN such as [Tailscale](https://tailscale.com) or [WireGuard](https://www.wireguard.com), and
-open the server by its VPN address (`http://100.x.y.z:8787` with Tailscale). Only your own devices are on that
-network, which keeps the "trusted network" assumption true. If you open it by a VPN name instead of the address,
-add that name with `--allowed-host`.
+open the server by its VPN address (`http://100.x.y.z:8787` with Tailscale). If you open it by a VPN name instead
+of the address, add that name with `--allowed-host`.
 
-The firewall rule from step 4 names your home network's range only. If the page doesn't load over the VPN while
-that firewall is on, allow the VPN's network interface as well. With Tailscale and `ufw`:
+**A VPN is only as private as its member list.** deck-helper still has no login there, so every device that the
+VPN lets reach this server can edit the decks and spend on its Anthropic credentials. Before you rely on it:
 
-```bash
-sudo ufw allow in on tailscale0 to any port 8787 proto tcp
-```
+- Check who and what is on the VPN. A Tailscale network can include other people's accounts and devices shared
+  into it; a WireGuard setup can have peers you have forgotten. Remove what you don't trust.
+- If the VPN has access rules (Tailscale's access controls), allow port 8787 on this server only from your own
+  devices.
+- In the server's firewall, allow the trusted devices one by one, not the whole VPN. With `ufw`, one rule per
+  device, using that device's VPN address in place of `100.64.0.2`:
 
-For WireGuard, use the name of your WireGuard interface (often `wg0`) in place of `tailscale0`.
+  ```bash
+  sudo ufw allow in on tailscale0 from 100.64.0.2 to any port 8787 proto tcp
+  ```
+
+  For WireGuard, use the name of your WireGuard interface (often `wg0`) in place of `tailscale0`.
+
+The firewall rule from step 4 covers your home network's range only. If the page doesn't load over the VPN while
+that firewall is on, a rule like the one above for that device is what is missing.
 
 ## Turning it off
 
@@ -325,7 +343,7 @@ Then remove the firewall rules you added. Repeat each `ufw allow ...` command yo
 
 ```bash
 sudo ufw delete allow from 192.168.1.0/24 to any port 8787 proto tcp
-sudo ufw delete allow in on tailscale0 to any port 8787 proto tcp      # only if you added it
+sudo ufw delete allow in on tailscale0 from 100.64.0.2 to any port 8787 proto tcp   # each VPN rule you added
 sudo ufw status                                                        # no rule for port 8787 should be left
 ```
 

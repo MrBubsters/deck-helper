@@ -206,23 +206,48 @@ Restore into a new, empty database, never over the one in use. Restoring over an
 part-way and leave a mixture, in particular after the upgrade to accounts, which replaced tables the older dump
 expects with views of the same names.
 
-1. Stop every site and client that uses the database.
-2. On the database server, create an empty database owned by the same user (with Docker, put
-   `docker compose exec db` in front and use `-U deckhelper` instead of `sudo -u postgres`):
+The steps run **on the database server**, as the PostgreSQL administrator, so they don't depend on the network
+access rules (which name only the `deckhelper` database). Copy the dump to that server first if it is elsewhere.
+`DATE` stands for the date in the dump's file name.
+
+1. Stop every site and client that uses the database. The renames in step 3 fail while anything is connected.
+2. Create an empty database and restore into it. `--exit-on-error` stops at the first problem instead of carrying
+   on with a partial restore.
+
+   With the distribution package (a "could not change directory" warning is harmless):
 
    ```bash
    sudo -u postgres createdb --owner deckhelper deckhelper_restored
+   sudo -u postgres pg_restore --exit-on-error -d deckhelper_restored < ~/deckhelper-dumps/deckhelper-DATE.dump
    ```
 
-3. Restore into it. `pg_restore` asks for the password; `--exit-on-error` stops at the first problem instead of
-   carrying on with a partial restore:
+   With Docker, in the folder with `docker-compose.yml`:
 
    ```bash
-   pg_restore --exit-on-error -d 'postgres://deckhelper@db.example.lan:5432/deckhelper_restored' ~/deckhelper-dumps/deckhelper-<date>.dump
+   docker compose exec db createdb -U deckhelper deckhelper_restored
+   docker compose exec -T db pg_restore --exit-on-error -U deckhelper -d deckhelper_restored < ~/deckhelper-dumps/deckhelper-DATE.dump
    ```
 
-4. Change `DECKHELPER_DATABASE_URL` on every site to end in `/deckhelper_restored`, start one site and check
-   `./dh store info`. Use the deck-helper version the dump was made with, or a newer one.
+3. Swap the names, so the sites' `DECKHELPER_DATABASE_URL` and the access rules keep working unchanged. The
+   database you are replacing is kept as `deckhelper_before_restore`.
+
+   With the distribution package:
+
+   ```bash
+   sudo -u postgres psql -c 'ALTER DATABASE deckhelper RENAME TO deckhelper_before_restore;'
+   sudo -u postgres psql -c 'ALTER DATABASE deckhelper_restored RENAME TO deckhelper;'
+   ```
+
+   With Docker:
+
+   ```bash
+   docker compose exec db psql -U deckhelper -d postgres -c 'ALTER DATABASE deckhelper RENAME TO deckhelper_before_restore;'
+   docker compose exec db psql -U deckhelper -d postgres -c 'ALTER DATABASE deckhelper_restored RENAME TO deckhelper;'
+   ```
+
+4. Start one site and check `./dh store info`, then start the rest. Use the deck-helper version the dump was made
+   with: a newer one upgrades the restored database again. Delete `deckhelper_before_restore` once you are sure
+   you no longer need it.
 
 ### Going back to files
 

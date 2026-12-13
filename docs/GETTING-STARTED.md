@@ -317,7 +317,8 @@ decks there.
   before you moved to the database, so copying it would save an old state. Use `./dh store export`, or the
   database's own backups: [DATABASE.md](DATABASE.md#backups-and-going-back-to-files).
 
-The cache folder holds only downloaded card data. It can be deleted at any time and is rebuilt as needed.
+The cache holds only downloaded card data, so it needs no backup. To clear it, run `./dh cache`; the data is
+fetched again as needed. Don't clear it by deleting the cache folder while deck-helper is running.
 
 ## Removing deck-helper
 
@@ -328,9 +329,12 @@ The cache folder holds only downloaded card data. It can be deleted at any time 
 4. Run `./dh paths` and note the folders it prints, in case you moved them.
 5. Delete the `deck-helper` folder. This also deletes a `.env` settings file kept in it, and your decks if you
    pointed `DECKHELPER_DECKS_DIR` at a folder inside it: move out anything you want to keep.
-6. If you don't want to keep your decks and settings, delete those folders too. By default they are
-   `~/.local/share/deck-helper` (decks), `~/.cache/deck-helper` (cached card data) and `~/.config/deck-helper`
-   (settings).
+6. If you don't want to keep your decks and settings, delete those folders too, with deck-helper and every
+   program that uses it stopped. By default they are `~/.local/share/deck-helper` (decks), `~/.cache/deck-helper`
+   (cached card data) and `~/.config/deck-helper` (settings), which hold nothing but deck-helper's files. **If you
+   pointed a folder setting at a folder you also use for other things, do not delete the folder.** Remove only
+   deck-helper's files from it: the deck `.json` files and the `covers` folder in the decks folder, the files
+   whose names start with `http-v2.sqlite` in the cache folder, and `.env` in the settings folder.
 
 ## Troubleshooting
 
