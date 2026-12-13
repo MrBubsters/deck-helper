@@ -24,7 +24,7 @@
 import { getConnInfo } from "@hono/node-server/conninfo";
 import type { Context, Hono, MiddlewareHandler } from "hono";
 import { bodyLimit } from "hono/body-limit";
-import { withStore, type DeckStore } from "@deck-helper/core";
+import { service, withStore, type DeckStore } from "@deck-helper/core";
 import { CODE_LENGTH, CODE_TTL_SECONDS, type AccountUser, type Accounts } from "./accounts.ts";
 import type { LimitCounters, LimitStore } from "./limits.ts";
 
@@ -344,7 +344,7 @@ export function installAuth(app: Hono<any>, options: AuthOptions): void {
     if (signedIn) {
       appendCookies(c, signedIn.setCookies);
       c.set("user", signedIn.user);
-      return withStore(options.storeFor(signedIn.user), () => next());
+      return withStore(options.storeFor(signedIn.user), () => service.withHttpsCoverLinks(() => next()));
     }
     if (c.req.path.startsWith("/api/")) return c.json({ error: "unauthorized", message: "Log in to use deck-helper." }, 401, noStore);
     if (c.req.method !== "GET" && c.req.method !== "HEAD") return c.text("Log in first.", 401, noStore);

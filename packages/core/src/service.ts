@@ -4,6 +4,7 @@
  * surface; front ends are thin wrappers.
  */
 
+import { AsyncLocalStorage } from "node:async_hooks";
 import { randomBytes } from "node:crypto";
 import { extname } from "node:path";
 import { coverType, deckStore, safeCoverName } from "./store.ts";
@@ -268,10 +269,20 @@ const COVER_TYPES: Record<string, { ext: string; magic: (b: Uint8Array) => boole
   "image/gif": { ext: "gif", magic: (b) => String.fromCharCode(...b.slice(0, 4)) === "GIF8" },
 };
 export const COVER_MAX_BYTES = 8 * 1024 * 1024;
-/** Delete the deck's uploaded cover image, if it has one. Call after the deck no longer points at it was saved. */
+/**
+ * Delete the deck's uploaded cover image, if it has one and no other deck shows it (decks can share one: copies
+ * made before each copy got its own, decks moved in together). Call after the deck no longer pointing at it was saved.
+ */
 async function removeUpload(d: { cover: Cover | null }) {
-  if (d.cover && "upload" in d.cover) await (await deckStore()).deleteCover(d.cover.upload);
+  if (d.cover && "upload" in d.cover) await (await deckStore()).deleteCoverIfUnused(d.cover.upload);
 }
+
+const coverLinks = new AsyncLocalStorage<{ httpsOnly: boolean }>();
+/**
+ * Runs fn (a hosted site's request) with cover links limited to https: the site is served over https, so a browser
+ * blocks http images on it, and its content security policy allows only https ones.
+ */
+export const withHttpsCoverLinks = <T>(fn: () => T): T => coverLinks.run({ httpsOnly: true }, fn);
 
 /** Choose the deck's cover: a card's art (`card`, any card in the deck), an image `url`, or null for the default. */
 export async function setCover(ref: string, cover: { card?: string | null; url?: string | null } | null) {
@@ -287,6 +298,8 @@ export async function setCover(ref: string, cover: { card?: string | null; url?:
     let u: URL;
     try { u = new URL(cover.url); } catch { throw new BadRequest("Cover URL is not a valid URL"); }
     if (u.protocol !== "https:" && u.protocol !== "http:") throw new BadRequest("Cover URL must be http(s)");
+    if (u.protocol === "http:" && coverLinks.getStore()?.httpsOnly)
+      throw new BadRequest("Cover URL must be https:// on this site (browsers block http images on an https page)");
     next = { url: u.toString() };
   }
   const old = { cover: d.cover };

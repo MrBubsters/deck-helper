@@ -1,4 +1,5 @@
 import type { FormatInfo, ManabaseResult, ManabaseSettings, TokensResult } from "./types";
+import { serialQueue } from "./serialQueue";
 import type { Analysis, Board, BlocksResult, Candidate, Card, CombosResult, Deck, DeckSummary, HistoryEntry, PublishPlan, RecommendResult } from "./types";
 
 export class ApiError extends Error {
@@ -172,8 +173,11 @@ export const api = {
   setQty: (slug: string, name: string, qty: number, board: Board, reason = "") =>
     put<MutationResult>(`/api/decks/${slug}/cards/qty`, { name, qty, board, reason }),
 
-  /** Read the cards in one photo (a base64 data URL). */
-  scan: (image: string) => post<ScanResult>("/api/scan", { image }),
+  /**
+   * Read the cards in one photo (a base64 data URL). The server reads one photo per user at a time (429 otherwise),
+   * so a batch of photos is sent one after another; a failed photo doesn't stop the rest.
+   */
+  scan: serialQueue((image: string) => post<ScanResult>("/api/scan", { image })),
   comparePhysical: (slug: string, cards: Record<string, number>) => post<CompareResult>(`/api/decks/${slug}/compare`, { cards }),
   tokens: (slug: string) => req<TokensResult>(`/api/decks/${slug}/tokens`),
   manabase: (slug: string) => req<ManabaseResult>(`/api/decks/${slug}/manabase`),

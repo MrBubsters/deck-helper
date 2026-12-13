@@ -13,7 +13,7 @@ import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { secureHeaders } from "hono/secure-headers";
 import { streamSSE } from "hono/streaming";
-import { BadRequest, DeckConflict, HttpError, NotFound, paths, service as svc } from "@deck-helper/core";
+import { BadRequest, DeckConflict, DeckStoreUnavailable, HttpError, NotFound, paths, service as svc } from "@deck-helper/core";
 import { Agent, LOCAL_OWNER, SCAN_MAX_BYTES, SCAN_MEDIA_TYPES, ScanError, defaultModel, type ScanMediaType } from "./agent.ts";
 import { currentUser, installAuth, sameOriginOnly, type AuthOptions } from "./auth.ts";
 
@@ -53,20 +53,22 @@ export function hostAllowed(host: string | undefined, allowed: readonly string[]
 
 /**
  * Scripts, styles and fonts come only from this server. Images may come from any https host (Scryfall art, and
- * cover images the user links), from data: URLs and from blob: previews of photos and uploads.
+ * cover images the user links), from data: URLs and from blob: previews of photos and uploads. Without a login
+ * (local use) they may also come from http hosts, so a cover linked from an image server on the LAN still shows;
+ * a hosted site accepts only https cover links (service.withHttpsCoverLinks), matching its policy.
  */
-const CONTENT_SECURITY_POLICY = {
+const contentSecurityPolicy = (hosted: boolean) => ({
   defaultSrc: ["'self'"],
   scriptSrc: ["'self'"],
   styleSrc: ["'self'"],
-  imgSrc: ["'self'", "data:", "blob:", "https:"],
+  imgSrc: ["'self'", "data:", "blob:", "https:", ...(hosted ? [] : ["http:"])],
   fontSrc: ["'self'", "data:"],
   connectSrc: ["'self'"],
   objectSrc: ["'none'"],
   baseUri: ["'none'"],
   formAction: ["'self'"],
   frameAncestors: ["'none'"],
-};
+});
 
 const MIME: Record<string, string> = {
   ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8",
@@ -107,7 +109,7 @@ export function createApp(agent = new Agent(), options: AppOptions = {}) {
   app.use(
     "*",
     secureHeaders({
-      contentSecurityPolicy: CONTENT_SECURITY_POLICY,
+      contentSecurityPolicy: contentSecurityPolicy(!!options.auth),
       crossOriginEmbedderPolicy: false, // card art is served by Scryfall without CORP headers
       xFrameOptions: "DENY",
       // not "no-referrer": that makes browsers send `Origin: null` on form posts, which sameOriginOnly refuses
@@ -139,6 +141,7 @@ export function createApp(agent = new Agent(), options: AppOptions = {}) {
     if (e instanceof NotFound) return c.json({ error: "not_found", message: e.message }, 404);
     if (e instanceof BadRequest) return c.json({ error: "bad_request", message: e.message }, 400);
     if (e instanceof DeckConflict) return c.json({ error: "conflict", message: e.message }, 409);
+    if (e instanceof DeckStoreUnavailable) return c.json({ error: "store_unavailable", message: e.message }, 503);
     if (e instanceof ScanError) return c.json({ error: "scan_failed", message: e.message }, 502);
     if (e instanceof HttpError) return c.json({ error: "upstream_http", status: e.status, url: e.url }, 502);
     console.error(e);

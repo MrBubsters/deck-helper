@@ -74,7 +74,14 @@ export interface DeckStore {
   delete(slug: string): Promise<boolean>;
   getCover(name: string): Promise<Uint8Array<ArrayBuffer> | null>;
   putCover(name: string, bytes: Uint8Array, type: string): Promise<void>;
+  /** Store an image only if none has this name yet, in one step: true if written, false if the name was taken. */
+  createCover(name: string, bytes: Uint8Array, type: string): Promise<boolean>;
   deleteCover(name: string): Promise<void>;
+  /**
+   * Deletes an image unless a deck in the store still shows it; true if deleted. Decks can share an image (copies
+   * made before each copy got its own, decks moved in together), so removing one deck's cover mustn't break another's.
+   */
+  deleteCoverIfUnused(name: string): Promise<boolean>;
   /** Every cover image name. */
   covers(): Promise<string[]>;
   /** Release connections (lets a CLI process exit). */
@@ -181,9 +188,39 @@ export class FileStore implements DeckStore {
     mkdirSync(this.coversDir, { recursive: true });
     writeFileSync(join(this.coversDir, name), bytes);
   }
+  async createCover(name: string, bytes: Uint8Array, _type?: string) {
+    if (!safeCoverName(name)) throw new Error(`Bad cover name '${name}'`);
+    mkdirSync(this.coversDir, { recursive: true });
+    // written in full to a temp file, then hard-linked into place: the link fails if the name exists, and nobody sees
+    // a half-written image
+    const target = join(this.coversDir, name);
+    const tmp = join(this.coversDir, `.${name}.${process.pid}.${Math.random().toString(36).slice(2)}.tmp`);
+    writeFileSync(tmp, bytes);
+    try {
+      linkSync(tmp, target);
+      return true;
+    } catch (e) {
+      const code = (e as NodeJS.ErrnoException).code;
+      if (code === "EEXIST") return false;
+      if (code !== "EPERM" && code !== "ENOTSUP" && code !== "ENOSYS" && code !== "EXDEV") throw e;
+      if (existsSync(target)) return false; // a file system without hard links: check, then move
+      renameSync(tmp, target);
+      return true;
+    } finally {
+      try { unlinkSync(tmp); } catch { /* moved away */ }
+    }
+  }
   async deleteCover(name: string) {
     if (!safeCoverName(name)) return;
     try { unlinkSync(join(this.coversDir, name)); } catch { /* already gone */ }
+  }
+  async deleteCoverIfUnused(name: string) {
+    for (const d of await this.all()) {
+      const cover = (d.data as DeckFile).cover;
+      if (cover && "upload" in cover && cover.upload === name) return false;
+    }
+    await this.deleteCover(name);
+    return true;
   }
   async covers() {
     if (!existsSync(this.coversDir)) return [];
@@ -280,9 +317,10 @@ export async function closeDeckStore(): Promise<void> {
  * files, a backup. Slugs, history, blocks and notes come across unchanged. Decks the target already has are skipped
  * unless `overwrite`, so running it twice is safe: without `overwrite` each deck is written create-only, so a deck
  * someone creates in the target meanwhile (another site) is skipped, never replaced. A deck whose uploaded image is
- * missing falls back to the default cover rather than a broken one. An image never replaces a different one the
- * target already has under the same name (another deck's): the copy gets a new name instead. A deck that can't be
- * copied is listed in `failed` and the rest still go.
+ * missing falls back to the default cover rather than a broken one. Each copied deck gets an image of its own: it
+ * never replaces or shares one the target already has under the same name (the copy gets a new name instead), and
+ * an image is removed again only by the copy that created it. A deck that can't be copied is listed in `failed` and
+ * the rest still go.
  */
 export async function copyStore(from: DeckStore, to: DeckStore, opts: { overwrite?: boolean } = {}) {
   const copied: string[] = [], skipped: string[] = [], failed: { slug: string; error: string }[] = [];
@@ -301,15 +339,18 @@ export async function copyStore(from: DeckStore, to: DeckStore, opts: { overwrit
         if (!bytes) {
           const { cover: _missing, ...rest } = data;
           data = rest;
-        } else {
-          const there = await to.getCover(cover.upload);
-          if (!there || Buffer.compare(there, bytes) !== 0) {
-            const name = there ? `${d.slug}-${randomBytes(4).toString("hex")}${extname(cover.upload)}` : cover.upload;
-            await to.putCover(name, bytes, coverType(name));
-            wroteCover = name;
-            covers++;
-            if (name !== cover.upload) data = { ...data, cover: { upload: name } };
-          } // else the same image is there already
+        } else if (!(await replacingOwnImage(to, d.slug, cover.upload, bytes, opts.overwrite))) {
+          // The image this copy writes is its own: created only under a name nobody holds (create-only, so a copy
+          // running at the same time can't swap the bytes), under a new name if this one is taken. So the clean-up
+          // below never deletes an image another deck uses, and no two decks share one by accident.
+          let name = cover.upload;
+          if (!(await to.createCover(name, bytes, coverType(name)))) {
+            name = `${d.slug}-${randomBytes(4).toString("hex")}${extname(cover.upload)}`;
+            if (!(await to.createCover(name, bytes, coverType(name)))) throw new Error(`couldn't store the cover image as ${name}`);
+          }
+          wroteCover = name;
+          covers++;
+          if (name !== cover.upload) data = { ...data, cover: { upload: name } };
         }
       }
       try {
@@ -327,6 +368,18 @@ export async function copyStore(from: DeckStore, to: DeckStore, opts: { overwrit
     }
   }
   return { from: from.location, to: to.location, copied, skipped, failed, covers };
+}
+
+/**
+ * With `overwrite`, the target's deck of this slug may already show this very image under this name (a re-import):
+ * it keeps that image rather than gaining a second copy.
+ */
+async function replacingOwnImage(to: DeckStore, slug: string, name: string, bytes: Uint8Array, overwrite?: boolean): Promise<boolean> {
+  if (!overwrite) return false;
+  const current = (await to.get(slug))?.data.cover;
+  if (!(current && typeof current === "object" && "upload" in current && current.upload === name)) return false;
+  const there = await to.getCover(name);
+  return !!there && Buffer.compare(there, bytes) === 0;
 }
 
 const COVER_EXT: Record<string, string> = { png: "image/png", jpg: "image/jpeg", webp: "image/webp", gif: "image/gif" };

@@ -105,7 +105,9 @@ existed (step 3) have no owner. Once the database has accounts:
   dh-web users claim-decks you@example.com    # a deck whose name you already use stays unowned, nothing is overwritten
   ```
 
-- The CLI, the MCP server and a no-login `dh-web` must say whose decks to use, and refuse to start otherwise:
+- The CLI, the MCP server and a no-login `dh-web` must say whose decks to use. Without it, the MCP server and
+  `dh-web` refuse to start, and the CLI refuses each deck command (it opens the store per command). One that was
+  already running when the first account was added refuses its deck calls from then on, until it is restarted with:
 
   ```bash
   DECKHELPER_OWNER=you@example.com           # in .env next to DECKHELPER_DATABASE_URL

@@ -11,7 +11,7 @@ import { join } from "node:path";
 import { after, before, describe, test } from "node:test";
 import { PGlite } from "@electric-sql/pglite";
 import { PGLiteSocketServer } from "@electric-sql/pglite-socket";
-import { Deck, DeckConflict, FileStore, closeDeckStore, copyStore, deckStore, paths, service as svc, type DeckFile } from "@deck-helper/core";
+import { Deck, DeckConflict, DeckStoreUnavailable, FileStore, withStore, closeDeckStore, copyStore, deckStore, paths, service as svc, type DeckFile } from "@deck-helper/core";
 import { PostgresStore, claimUnownedDecks, createPool, deckCountsByOwner, deleteOwnerDecks, migrateDecks } from "../src/index.ts";
 
 const FIXTURE = join(import.meta.dirname, "../../core/test/fixtures/python-written.json");
@@ -118,6 +118,20 @@ describe("PostgresStore", () => {
       assert.deepEqual(await s.covers(), ["x-1234.png"]);
       await s.deleteCover("x-1234.png");
       assert.equal(await s.getCover("x-1234.png"), null);
+
+      // create-only: of two writers of one name, exactly one gets it and the bytes are the winner's
+      const other = new Uint8Array([1, 2, 3]);
+      const won = await Promise.all([s.createCover("y-1.png", png, "image/png"), s.createCover("y-1.png", other, "image/png")]);
+      assert.deepEqual(won.filter(Boolean).length, 1);
+      assert.deepEqual(await s.getCover("y-1.png"), won[0] ? png : other);
+
+      // removed only once no deck shows it
+      await s.put("a", deck("A", { cover: { upload: "y-1.png" } }));
+      assert.equal(await s.deleteCoverIfUnused("y-1.png"), false);
+      assert.ok(await s.getCover("y-1.png"));
+      await s.delete("a");
+      assert.equal(await s.deleteCoverIfUnused("y-1.png"), true);
+      assert.equal(await s.getCover("y-1.png"), null);
     } finally {
       await s.close();
     }
@@ -184,6 +198,53 @@ describe("owners", () => {
     const pool = createPool(url, { max: 1 });
     try {
       assert.deepEqual(await PostgresStore.forPool(pool, "u-alice").slugs(), ["mine"]);
+    } finally {
+      await pool.end();
+    }
+  });
+
+  test("a no-login store opened before the first account refuses every call once one is added", async () => {
+    const { db, url } = await serve();
+    await db.exec(`CREATE TABLE "user" (id text PRIMARY KEY, email text NOT NULL UNIQUE)`); // the hosted app set up, no one added yet
+    const s = await PostgresStore.open(url, { max: 1 });
+    try {
+      await s.put("early", deck("Early"));
+      await db.exec(`INSERT INTO "user" VALUES ('u-alice', 'alice@example.com')`);
+      const refused = (e: Error) => e instanceof DeckStoreUnavailable && /set DECKHELPER_OWNER/.test(e.message);
+      await assert.rejects(s.put("late", deck("Late")), refused, "no new unowned deck");
+      await assert.rejects(s.put("early", deck("Early", { notes: "edited" }), { overwrite: true }), refused, "no edit of an unclaimed deck");
+      await assert.rejects(s.delete("early"), refused);
+      await assert.rejects(s.slugs(), refused);
+      await assert.rejects(s.get("early"), refused);
+      await assert.rejects(s.putCover("late-1.png", new Uint8Array([1]), "image/png"), refused);
+      const pool = createPool(url, { max: 1 });
+      try {
+        assert.deepEqual(await claimUnownedDecks(pool, "u-alice"), { claimed: ["early"], kept: [] });
+        await assert.rejects(s.all(), refused, "still refused after the claim");
+        assert.deepEqual(await PostgresStore.forPool(pool, "").slugs(), [], "nothing new was left unowned");
+      } finally {
+        await pool.end();
+      }
+    } finally {
+      await s.close();
+    }
+  });
+
+  test("two claimed decks sharing an upload: deleting one keeps the other's image", async () => {
+    const url = await withAccounts();
+    const pool = createPool(url, { max: 1 });
+    try {
+      const unowned = PostgresStore.forPool(pool, ""), alice = PostgresStore.forPool(pool, "u-alice");
+      await unowned.put("first", deck("First", { cover: { upload: "shared-1.png" } }));
+      await unowned.put("second", deck("Second", { cover: { upload: "shared-1.png" } }));
+      await unowned.putCover("shared-1.png", new Uint8Array([7]), "image/png");
+      assert.deepEqual((await claimUnownedDecks(pool, "u-alice")).claimed, ["first", "second"]);
+      await withStore(alice, async () => {
+        await svc.deleteDeck("first");
+        assert.deepEqual(await alice.getCover("shared-1.png"), new Uint8Array([7]), "the other deck still shows it");
+        await svc.setCover("second", null);
+      });
+      assert.equal(await alice.getCover("shared-1.png"), null, "gone once no deck shows it");
     } finally {
       await pool.end();
     }

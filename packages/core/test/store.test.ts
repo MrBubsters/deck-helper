@@ -151,6 +151,62 @@ describe("copyStore", () => {
     const moved = ((await bob.get("original"))!.data.cover as { upload: string }).upload;
     assert.match(moved, /^original-[0-9a-f]{8}\.png$/);
     assert.deepEqual(await bob.getCover(moved), PNG, "the copied deck shows its own image under a new name");
-    assert.equal(((await bob.get("same-image"))!.data.cover as { upload: string }).upload, "same-7777.png", "the same image is reused");
+    const own = ((await bob.get("same-image"))!.data.cover as { upload: string }).upload;
+    assert.match(own, /^same-image-[0-9a-f]{8}\.png$/, "even the same bytes aren't shared with whatever uses the name");
+    assert.deepEqual(await bob.getCover(own), PNG);
+    assert.deepEqual(await bob.getCover("same-7777.png"), PNG, "the target's own image is left alone");
+  });
+
+  test("a forced re-import keeps the deck's own image rather than adding a second copy", async () => {
+    await alice.put("krenko", deck("Krenko", { cover: { upload: "krenko-1111.png" } }).toJSON());
+    await alice.putCover("krenko-1111.png", PNG, "image/png");
+    await copyStore(alice, bob);
+    const r = await copyStore(alice, bob, { overwrite: true });
+    assert.deepEqual(r.copied, ["krenko"]);
+    assert.equal(((await bob.get("krenko"))!.data.cover as { upload: string }).upload, "krenko-1111.png");
+    assert.deepEqual(await bob.covers(), ["krenko-1111.png"]);
+  });
+
+  test("two copies of one deck at once: the winner keeps its image, the loser leaves nothing behind", async () => {
+    const OTHER = new Uint8Array([...PNG.slice(0, 12), 9, 9, 9, 9]);
+    const carol = new FileStore(temp("dh-carol-"));
+    for (const [store, img, notes] of [[alice, PNG, "alice's"], [carol, OTHER, "carol's"]] as const) {
+      await store.put("krenko", deck("Krenko", { notes, cover: { upload: "krenko-1111.png" } }).toJSON());
+      await store.putCover("krenko-1111.png", img, "image/png");
+    }
+    // both copies see an empty target before either writes
+    let waiting = 0;
+    let release!: () => void;
+    const bothChecked = new Promise<void>((r) => (release = r));
+    const target = Object.create(bob) as FileStore;
+    target.has = async (slug: string) => {
+      const there = await bob.has(slug);
+      if (++waiting === 2) release();
+      await bothChecked;
+      return there;
+    };
+    const [a, c] = await Promise.all([copyStore(alice, target), copyStore(carol, target)]);
+    assert.deepEqual([...a.copied, ...c.copied].length, 1, "exactly one copy wins");
+    assert.deepEqual([...a.skipped, ...c.skipped], ["krenko"]);
+    const won = (await bob.get("krenko"))!.data as { notes: string; cover: { upload: string } };
+    assert.deepEqual(await bob.getCover(won.cover.upload), won.notes === "alice's" ? PNG : OTHER, "the winner's deck shows its own image");
+    assert.deepEqual(await bob.covers(), [won.cover.upload], "the loser's image was taken back out, and only that");
+  });
+});
+
+describe("shared cover images", () => {
+  test("removing or changing one deck's cover keeps an image another deck still shows", async () => {
+    await alice.put("first", deck("First", { cover: { upload: "shared-1234.png" } }).toJSON());
+    await alice.put("second", deck("Second", { cover: { upload: "shared-1234.png" } }).toJSON());
+    await alice.put("third", deck("Third", { cover: { upload: "shared-1234.png" } }).toJSON());
+    await alice.putCover("shared-1234.png", PNG, "image/png");
+    await withStore(alice, async () => {
+      await service.deleteDeck("first");
+      assert.deepEqual(await alice.getCover("shared-1234.png"), PNG, "kept after deleting one deck");
+      await service.setCover("second", null);
+      assert.deepEqual(await alice.getCover("shared-1234.png"), PNG, "kept after another deck's cover changed");
+      await service.uploadCover("third", PNG, "image/png");
+    });
+    assert.equal(await alice.getCover("shared-1234.png"), null, "removed once no deck shows it");
   });
 });

@@ -26,7 +26,7 @@
  */
 
 import pg from "pg";
-import { DeckConflict, redactUrl, type DeckFile, type DeckJson, type DeckStore, type PutOptions, type StoredDeck } from "@deck-helper/core";
+import { DeckConflict, DeckStoreUnavailable, redactUrl, type DeckFile, type DeckJson, type DeckStore, type PutOptions, type StoredDeck } from "@deck-helper/core";
 
 export type Pool = pg.Pool;
 type Queryable = pg.Pool | pg.PoolClient;
@@ -199,6 +199,8 @@ const conflict = {
  */
 const ACCOUNT_EXISTS = `WHERE EXISTS (SELECT 1 FROM "user" WHERE id = $1 FOR KEY SHARE)`;
 
+const NO_OWNER_GIVEN = "this database has accounts, so say whose decks to use: set DECKHELPER_OWNER=<your account's email>";
+
 export class PostgresStore implements DeckStore {
   readonly kind = "postgres";
   readonly location: string;
@@ -206,13 +208,32 @@ export class PostgresStore implements DeckStore {
   readonly owner: string;
   private readonly pool: Pool;
   private readonly ownsPool: boolean;
+  /** Opened with no owner by a front end without a login: valid only while the database has no accounts. */
+  private readonly onlyWithoutAccounts: boolean;
+  private userTableSeen = false;
+  private accountsSeen = false;
 
-  private constructor(pool: Pool, location: string, owner: string, ownsPool: boolean) {
+  private constructor(pool: Pool, location: string, owner: string, ownsPool: boolean, onlyWithoutAccounts = false) {
     if (typeof owner !== "string") throw new Error("PostgresStore needs an owner ('' for no owner)");
     this.pool = pool;
     this.location = location;
     this.owner = owner;
     this.ownsPool = ownsPool;
+    this.onlyWithoutAccounts = onlyWithoutAccounts;
+  }
+
+  /**
+   * For a no-login store: refuses every call once the database has accounts, as open() does. A process opened
+   * before the first account was added would otherwise keep reading, creating and editing unowned decks, which the
+   * accounts never see. Checked on each call (one small query until accounts appear, then none: it stays refused).
+   */
+  private async allowed(): Promise<void> {
+    if (!this.onlyWithoutAccounts) return;
+    if (!this.accountsSeen) {
+      this.userTableSeen ||= await hasUserTable(this.pool);
+      this.accountsSeen = this.userTableSeen && (await this.pool.query(`SELECT 1 FROM "user" LIMIT 1`)).rows.length > 0;
+    }
+    if (this.accountsSeen) throw new DeckStoreUnavailable(NO_OWNER_GIVEN);
   }
 
   /**
@@ -231,9 +252,9 @@ export class PostgresStore implements DeckStore {
         if (!id) throw new Error(`DECKHELPER_OWNER=${opts.ownerEmail} isn't an account in this database (see \`dh-web users list\`)`);
         owner = id;
       } else if (await hasAccounts(pool)) {
-        throw new Error("this database has accounts, so say whose decks to use: set DECKHELPER_OWNER=<your account's email>");
+        throw new Error(NO_OWNER_GIVEN);
       }
-      return new PostgresStore(pool, where, owner, true);
+      return new PostgresStore(pool, where, owner, true, !owner);
     } catch (e) {
       await pool.end().catch(() => {});
       throw new Error(`Could not open the deck database at ${where}: ${(e as Error).message}`);
@@ -246,21 +267,25 @@ export class PostgresStore implements DeckStore {
   }
 
   async get(slug: string): Promise<StoredDeck | null> {
+    await this.allowed();
     const { rows } = await this.pool.query<Row>("SELECT slug, data, version FROM owned_decks WHERE owner_id = $1 AND slug = $2", [this.owner, slug]);
     return rows[0] ? { slug: rows[0].slug, data: rows[0].data, version: String(rows[0].version) } : null;
   }
 
   async has(slug: string) {
+    await this.allowed();
     return (await this.pool.query("SELECT 1 FROM owned_decks WHERE owner_id = $1 AND slug = $2", [this.owner, slug])).rows.length > 0;
   }
 
   // COLLATE "C" sorts by code point, like the file store's directory listing.
   async slugs() {
+    await this.allowed();
     const { rows } = await this.pool.query<{ slug: string }>(`SELECT slug FROM owned_decks WHERE owner_id = $1 ORDER BY slug COLLATE "C"`, [this.owner]);
     return rows.map((r) => r.slug);
   }
 
   async all() {
+    await this.allowed();
     const { rows } = await this.pool.query<Row>(`SELECT slug, data, version FROM owned_decks WHERE owner_id = $1 ORDER BY slug COLLATE "C"`, [this.owner]);
     return rows.map((r) => ({ slug: r.slug, data: r.data, version: String(r.version) }));
   }
@@ -276,6 +301,7 @@ export class PostgresStore implements DeckStore {
   }
 
   async put(slug: string, data: DeckFile, opts: PutOptions = {}): Promise<string> {
+    await this.allowed();
     // Sent as text and cast by the server, so the driver never encodes it a second time.
     const json = JSON.stringify(data, null, 2);
     const expected = opts.expected ?? null;
@@ -314,15 +340,18 @@ export class PostgresStore implements DeckStore {
   }
 
   async delete(slug: string) {
+    await this.allowed();
     return (await this.pool.query("DELETE FROM owned_decks WHERE owner_id = $1 AND slug = $2 RETURNING slug", [this.owner, slug])).rows.length > 0;
   }
 
   async getCover(name: string) {
+    await this.allowed();
     const { rows } = await this.pool.query<{ bytes: Buffer }>("SELECT bytes FROM owned_deck_covers WHERE owner_id = $1 AND name = $2", [this.owner, name]);
     return rows[0] ? new Uint8Array(rows[0].bytes) : null;
   }
 
   async putCover(name: string, bytes: Uint8Array, type: string) {
+    await this.allowed();
     const { rowCount } = await this.pool.query(
       `INSERT INTO owned_deck_covers (owner_id, name, type, bytes) SELECT $1::text, $2::text, $3::text, $4::bytea ${this.guard}
        ON CONFLICT (owner_id, name) DO UPDATE SET type = excluded.type, bytes = excluded.bytes`,
@@ -331,11 +360,36 @@ export class PostgresStore implements DeckStore {
     if (!rowCount) throw conflict.removed(); // an upsert always touches a row unless the guard stopped it
   }
 
+  /** Create-only: ON CONFLICT DO NOTHING, so of two copies writing one name at once exactly one gets it. */
+  async createCover(name: string, bytes: Uint8Array, type: string) {
+    await this.allowed();
+    const { rowCount } = await this.pool.query(
+      `INSERT INTO owned_deck_covers (owner_id, name, type, bytes) SELECT $1::text, $2::text, $3::text, $4::bytea ${this.guard}
+       ON CONFLICT (owner_id, name) DO NOTHING`,
+      [this.owner, name, type, Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength)],
+    );
+    if (rowCount) return true;
+    if (await this.accountGone(this.pool)) throw conflict.removed();
+    return false;
+  }
+
   async deleteCover(name: string) {
+    await this.allowed();
     await this.pool.query("DELETE FROM owned_deck_covers WHERE owner_id = $1 AND name = $2", [this.owner, name]);
   }
 
+  async deleteCoverIfUnused(name: string) {
+    await this.allowed();
+    const { rowCount } = await this.pool.query(
+      `DELETE FROM owned_deck_covers WHERE owner_id = $1 AND name = $2
+       AND NOT EXISTS (SELECT 1 FROM owned_decks WHERE owner_id = $1 AND data->'cover'->>'upload' = $2)`,
+      [this.owner, name],
+    );
+    return !!rowCount;
+  }
+
   async covers() {
+    await this.allowed();
     const { rows } = await this.pool.query<{ name: string }>(`SELECT name FROM owned_deck_covers WHERE owner_id = $1 ORDER BY name COLLATE "C"`, [this.owner]);
     return rows.map((r) => r.name);
   }

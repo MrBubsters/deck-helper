@@ -126,10 +126,14 @@ describe("dh-web users", () => {
   });
 });
 
-describe("dh-web without a login, on a database that has accounts", () => {
-  const MAIN = join(import.meta.dirname, "../main.ts");
-  /** Starts dh-web (local mode) as its own process; resolves when it exits, or when it says it's serving (then stops it). */
-  function start(url: string, owner: string): Promise<{ code: number | null; out: string }> {
+describe("dh-web and dh-mcp without a login, on a database that has accounts", () => {
+  const PROGRAMS = {
+    web: { main: join(import.meta.dirname, "../main.ts"), args: ["--no-browser"], serving: "deck-helper web:" },
+    mcp: { main: join(import.meta.dirname, "../../../../packages/mcp/src/main.ts"), args: ["--http"], serving: "deck-helper MCP" },
+  };
+  /** Starts dh-web (local mode) or dh-mcp as its own process; resolves when it exits, or when it says it's serving (then stops it). */
+  function start(url: string, owner: string, program: keyof typeof PROGRAMS = "web"): Promise<{ code: number | null; out: string }> {
+    const { main, args, serving } = PROGRAMS[program];
     const root = mkdtempSync(join(tmpdir(), "dh-web-start-"));
     const env = {
       ...process.env, DECKHELPER_DATABASE_URL: url, DECKHELPER_OWNER: owner, DECKHELPER_AUTH_SECRET: "",
@@ -137,12 +141,12 @@ describe("dh-web without a login, on a database that has accounts", () => {
     };
     const port = String(40000 + Math.floor(Math.random() * 10000));
     // spawn, not spawnSync: the test database is served from this process, so its event loop must keep running
-    const child = spawn(process.execPath, [MAIN, "--no-browser", "--port", port], { env });
+    const child = spawn(process.execPath, [main, ...args, "--port", port], { env });
     let out = "";
     return new Promise((done) => {
       const read = (chunk: Buffer) => {
         out += chunk.toString();
-        if (out.includes("deck-helper web:")) child.kill();
+        if (out.includes(serving)) child.kill();
       };
       child.stdout.on("data", read);
       child.stderr.on("data", read);
@@ -162,6 +166,17 @@ describe("dh-web without a login, on a database that has accounts", () => {
     assert.match(unknown.out, /nobody@example\.com isn't an account/);
     const ok = await start(url, "owner@example.com");
     assert.match(ok.out, /deck-helper web:/, "starts with a known owner");
+  });
+
+  test("dh-mcp refuses to start without DECKHELPER_OWNER too, instead of serving tools that all fail", async () => {
+    const { url } = await testDatabase();
+    await admin(url, "users", "add", "owner@example.com", "--admin");
+    const missing = await start(url, "", "mcp");
+    assert.equal(missing.code, 1, missing.out);
+    assert.match(missing.out, /dh-mcp: .*set DECKHELPER_OWNER/);
+    assert.doesNotMatch(missing.out, /deck-helper MCP/, "never started serving");
+    const ok = await start(url, "owner@example.com", "mcp");
+    assert.match(ok.out, /deck-helper MCP/, "starts with a known owner");
   });
 });
 

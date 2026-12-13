@@ -545,6 +545,26 @@ describe("app without accounts (local use)", () => {
     assert.equal(res.headers.get("cache-control"), "no-store");
     assert.match(res.headers.get("x-robots-tag") ?? "", /noindex/);
   });
+
+  test("cover links: http images are allowed locally; a hosted site takes and shows https only", async () => {
+    const imgSrc = (res: Response) => / img-src ([^;]*)/.exec(res.headers.get("content-security-policy") ?? "")?.[1] ?? "";
+    const local = imgSrc(await createApp(noClaude()).request(localRequest("/api/formats")));
+    assert.match(local, /(^| )http:( |$)/, "a cover from an image server on the LAN still shows");
+    assert.match(local, /(^| )https:( |$)/);
+
+    const hosted = await hostedApp();
+    const cookie = await logIn(hosted, "bob@example.com");
+    const call = (path: string, method: string, body?: unknown) => hosted.app.request(request(path, {
+      method, cookie, headers: { "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body),
+    }));
+    const page = await call("/api/formats", "GET");
+    assert.doesNotMatch(imgSrc(page), /(^| )http:( |$)/);
+    assert.equal((await call("/api/decks", "POST", { name: "Linked" })).status, 200);
+    const http = await call("/api/decks/linked/cover", "PUT", { url: "http://images.lan/krenko.png" });
+    assert.equal(http.status, 400);
+    assert.match(((await http.json()) as { message: string }).message, /https/);
+    assert.equal((await call("/api/decks/linked/cover", "PUT", { url: "https://images.example/krenko.png" })).status, 200);
+  });
 });
 
 describe("login emails", () => {
