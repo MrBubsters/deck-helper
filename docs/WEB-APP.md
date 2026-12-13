@@ -13,8 +13,9 @@ The screenshots show a Krenko, Mob Boss deck seeded from EDHREC's average list.
   **New / Import** creates a deck or brings one in. The `«` button collapses the sidebar.
 - **Header (top).** The commander (click the card for details), the format menu, the deck's name (click it to
   rename), the card count against the format's size, the estimated price and the number of blocks. **The plan** is
-  the deck's strategy in your own words; **Edit plan** changes it. The agent and the recommendations read the plan,
-  so it is worth writing. **Cover** changes the deck's cover art.
+  the deck's strategy in your own words; **Edit plan** changes it. The agent reads the plan before it suggests
+  anything, so it is worth writing. (The Recommend tab does not read it: see [Recommend](#recommend).) **Cover**
+  changes the deck's cover art.
 - **Tabs.** Cards, Blocks, Recommend, Analyze and Combos, plus Scan, History and Publish under **More**.
 - **Buttons on the right of the tab bar.** **Playtest**, **Agent**, duplicate the deck, delete the deck.
 
@@ -56,23 +57,34 @@ answer "what is this card doing here?", and the cards left **Untagged** are the 
 
 ![The Recommend tab with scored card suggestions](images/web-recommend.webp)
 
-Cards the deck doesn't have yet, ranked for it. Narrow the list with the controls at the top:
+Cards the deck doesn't have yet, ranked for it. For a Commander deck the candidates are the cards EDHREC lists for
+its commander. Two controls add candidates and the rest filter them:
 
 | Control | Effect |
 |---|---|
-| **Role** | Only cards that do one job: ramp, draw, removal, wipe, tutor, counterspell, protection, recursion, tokens or sacrifice outlet. |
-| **Theme** | One of the commander's EDHREC themes. |
-| **Scryfall query** | Any Scryfall search, limited to the deck's colors automatically. |
-| **max $** | A price ceiling per card. |
-| **new/hot** | Only cards EDHREC lists as new or trending. |
-| **no lands**, **no GC** | Leave out lands; leave out Game Changers. |
+| **Theme** | Adds the cards from one of the commander's EDHREC themes. |
+| **Scryfall query** | Adds the cards a Scryfall search finds (up to 150) to the candidates, and gives them a small score bonus. It does **not** filter: cards that don't match the query stay in the list. |
+| **Role** | Filter: only cards that do one job (ramp, draw, removal, wipe, tutor, counterspell, protection, recursion, tokens or sacrifice outlet). |
+| **max $** | Filter: a price ceiling per card. |
+| **new/hot** | Filter: only cards EDHREC lists as new. |
+| **no lands**, **no GC** | Filter: leave out lands; leave out Game Changers. |
+
+To see only what a query finds, use **Search** on the Cards tab instead.
+
+Every candidate must be legal in the deck's format. For a deck with a commander, candidates, including the
+query's, are also limited to the commander's color identity. A deck without a commander (the 60-card formats) has
+no automatic color limit, so put one in the query yourself, for example `id<=WU`.
 
 Each card shows its score with the numbers behind it: synergy with this commander, the share of the commander's
-decks that play it, and its price. The score is `synergy + 0.6 × inclusion`, plus small bonuses for matching a
-theme or being new. A card with high synergy and low inclusion is a niche pick specific to this commander, which
-is often the most interesting kind. The score ranks cards; it does not know your plan, so read the card.
+decks that play it, and its price. The score is `synergy + 0.6 × inclusion`, plus small bonuses for appearing on a
+theme page, being new or trending, or matching the query. A card with high synergy and low inclusion is a niche
+pick specific to this commander, which is often the most interesting kind.
 
-EDHREC data covers Commander. For 60-card formats, recommendations come from the Scryfall query.
+This ranking is built from EDHREC and Scryfall data only. It does **not** read the deck's plan, so read the card
+and judge it against the plan yourself, or ask the [agent](#agent), which does read the plan.
+
+EDHREC data covers Commander. For 60-card formats there are no EDHREC candidates, so the list is whatever the
+Scryfall query finds.
 
 ## Analyze
 
@@ -132,8 +144,13 @@ Reads cards from photos. Needs the API key.
 
 ## History (under More)
 
-Every change to the deck, newest first: what was added, removed or moved, when, and why. Edits from the web app,
-the command line and agents all land here, and agents are instructed to give a reason for each one.
+A log of the deck's changes, newest first. Card changes are the heart of it: what was added, removed or moved,
+on which board, when, and why. They are logged whether they came from the web app, the command line or an agent,
+and agents are instructed to give a reason for each one. Renames, format and commander changes, cover changes,
+block edits and mana analysis settings are logged too.
+
+It is a log, not a way to undo, and it is not complete: **edits to the plan are not recorded**, so an earlier
+version of the plan can't be recovered from it.
 
 ## Publish
 
@@ -193,7 +210,8 @@ Things to ask it:
 How it behaves:
 
 - It puts suggestions on the **maybeboard** unless you ask it to change the main deck.
-- Every edit it makes is recorded in **History** with its reason.
+- The cards it adds, removes or moves are recorded in **History** with its reason. If it rewrites the plan, the
+  old text is not kept (see [History](#history-under-more)).
 - Its tool calls are shown in the chat, so you can see what it looked up.
 - The menu at the top picks the model for your next message: Haiku 5.5 (fastest, cheapest), Sonnet 5.5 (the
   default) or Opus 5.5 (strongest reasoning).

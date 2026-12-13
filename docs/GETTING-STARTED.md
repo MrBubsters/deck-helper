@@ -39,7 +39,16 @@ npm install        # downloads the dependencies into this folder
 npm run build      # builds the web interface into apps/web/dist
 ```
 
-The repository is private, so the clone needs a GitHub account that has been given access.
+The repository is private, so the clone needs a GitHub account that has been given access, and git has to be
+able to sign in as that account. The command above uses SSH, which needs
+[an SSH key added to your GitHub account](https://docs.github.com/authentication/connecting-to-github-with-ssh);
+without one it fails with `Permission denied (publickey)`. On a new computer or a fresh WSL install, the quicker
+route is the [GitHub CLI](https://cli.github.com), which signs in through your browser:
+
+```bash
+gh auth login                               # once; choose GitHub.com and HTTPS
+gh repo clone MrBubsters/deck-helper        # instead of the git clone line above
+```
 
 Every command in this guide is run from inside the `deck-helper` folder.
 
@@ -87,8 +96,11 @@ one `NAME=value` per line, lines starting with `#` are comments.
 
 ```bash
 mkdir -p ~/.config/deck-helper
-cp .env.example ~/.config/deck-helper/.env     # then edit it
+install -m 600 .env.example ~/.config/deck-helper/.env     # then edit it
 ```
+
+`install -m 600` copies the example and makes the copy readable only by you. The file will hold your API key, and
+possibly a database password, so keep it that way: if you create it another way, run `chmod 600` on it.
 
 The file can live in either of two places, and both are read:
 
@@ -141,8 +153,9 @@ The agent uses Claude Sonnet 5.5 unless you choose otherwise. The menu in the pa
 (fastest and cheapest), Sonnet 5.5 and Opus 5.5 (strongest) for your next message. The key stays on your computer:
 the browser never receives it.
 
-Every change the agent makes to a deck is written to the deck's history with its reason, and by default it puts
-suggestions on the maybeboard rather than changing the main deck.
+When the agent adds, removes or moves cards, the change is written to the deck's history with the reason it gave,
+and by default it puts suggestions on the maybeboard rather than changing the main deck. The history does not
+keep old versions of the plan: if the agent (or you) rewrites the plan, the previous text is gone.
 
 ## 5. Connect Claude Code or Claude Desktop (optional)
 
@@ -238,13 +251,24 @@ Then restart the web app. Your decks and settings are outside the code folder an
 
 ## Backing up and moving your decks
 
-Each deck is one JSON file in the decks folder (`./dh paths` shows it; normally
-`~/.local/share/deck-helper/decks`), with uploaded cover images in its `covers` subfolder. Copying that folder is a
-complete backup, and copying it to the same place on another computer moves your decks there.
-
 ```bash
-cp -a ~/.local/share/deck-helper/decks ~/deck-backup-$(date +%F)
+./dh store export ~/deck-backup-$(date +%F)
 ```
+
+This writes every deck, and every uploaded cover image, into a new folder of deck files. It works wherever your
+decks are kept, and the folder it makes is a complete backup.
+
+Unless you have set `DECKHELPER_DATABASE_URL`, your decks are already plain files: one JSON file per deck in the
+decks folder (normally `~/.local/share/deck-helper/decks`), with cover images in its `covers` subfolder. Then
+copying that folder is an equally good backup, and copying it to the same place on another computer moves your
+decks there.
+
+**Check before you rely on copying the folder.** Run `./dh paths` and look at `deck_store`:
+
+- `"files"`: the decks are in the folder shown as `decks_dir`. Copy it.
+- `"postgres"`: the decks are in the database. `decks_dir` is still printed, but it holds at most the files from
+  before you moved to the database, so copying it would save an old state. Use `./dh store export`, or the
+  database's own backups: [DATABASE.md](DATABASE.md#backups-and-going-back-to-files).
 
 The cache folder holds only downloaded card data. It can be deleted at any time and is rebuilt as needed.
 

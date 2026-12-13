@@ -164,9 +164,13 @@ If devices can't connect and a firewall is on, this rule is usually what is miss
   `http://localhost:8787`, the button works.
 - **Photos work from phones.** "Take photo" opens the phone's camera. Reading the photo needs the API key, set on
   the server.
-- **Two people editing the same deck.** Every save is checked against the version it started from. If someone
-  else changed the deck in between, the later save is refused and the page says "This deck was just changed
-  elsewhere, so the edit wasn't saved. It's reloaded now: try again." Nothing is silently overwritten.
+- **Two people editing the same deck: coordinate.** There is no locking and no merging. Each edit is applied on
+  the server to the deck as it is at that moment, so adding or removing different cards from two devices works.
+  An edit that replaces something whole does not: if two people have **Edit plan** open, the second to save
+  replaces the first one's text without a warning, and the same goes for a block's purpose or the deck's name.
+  The only collision deck-helper catches is two saves landing at the same instant, where the later one is refused
+  with "This deck was just changed elsewhere, so the edit wasn't saved. It's reloaded now: try again." A page
+  shows other people's changes after you switch back to its browser tab or make an edit yourself.
 - **View settings are per device.** Card size, grouping, sorting and the pieces you tick in the Combos tab's game
   mode are remembered in each browser, not shared. A playtest game is not saved anywhere: closing the playtester
   ends it.
@@ -194,12 +198,19 @@ sudo systemctl restart deck-helper
 
 ## Backups
 
-The decks are files on the server, in the folder `./dh paths` prints as `decks_dir` (normally
-`~/.local/share/deck-helper/decks`). Copy that folder somewhere else from time to time:
+On the server, in the `deck-helper` folder, as the user the service runs as:
 
 ```bash
-cp -a ~/.local/share/deck-helper/decks ~/deck-backup-$(date +%F)
+./dh store export ~/deck-backup-$(date +%F)
 ```
+
+This writes every deck and uploaded cover image into a new folder of deck files. Copy that folder off the server
+from time to time. It works wherever the decks are kept.
+
+If `./dh paths` shows `"deck_store": "files"` (the default), the decks are also plain files in the folder it
+prints as `decks_dir`, and copying that folder is an equally complete backup. If it shows `"postgres"`, the decks
+are in the database and `decks_dir` is not where they live: use the command above or
+[the database's own backups](DATABASE.md#backups-and-going-back-to-files).
 
 ## Away from home
 

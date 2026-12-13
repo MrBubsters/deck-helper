@@ -7,10 +7,10 @@ You edit decks in a web app with full card art. Behind it, one engine pulls card
 actually play" from EDHREC and combos from Commander Spellbook, so it can recommend cards, check your mana, find the
 combos you didn't know you had, and let you goldfish a few turns. The same engine is open to AI agents (Claude
 Desktop, Claude Code or the built-in agent panel), which can build and tune decks for you and record the reason for
-every change they make.
+each card they add or cut.
 
-Your decks stay on your machine as plain files with a full change history. Moxfield and Archidekt are places you
-import from and publish to; they are not where the deck lives.
+Your decks stay on your machine as plain files, each with a history of its card changes. Moxfield and Archidekt
+are places you import from and publish to; they are not where the deck lives.
 
 ![The Cards tab of a Krenko deck: the deck list on the left, the commander, plan and card art grid on the right](docs/images/web-cards.webp)
 
@@ -70,7 +70,10 @@ app, and the other way round.
 ## Quick start
 
 You need [Node.js](https://nodejs.org) 22.18 or newer, git and an internet connection (card data is fetched from
-Scryfall, EDHREC and Commander Spellbook as you go, then cached).
+Scryfall, EDHREC and Commander Spellbook as you go, then cached). The repository is private: you also need a
+GitHub account that has been given access, with an SSH key added to it. Without an SSH key, clone with
+`gh repo clone MrBubsters/deck-helper` instead (see
+[Getting started](docs/GETTING-STARTED.md#1-install)).
 
 ```bash
 git clone git@github.com:MrBubsters/deck-helper.git
@@ -147,12 +150,14 @@ the sites as import sources and publish targets:
 
 | What | Where (under your home folder) |
 |---|---|
-| Decks, one JSON file each, plus uploaded cover images | `~/.local/share/deck-helper/decks` |
+| Decks, one JSON file each, plus uploaded cover images (unless you chose the [database](docs/DATABASE.md)) | `~/.local/share/deck-helper/decks` |
 | Cached card data (safe to delete) | `~/.cache/deck-helper` |
 | Your settings file | `~/.config/deck-helper/.env`, or `.env` in the deck-helper folder |
 
-`./dh paths` prints the folders in use. To back up your decks, copy the decks folder. Settings, and how to move
-these folders, are covered in [Getting started](docs/GETTING-STARTED.md#3-settings-optional).
+`./dh paths` prints the folders in use. To back up your decks, run `./dh store export <folder>`, or copy the decks
+folder if you have not moved your decks into a database (see
+[backing up](docs/GETTING-STARTED.md#backing-up-and-moving-your-decks)). Settings, and how to move these folders,
+are covered in [Getting started](docs/GETTING-STARTED.md#3-settings-optional).
 
 ## Documentation
 
