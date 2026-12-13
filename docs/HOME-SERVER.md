@@ -52,7 +52,9 @@ That is fine on a home network where you trust every device. It follows that:
   - Any other reason, such as "Model '...' was not found. Check DECKHELPER_MODEL.", means working credentials may
     well be there, and the features turn on once that cause is fixed.
 
-  The server checks again every time it is asked, so the answer can change without a restart.
+  An "off" answer is checked again each time the server is asked, so it can turn into "on" without a restart. An
+  "on" answer is remembered until the server restarts, even if the credentials are removed or revoked meanwhile.
+  So after you change or remove credentials, restart deck-helper and then ask again.
 
   The answer belongs to the copy that is running: ask again after you set it up as a service in step 3, because a
   service's environment is not your terminal's.
@@ -272,7 +274,19 @@ Copy that folder off the server from time to time. It works wherever the decks a
 
 **Always export into a folder that doesn't exist yet**, as the command above does. A deck that is already in the
 destination folder is skipped, not updated, and the command still reports success. Check the output: `skipped`
-and `failed` must both be empty (`[]`) for the backup to be complete.
+and `failed` must both be empty (`[]`).
+
+**Back up while nobody is editing.** The export, like a copy of the folder, reads the decks one after another and
+does not freeze them. A deck renamed, or a cover image replaced, while it runs can be missing from the backup
+without any error. For a backup you can rely on, stop the service first and start it again afterwards:
+
+```bash
+sudo systemctl stop deck-helper
+./dh store export ~/deck-backup-$(date +%F-%H%M%S)
+sudo systemctl start deck-helper
+```
+
+Also pause anything else that edits the decks, such as an agent working through the command line or MCP server.
 
 If `./dh paths` shows `"deck_store": "files"` (the default), the decks are also plain files in the folder it
 prints as `decks_dir`, and copying that folder is an equally complete backup. If it shows `"postgres"`, the decks

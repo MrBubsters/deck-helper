@@ -154,7 +154,9 @@ now: update deck-helper on this site") instead of showing or deleting everyone's
 4. Start one site (or run `./dh store info`): it upgrades the tables in a single transaction.
 5. Add your account and claim the decks (above), set `DECKHELPER_OWNER` where needed, then start the rest.
 
-There is no downgrade: to go back, restore the dump from step 1.
+There is no downgrade. To go back, restore the dump from step 1 **into a new, empty database** (see
+[Restoring a dump](#restoring-a-dump)) and point the older deck-helper at that. Restoring over the upgraded
+database does not work.
 
 ## Backups and going back to files
 
@@ -192,13 +194,35 @@ the database server in the folder with `docker-compose.yml`:
   docker compose exec -T db pg_dump -Fc -U deckhelper deckhelper > ~/deckhelper-dumps/deckhelper-$(date +%F-%H%M%S).dump)
 ```
 
-Restore a dump with the same password-free URL; `pg_restore` asks for the password too:
-
-```bash
-pg_restore --clean -d 'postgres://deckhelper@db.example.lan:5432/deckhelper' ~/deckhelper-dumps/deckhelper-<date>.dump
-```
-
 A dump holds everyone's decks and login sessions: keep it private (mode 0600, never in a shared folder).
+
+A dump is a consistent snapshot even while sites are running. The two deck-file exports are not: run them while
+nothing is editing the decks (stop the sites, or accept that a deck renamed or a cover replaced during the export
+can be missing from it).
+
+### Restoring a dump
+
+Restore into a new, empty database, never over the one in use. Restoring over an existing database can fail
+part-way and leave a mixture, in particular after the upgrade to accounts, which replaced tables the older dump
+expects with views of the same names.
+
+1. Stop every site and client that uses the database.
+2. On the database server, create an empty database owned by the same user (with Docker, put
+   `docker compose exec db` in front and use `-U deckhelper` instead of `sudo -u postgres`):
+
+   ```bash
+   sudo -u postgres createdb --owner deckhelper deckhelper_restored
+   ```
+
+3. Restore into it. `pg_restore` asks for the password; `--exit-on-error` stops at the first problem instead of
+   carrying on with a partial restore:
+
+   ```bash
+   pg_restore --exit-on-error -d 'postgres://deckhelper@db.example.lan:5432/deckhelper_restored' ~/deckhelper-dumps/deckhelper-<date>.dump
+   ```
+
+4. Change `DECKHELPER_DATABASE_URL` on every site to end in `/deckhelper_restored`, start one site and check
+   `./dh store info`. Use the deck-helper version the dump was made with, or a newer one.
 
 ### Going back to files
 

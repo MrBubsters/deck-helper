@@ -299,8 +299,11 @@ time. It works wherever your decks are kept.
 
 **Always export into a folder that doesn't exist yet**, as the command above does. A deck that is already in the
 destination folder is skipped, not updated, and the command still reports success, so exporting into an old
-backup folder leaves the old copies in place. Check the output: `skipped` and `failed` must both be empty (`[]`)
-for the backup to be complete.
+backup folder leaves the old copies in place. Check the output: `skipped` and `failed` must both be empty (`[]`).
+
+**Back up while nothing is editing your decks.** Neither the export nor a copy of the folder freezes the decks
+while it runs, so a deck renamed or a cover image replaced at that moment can be missing from the backup without
+any error. Stop the web app (`Ctrl+C`), and any agent working on your decks, before you back up.
 
 Unless you have set `DECKHELPER_DATABASE_URL`, your decks are already plain files: one JSON file per deck in the
 decks folder (normally `~/.local/share/deck-helper/decks`), with cover images in its `covers` subfolder. Then
