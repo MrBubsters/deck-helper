@@ -104,6 +104,17 @@ export class LoginLimiter {
     if (this.byClient.size > MAX_TRACKED_CLIENTS) this.byClient.delete(this.byClient.keys().next().value!);
   }
 
+  /** Takes back one try counted for this client (the most recent), e.g. a reserved try that turned out fine. */
+  release(client: string): void {
+    const mine = this.byClient.get(client);
+    if (!mine?.length) return;
+    const last = mine[mine.length - 1];
+    if (mine.length > 1) this.byClient.set(client, mine.slice(0, -1));
+    else this.byClient.delete(client);
+    const at = this.overall.lastIndexOf(last);
+    if (at >= 0) this.overall.splice(at, 1);
+  }
+
   /** A successful login clears this client's count and takes its tries back out of the overall count. */
   recordSuccess(client: string, tries = 1): void {
     const refund = Math.min(tries, this.byClient.get(client)?.length ?? 0, this.overall.length);
@@ -277,6 +288,9 @@ export interface AuthOptions {
   now?: () => number;
 }
 
+/** The header the UI sends with every API call: the id of the account it loaded as (from /api/session). */
+export const ACCOUNT_HEADER = "x-deck-helper-account";
+
 /** Paths a logged-out browser may use: the login pages, what they need, and logout (harmless without a session). */
 const PUBLIC_PATHS = new Set(["/login", "/login/verify", "/login.css", "/favicon.svg", "/logout"]);
 
@@ -325,6 +339,12 @@ export function installAuth(app: Hono<any>, options: AuthOptions): void {
   app.use("*", async (c, next) => {
     if (PUBLIC_PATHS.has(c.req.path)) return next();
     const signedIn = await accounts.userFor(c.req.raw.headers);
+    // A page binds its API calls to the account it loaded as (ACCOUNT_HEADER). After someone else logs in on the same
+    // browser, an older tab's calls carry the old account: refuse them, so it can't show or edit the new account's
+    // decks under the old account's view. The UI reloads on this answer.
+    const bound = c.req.header(ACCOUNT_HEADER);
+    if (signedIn && bound !== undefined && bound !== signedIn.user.id)
+      return c.json({ error: "account_changed", message: "Someone else logged in on this browser. Reload the page." }, 409, noStore);
     if (signedIn) {
       appendCookies(c, signedIn.setCookies);
       c.set("user", signedIn.user);
@@ -376,26 +396,30 @@ export function installAuth(app: Hono<any>, options: AuthOptions): void {
     const busyWait = failedLately.retryAfter(client) ? wrongCodesOverall.retryAfter(EVERYONE) : 0;
     if (busyWait)
       return c.html(codePage(next, email, `Too many wrong codes lately. Wait ${minutes(busyWait)} and try again.`), 429, { ...noStore, "Retry-After": String(busyWait) });
+    // Count this check as a wrong code before awaiting it, and take that back if it succeeds. Otherwise several
+    // checks sent at once would all pass the pauses above before the first failure was counted: the client is
+    // marked (and the pauses apply to it) from its first check on.
+    wrongCodesOverall.recordAttempt(EVERYONE);
+    failedLately.recordAttempt(client);
+    if (email) {
+      wrongCodesPerEmail.recordAttempt(email);
+      failedForEmail.recordAttempt(clientEmail(client, email));
+    }
     const result = await accounts.signIn(email, code.replace(/\s/g, ""));
     if (!result.ok) {
       const from = JSON.stringify(clientAddress(c, !!options.trustProxy));
       console.warn(`deck-helper: failed login code for ${JSON.stringify(email)} from ${from}`);
-      wrongCodesOverall.recordAttempt(EVERYONE);
-      failedLately.recordAttempt(client);
       if (wrongCodesOverall.retryAfter(EVERYONE)) {
         if (!warnedOverall)
           console.error(`deck-helper: SECURITY: wrong login codes from everyone together reached the hourly limit (DECKHELPER_LOGIN_WRONG_CODES_PER_HOUR); clients that sent one are paused. Someone may be guessing, or the limit is too low for the member count.`);
         warnedOverall = true;
       } else warnedOverall = false;
-      if (email) {
-        wrongCodesPerEmail.recordAttempt(email);
-        failedForEmail.recordAttempt(clientEmail(client, email));
-        if (wrongCodesPerEmail.retryAfter(email))
-          console.error(`deck-helper: SECURITY: ${EMAIL_LIMITS.wrongCodesPerDay.perClient} wrong codes for ${JSON.stringify(email)} in a day (last from ${from}); clients that sent them are paused for that address for up to 24 hours. Someone may be guessing.`);
-      }
+      if (email && wrongCodesPerEmail.retryAfter(email))
+        console.error(`deck-helper: SECURITY: ${EMAIL_LIMITS.wrongCodesPerDay.perClient} wrong codes for ${JSON.stringify(email)} in a day (last from ${from}); clients that sent them are paused for that address for up to 24 hours. Someone may be guessing.`);
       // one message for every failure (wrong, expired, used up, unknown email), so it tells nothing about the email
       return c.html(codePage(next, email, "That code is wrong or has expired."), 401, noStore);
     }
+    wrongCodesOverall.release(EVERYONE); // this check's reservation: successes never use up the overall limit
     clients.recordSuccess(client, 2); // the code request and this check
     wrongCodesPerEmail.recordSuccess(email, Number.POSITIVE_INFINITY); // a typo or two earlier today doesn't count against them
     failedForEmail.recordSuccess(clientEmail(client, email));
@@ -405,7 +429,11 @@ export function installAuth(app: Hono<any>, options: AuthOptions): void {
   });
 
   app.post("/logout", async (c) => {
-    appendCookies(c, await accounts.signOut(c.req.raw.headers));
+    const { revoked, setCookies } = await accounts.signOut(c.req.raw.headers);
+    appendCookies(c, setCookies); // this browser is logged out either way
+    if (!revoked)
+      return c.html(page(`${alert("This browser is logged out, but the server couldn't end the session itself, so it stays valid until it expires. If someone else may have this device's cookies, ask the site's admin to end your sessions.")}
+<p class="note"><a href="/login">Log in again</a></p>`), 500, noStore);
     return c.redirect("/login", 303);
   });
 }

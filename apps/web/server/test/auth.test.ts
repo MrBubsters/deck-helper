@@ -227,6 +227,26 @@ describe("hosted app: login", () => {
     });
   });
 
+  test("checks sent all at once from a new client still get one wrong code past a pause, not one each", async () => {
+    // the email's pause
+    const hosted = await hostedApp({ trustProxy: true });
+    await quietly(async () => {
+      for (let i = 0; i < EMAIL_LIMITS.wrongCodesPerDay.perClient; i++)
+        await sendCode(hosted.app, "bob@example.com", ZEROS, { "x-forwarded-for": "198.51.100.1" });
+      const fresh = { "x-forwarded-for": "198.51.100.2" };
+      const statuses = (await Promise.all(Array.from({ length: 5 }, () => sendCode(hosted.app, "bob@example.com", ZEROS, fresh)))).map((r) => r.status);
+      assert.deepEqual(statuses.sort(), [401, 429, 429, 429, 429]);
+    });
+    // the everyone-together pause
+    const busy = await hostedApp({ trustProxy: true, wrongCodesPerHour: 1 });
+    await quietly(async () => {
+      assert.equal((await sendCode(busy.app, "guess@example.com", ZEROS, { "x-forwarded-for": "198.51.100.1" })).status, 401);
+      const fresh = { "x-forwarded-for": "198.51.100.3" };
+      const statuses = (await Promise.all(Array.from({ length: 5 }, (_, i) => sendCode(busy.app, `guess${i}@example.com`, ZEROS, fresh)))).map((r) => r.status);
+      assert.deepEqual(statuses.sort(), [401, 429, 429, 429, 429]);
+    });
+  });
+
   test("a successful login forgives that email's earlier wrong codes", async () => {
     const hosted = await hostedApp({ trustProxy: true });
     await quietly(async () => {
@@ -291,14 +311,66 @@ describe("hosted app: login", () => {
     const hosted = await hostedApp();
     const { app } = hosted;
     const cookie = await logIn(hosted, "bob@example.com");
-    assert.deepEqual(await (await app.request(request("/api/session", { cookie }))).json(), { auth: true, user: { email: "bob@example.com", role: "member" } });
+    const bobId = (await hosted.accounts.findUser("bob@example.com"))!.id;
+    assert.deepEqual(await (await app.request(request("/api/session", { cookie }))).json(), {
+      auth: true, account: bobId, user: { email: "bob@example.com", role: "member" },
+    });
     assert.equal((await app.request(request("/api/decks", { cookie }))).status, 200);
     const created = await app.request(request("/api/decks", { method: "POST", cookie, headers: { "content-type": "application/json" }, body: JSON.stringify({ name: "Auth Test" }) }));
     assert.equal(created.status, 200, await created.clone().text());
 
     const logout = await app.request(request("/logout", { method: "POST", cookie }));
     assert.equal(logout.status, 303);
+    assert.ok(logout.headers.getSetCookie().some((c) => c.startsWith(`${SESSION_COOKIE}=;`) && /Max-Age=0/i.test(c)), "the cookie is expired");
+    assert.equal((await hosted.pool.query(`SELECT 1 FROM "session"`)).rows.length, 0, "the session is gone from the database");
     assert.equal((await app.request(request("/api/decks", { cookie }))).status, 401);
+  });
+
+  test("logout that can't end the session on the server still logs the browser out, and says so", async () => {
+    const hosted = await hostedApp();
+    const cookie = await logIn(hosted, "bob@example.com");
+    await hosted.pool.query(`ALTER TABLE "session" RENAME TO session_away`); // the accounts database fails
+    let logout: Response;
+    const errors = await quietly(async () => {
+      logout = await hosted.app.request(request("/logout", { method: "POST", cookie }));
+    });
+    await hosted.pool.query(`ALTER TABLE session_away RENAME TO "session"`);
+    assert.equal(logout!.status, 500);
+    assert.ok(logout!.headers.getSetCookie().some((c) => c.startsWith(`${SESSION_COOKIE}=;`) && /Max-Age=0/i.test(c)), "the cookie is expired anyway");
+    assert.match(await logout!.text(), /couldn.*t end the session/);
+    assert.ok(errors.some((line) => /couldn't end a session/.test(line)), errors.join("\n"));
+  });
+
+  test("a tab still open as one account can't touch another's decks after a switch on the same browser", async () => {
+    const hosted = await hostedApp();
+    const { app } = hosted;
+    // both have a deck with the same slug
+    const alice = await logIn(hosted, "alice@example.com");
+    const aliceId = (await hosted.accounts.findUser("alice@example.com"))!.id;
+    const create = (cookie: string, notes: string) =>
+      app.request(request("/api/decks", { method: "POST", cookie, headers: { "content-type": "application/json" }, body: JSON.stringify({ name: "Same Name", notes }) }));
+    assert.equal((await create(alice, "alice's")).status, 200);
+    const bob = await logIn(hosted, "bob@example.com");
+    const bobId = (await hosted.accounts.findUser("bob@example.com"))!.id;
+    assert.equal((await create(bob, "bob's")).status, 200);
+
+    // Alice's tab (bound to her account) now sends the browser's cookie, which is Bob's
+    const fromAlicesTab = (path: string, init: { method?: string; body?: string } = {}) =>
+      app.request(request(path, { ...init, cookie: bob, headers: { "content-type": "application/json", "x-deck-helper-account": aliceId } }));
+    for (const [path, init] of [
+      ["/api/decks/same-name", {}],
+      ["/api/decks/same-name", { method: "PATCH", body: JSON.stringify({ notes: "edited from alice's tab" }) }],
+      ["/api/decks/same-name", { method: "DELETE" }],
+    ] as const) {
+      const res = await fromAlicesTab(path, init);
+      assert.equal(res.status, 409, `${init.method ?? "GET"} ${path}`);
+      assert.equal(((await res.json()) as { error: string }).error, "account_changed");
+    }
+    assert.equal((await (await hosted.storeOf("bob@example.com")).get("same-name"))!.data.notes, "bob's", "bob's deck untouched");
+    assert.equal((await (await hosted.storeOf("alice@example.com")).get("same-name"))!.data.notes, "alice's");
+    // the same call bound to the account that is signed in goes through
+    const own = await app.request(request("/api/decks/same-name", { cookie: bob, headers: { "x-deck-helper-account": bobId } }));
+    assert.equal(own.status, 200);
   });
 
   test("removing someone, or changing their role, ends their sessions at once", async () => {
@@ -421,7 +493,7 @@ describe("hosted app: login", () => {
 describe("app without accounts (local use)", () => {
   test("says so, and still refuses cross-site writes", async () => {
     const app = createApp(noClaude());
-    assert.deepEqual(await (await app.request(localRequest("/api/session"))).json(), { auth: false, user: null });
+    assert.deepEqual(await (await app.request(localRequest("/api/session"))).json(), { auth: false, account: null, user: null });
     const res = await app.request(localRequest("/api/decks", { method: "POST", headers: { "content-type": "text/plain", origin: "https://evil.example", "sec-fetch-site": "cross-site" }, body: JSON.stringify({ name: "x" }) }));
     assert.equal(res.status, 403);
   });

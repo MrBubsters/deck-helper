@@ -20,9 +20,18 @@ const FIXTURE = join(import.meta.dirname, "../../core/test/fixtures/python-writt
 const stops: (() => Promise<void>)[] = [];
 async function serve(): Promise<{ db: PGlite; url: string }> {
   const db = await PGlite.create();
-  const port = 30000 + Math.floor(Math.random() * 20000);
-  const server = new PGLiteSocketServer({ db, port, host: "127.0.0.1", maxConnections: 8 });
-  await server.start();
+  // a random port; other test files run at the same time, so try another if this one is taken
+  let server: PGLiteSocketServer, port: number;
+  for (let attempt = 1; ; attempt++) {
+    port = 30000 + Math.floor(Math.random() * 20000);
+    server = new PGLiteSocketServer({ db, port, host: "127.0.0.1", maxConnections: 8 });
+    try {
+      await server.start();
+      break;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EADDRINUSE" || attempt === 10) throw error;
+    }
+  }
   stops.push(async () => {
     await server.stop();
     await db.close();
@@ -180,21 +189,64 @@ describe("owners", () => {
     }
   });
 
-  test("claim: unowned decks and covers go to an account; a slug it already has stays unowned", async () => {
+  test("claim: unowned decks go to an account with their covers; a slug it already has stays unowned", async () => {
     const url = await withAccounts();
     const pool = createPool(url, { max: 1 });
     try {
       const unowned = PostgresStore.forPool(pool, ""), alice = PostgresStore.forPool(pool, "u-alice");
-      await unowned.put("krenko", deck("Krenko"));
-      await unowned.put("atraxa", deck("Atraxa", { notes: "old" }));
+      const upload = (name: string) => ({ cover: { upload: name } });
+      await unowned.put("krenko", deck("Krenko", upload("krenko-1.png")));
+      await unowned.put("atraxa", deck("Atraxa", { notes: "old", ...upload("atraxa-1.png") }));
+      // a cover two decks share (from before duplicates got their own copy): one is claimed, one is kept
+      await unowned.put("shared-a", deck("Shared A", upload("shared-1.png")));
+      await unowned.put("zur", deck("Zur", upload("shared-1.png")));
+      // alice has a different image under this cover's name: claiming would show hers on this deck
+      await unowned.put("clash", deck("Clash", upload("clash-1.png")));
       await unowned.putCover("krenko-1.png", new Uint8Array([9]), "image/png");
+      await unowned.putCover("atraxa-1.png", new Uint8Array([8]), "image/png");
+      await unowned.putCover("shared-1.png", new Uint8Array([7]), "image/png");
+      await unowned.putCover("clash-1.png", new Uint8Array([6]), "image/png");
+      await unowned.putCover("stray-1.png", new Uint8Array([5]), "image/png"); // no deck uses it
       await alice.put("atraxa", deck("Atraxa", { notes: "alice's" }));
-      assert.deepEqual(await claimUnownedDecks(pool, "u-alice"), { claimed: ["krenko"], kept: ["atraxa"] });
-      assert.deepEqual(await alice.slugs(), ["atraxa", "krenko"]);
+      await alice.put("zur", deck("Zur", { notes: "alice's" }));
+      await alice.putCover("clash-1.png", new Uint8Array([1]), "image/png");
+
+      assert.deepEqual(await claimUnownedDecks(pool, "u-alice"), { claimed: ["krenko", "shared-a"], kept: ["atraxa", "clash", "zur"] });
+      assert.deepEqual(await alice.slugs(), ["atraxa", "krenko", "shared-a", "zur"]);
       assert.equal((await alice.get("atraxa"))!.data.notes, "alice's");
+      assert.deepEqual(await alice.covers(), ["clash-1.png", "krenko-1.png", "shared-1.png"]);
       assert.deepEqual(await alice.getCover("krenko-1.png"), new Uint8Array([9]));
-      assert.deepEqual(await unowned.slugs(), ["atraxa"]);
+      assert.deepEqual(await alice.getCover("shared-1.png"), new Uint8Array([7]));
+      assert.deepEqual(await alice.getCover("clash-1.png"), new Uint8Array([1]), "alice's own image is untouched");
+      // the decks that stayed unowned keep their images
+      assert.deepEqual(await unowned.slugs(), ["atraxa", "clash", "zur"]);
+      assert.deepEqual(await unowned.covers(), ["atraxa-1.png", "clash-1.png", "shared-1.png", "stray-1.png"]);
+      assert.deepEqual(await unowned.getCover("shared-1.png"), new Uint8Array([7]));
+      // a later claim by another account gets the kept decks with their images
+      assert.deepEqual(await claimUnownedDecks(pool, "u-bob"), { claimed: ["atraxa", "clash", "zur"], kept: [] });
+      const bob = PostgresStore.forPool(pool, "u-bob");
+      assert.deepEqual(await bob.getCover("atraxa-1.png"), new Uint8Array([8]));
+      assert.deepEqual(await bob.getCover("clash-1.png"), new Uint8Array([6]));
+      assert.deepEqual(await unowned.covers(), ["stray-1.png"]);
       assert.throws(() => claimUnownedDecks(pool, ""), /account id/);
+    } finally {
+      await pool.end();
+    }
+  });
+
+  test("an account's store writes nothing once the account is gone", async () => {
+    const url = await withAccounts();
+    const pool = createPool(url, { max: 1 });
+    try {
+      const bob = PostgresStore.forPool(pool, "u-bob");
+      await bob.put("one", deck("One"));
+      await pool.query(`DELETE FROM "user" WHERE id = 'u-bob'`);
+      await assert.rejects(bob.put("two", deck("Two")), /account was removed/);
+      await assert.rejects(bob.put("one", deck("One"), { overwrite: true }), /account was removed/);
+      await assert.rejects(bob.putCover("two-1.png", new Uint8Array([1]), "image/png"), /account was removed/);
+      assert.deepEqual(await bob.slugs(), ["one"]);
+      assert.deepEqual(await bob.covers(), []);
+      await assert.rejects(PostgresStore.forPool(pool, "u-alice").put("one", deck("One"), { expected: "1" }), DeckConflict, "a slug clash is still a conflict");
     } finally {
       await pool.end();
     }
@@ -202,14 +254,19 @@ describe("owners", () => {
 });
 
 describe("schema", () => {
-  test("upgrades the first release's tables (no owners) in place; a newer schema is refused", async () => {
-    const { db: old, url } = await serve();
-    // as PR #45 left a database: no meta table, slug-only keys
-    await old.exec(`CREATE TABLE decks (slug text PRIMARY KEY, data json NOT NULL, version bigint NOT NULL DEFAULT 1,
+  /** A database as PR #45 left it: no meta table, slug-only keys, one deck with a cover. */
+  async function firstRelease() {
+    const served = await serve();
+    await served.db.exec(`CREATE TABLE decks (slug text PRIMARY KEY, data json NOT NULL, version bigint NOT NULL DEFAULT 1,
                       updated_at timestamptz NOT NULL DEFAULT now());
       CREATE TABLE deck_covers (name text PRIMARY KEY, type text NOT NULL, bytes bytea NOT NULL, created_at timestamptz NOT NULL DEFAULT now());
       INSERT INTO decks (slug, data, version) VALUES ('kept', '{"name": "Kept", "notes": "from before"}', 7);
       INSERT INTO deck_covers (name, type, bytes) VALUES ('kept-1.png', 'image/png', '\\x0102');`);
+    return served;
+  }
+
+  test("moves the first release's decks (no owners) into the owned tables; a newer schema is refused", async () => {
+    const { db: old, url } = await firstRelease();
     const s = await PostgresStore.open(url, { max: 1 });
     try {
       assert.equal(s.owner, "");
@@ -220,15 +277,63 @@ describe("schema", () => {
       await s.close();
     }
     await (await PostgresStore.open(url, { max: 1 })).close(); // opening again is harmless
-    assert.equal((await old.query<{ value: string }>("SELECT value FROM deck_helper_meta WHERE key = 'deck_schema'")).rows[0].value, "2");
+    assert.equal((await old.query<{ value: string }>("SELECT value FROM deck_helper_meta WHERE key = 'deck_schema'")).rows[0].value, "3");
     await old.exec("UPDATE deck_helper_meta SET value = '99' WHERE key = 'deck_schema'");
     await assert.rejects(PostgresStore.open(url, { max: 1 }), /version 99.*update it/);
+  });
+
+  test("a site still on the first release can't read, change or delete anyone's decks after the upgrade", async () => {
+    const { db: old, url } = await firstRelease();
+    const pool = createPool(url, { max: 1 });
+    try {
+      await migrateDecks(pool);
+      await PostgresStore.forPool(pool, "").put("other", deck("Other"));
+      // the first release's statements, as its store ran them (no owner, no meta table)
+      const legacy = {
+        schema: `CREATE TABLE IF NOT EXISTS decks (slug text PRIMARY KEY, data json NOT NULL, version bigint NOT NULL DEFAULT 1,
+                   updated_at timestamptz NOT NULL DEFAULT now());
+                 CREATE TABLE IF NOT EXISTS deck_covers (name text PRIMARY KEY, type text NOT NULL, bytes bytea NOT NULL,
+                   created_at timestamptz NOT NULL DEFAULT now());`,
+        reads: [
+          ["SELECT slug, data, version FROM decks WHERE slug = $1", ["kept"]],
+          ["SELECT 1 FROM decks WHERE slug = $1", ["kept"]],
+          [`SELECT slug FROM decks ORDER BY slug COLLATE "C"`, []],
+          [`SELECT slug, data, version FROM decks ORDER BY slug COLLATE "C"`, []],
+          ["SELECT bytes FROM deck_covers WHERE name = $1", ["kept-1.png"]],
+          [`SELECT name FROM deck_covers ORDER BY name COLLATE "C"`, []],
+        ],
+        writes: [
+          [`INSERT INTO decks (slug, data) VALUES ($1, $2::text::json)
+            ON CONFLICT (slug) DO UPDATE SET data = excluded.data, version = decks.version + 1, updated_at = now() RETURNING version`, ["kept", "{}"]],
+          ["INSERT INTO decks (slug, data) VALUES ($1, $2::text::json) ON CONFLICT (slug) DO NOTHING RETURNING version", ["new", "{}"]],
+          ["UPDATE decks SET data = $2::text::json, version = version + 1, updated_at = now() WHERE slug = $1 AND version = $3 RETURNING version", ["kept", "{}", "7"]],
+          ["DELETE FROM decks WHERE slug = $1 RETURNING slug", ["kept"]],
+          ["INSERT INTO deck_covers (name, type, bytes) VALUES ($1, $2, $3) ON CONFLICT (name) DO UPDATE SET type = excluded.type, bytes = excluded.bytes", ["x.png", "image/png", Buffer.from([1])]],
+          ["DELETE FROM deck_covers WHERE name = $1", ["kept-1.png"]],
+        ],
+      };
+      await pool.query(legacy.schema); // its startup: no error, and no fresh empty table either
+      // reads say why; writes are refused by Postgres itself (a view over a function can't be written to)
+      for (const [sql, params] of legacy.reads as [string, unknown[]][])
+        await assert.rejects(pool.query(sql, params), /has accounts now: update deck-helper/, sql);
+      for (const [sql, params] of legacy.writes as [string, unknown[]][])
+        await assert.rejects(pool.query(sql, params), /has accounts now|cannot (insert into|update|delete from) view/, sql);
+      const unowned = PostgresStore.forPool(pool, "");
+      assert.deepEqual(await unowned.slugs(), ["kept", "other"], "nothing changed");
+      assert.equal((await unowned.get("kept"))!.version, "7");
+      assert.deepEqual(await unowned.covers(), ["kept-1.png"]);
+      const kinds = await old.query<{ relname: string; relkind: string }>(
+        `SELECT relname, relkind FROM pg_class WHERE relname IN ('decks', 'deck_covers') ORDER BY relname`);
+      assert.deepEqual(kinds.rows, [{ relname: "deck_covers", relkind: "v" }, { relname: "decks", relkind: "v" }]);
+    } finally {
+      await pool.end();
+    }
   });
 });
 
 describe("deck-helper on a shared database", () => {
   before(async () => {
-    await db.exec("TRUNCATE decks, deck_covers"); // start from an empty database, not the store tests' leftovers
+    await db.exec("TRUNCATE owned_decks, owned_deck_covers"); // start from an empty database, not the store tests' leftovers
     const root = mkdtempSync(join(tmpdir(), "dh-pg-test-"));
     process.env.DECKHELPER_DECKS_DIR = join(root, "decks");
     process.env.DECKHELPER_CACHE_DIR = join(root, "cache");

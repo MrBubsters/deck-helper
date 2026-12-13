@@ -33,9 +33,18 @@ after(async () => {
  */
 export async function testDatabase(): Promise<{ url: string; pool: Pool; db: PGlite }> {
   const db = await PGlite.create();
-  const port = 30000 + Math.floor(Math.random() * 20000);
-  const server = new PGLiteSocketServer({ db, port, host: "127.0.0.1", maxConnections: 8 });
-  await server.start();
+  // a random port; the test files run in parallel, so try another if this one is taken
+  let server: PGLiteSocketServer, port: number;
+  for (let attempt = 1; ; attempt++) {
+    port = 30000 + Math.floor(Math.random() * 20000);
+    server = new PGLiteSocketServer({ db, port, host: "127.0.0.1", maxConnections: 8 });
+    try {
+      await server.start();
+      break;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EADDRINUSE" || attempt === 10) throw error;
+    }
+  }
   const url = `postgres://postgres:postgres@127.0.0.1:${port}/postgres`;
   const pool = createPool(url, { max: 1 });
   running.push(async () => {

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, test } from "node:test";
@@ -104,6 +104,23 @@ describe("dh end to end", () => {
     assert.equal(dh(["--help"]).code, 0);
     assert.match(dh(["deck", "--help"]).out, /import-url/);
     assert.match(dh(["recommend", "--help"]).out, /--role \{counterspell,draw/);
+  });
+
+  test("store export: a deck that can't be written fails the run (exit 1) and the report says which", () => {
+    assert.equal(dh(["deck", "import", "-", "--name", "Export Check"], "Deck\n10 Mountain\n").code, 0);
+    const ok = join(root, "backup-ok");
+    let r = dh(["store", "export", ok]);
+    assert.equal(r.code, 0, r.err);
+    assert.deepEqual(r.json().failed, []);
+    // the destination already has a folder where this deck's file must go
+    const broken = join(root, "backup-broken");
+    mkdirSync(join(broken, "export-check.json"), { recursive: true });
+    r = dh(["store", "export", broken, "--overwrite"]);
+    assert.equal(r.code, 1, "a partial copy isn't a success");
+    const report = r.json();
+    assert.deepEqual(report.failed.map((f: { slug: string }) => f.slug), ["export-check"]);
+    assert.ok(report.copied.includes("krenko-goblins"), "the other decks are still copied");
+    assert.match(r.err, /1 of \d+ decks failed to copy/);
   });
 
   test("./dh shim runs from any directory", () => {

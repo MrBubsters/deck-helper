@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api } from "./api";
+import { api, watchAccount } from "./api";
 import type { DeckSummary } from "./types";
 import DeckView from "./components/DeckView";
 import NewDeckDialog from "./components/NewDeckDialog";
@@ -121,6 +121,7 @@ function Shell() {
   // the signed-in account on a hosted server; null when running locally without accounts
   const [account, setAccount] = useState<string | null>(null);
   useEffect(() => { api.session().then((s) => setAccount(s.auth ? (s.user?.email ?? "") : null)).catch(() => {}); }, []);
+  useEffect(watchAccount, []); // a tab shown again after someone else logged in on this browser reloads as them
   useEffect(() => { setShowNew(false); setNavOpen(false); }, [slug]); // navigating closes the dialog and the phone menu
 
   return (

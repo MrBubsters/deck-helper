@@ -45,7 +45,7 @@ export interface HistoryEntry {
 /**
  * The deck's cover art (thumbnail + header banner). Default (null): the commander's art, or for decks without a
  * commander the most-played nonland card. `card` picks a card's art; `url` links an image; `upload` names an image
- * in the deck store (<decksDir>/covers/ or the database's deck_covers table).
+ * in the deck store (<decksDir>/covers/ or the database's owned_deck_covers table).
  */
 export type Cover = { card: string } | { url: string } | { upload: string };
 

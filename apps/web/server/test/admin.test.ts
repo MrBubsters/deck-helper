@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { after, before, describe, test } from "node:test";
 import Anthropic from "@anthropic-ai/sdk";
 import { Deck, FileStore } from "@deck-helper/core";
-import { PostgresStore } from "@deck-helper/store-postgres";
+import { PostgresStore, createPool } from "@deck-helper/store-postgres";
 import { runAdmin } from "../admin.ts";
 import { BUDGET_USED_UP, apiErrorMessage, isBudgetError } from "../agent.ts";
 import { estimateCost, migrateUsageTable, monthlyUsage, recordUsage } from "../usage.ts";
@@ -59,10 +59,24 @@ describe("dh-web users", () => {
     assert.equal(refused.code, 1);
     assert.match(refused.text, /has 1 decks/);
     assert.match((await admin(url, "users", "list")).text, /friend@example\.com/, "still there after the refusal");
-    const removed = await admin(url, "users", "remove", "friend@example.com", "--delete-decks");
-    assert.equal(removed.code, 0);
-    assert.match(removed.text, /deleted 1 decks/);
-    assert.doesNotMatch((await admin(url, "users", "list")).text, /friend@example\.com/);
+    // a request of friend's that is still running when the account goes (the server's store for their id)
+    const pool = createPool(url, { max: 1 });
+    try {
+      const { rows } = await pool.query<{ id: string }>(`SELECT id FROM "user" WHERE email = 'friend@example.com'`);
+      const inFlight = PostgresStore.forPool(pool, rows[0].id);
+      const removed = await admin(url, "users", "remove", "friend@example.com", "--delete-decks");
+      assert.equal(removed.code, 0);
+      assert.match(removed.text, /deleted 1 decks/);
+      assert.doesNotMatch((await admin(url, "users", "list")).text, /friend@example\.com/);
+      // ...can't bring decks or covers back for an account that no longer exists
+      await assert.rejects(inFlight.put("late", deck("Late")), /account was removed/);
+      await assert.rejects(inFlight.put("late", deck("Late"), { overwrite: true }), /account was removed/);
+      await assert.rejects(inFlight.putCover("late-1.png", new Uint8Array([1]), "image/png"), /account was removed/);
+      const left = await pool.query(`SELECT 1 FROM owned_decks WHERE owner_id = $1 UNION ALL SELECT 1 FROM owned_deck_covers WHERE owner_id = $1`, [rows[0].id]);
+      assert.equal(left.rows.length, 0, "nothing left without an owner");
+    } finally {
+      await pool.end();
+    }
     assert.equal((await admin(url, "users", "remove", "nobody@example.com")).code, 1);
   });
 
@@ -70,9 +84,10 @@ describe("dh-web users", () => {
     const { url } = await testDatabase();
     // decks moved in before accounts existed (dh store migrate): no owner
     await asOwner(url, undefined, async (store) => {
-      await store.put("krenko", deck("Krenko", "unowned krenko"));
-      await store.put("atraxa", deck("Atraxa"));
+      await store.put("krenko", { ...deck("Krenko", "unowned krenko"), cover: { upload: "krenko-1.png" } });
+      await store.put("atraxa", { ...deck("Atraxa"), cover: { upload: "atraxa-1.png" } });
       await store.putCover("krenko-1.png", new Uint8Array([1, 2, 3]), "image/png");
+      await store.putCover("atraxa-1.png", new Uint8Array([4, 5, 6]), "image/png");
     });
     await admin(url, "users", "add", "owner@example.com", "--admin");
     await assert.rejects(PostgresStore.open(url), /set DECKHELPER_OWNER/, "a front end without a login must say whose decks");
@@ -88,7 +103,15 @@ describe("dh-web users", () => {
       assert.equal((await store.get("atraxa"))!.data.notes, "the account's own", "not overwritten");
       assert.equal((await store.get("krenko"))!.data.notes, "unowned krenko");
       assert.deepEqual(await store.getCover("krenko-1.png"), new Uint8Array([1, 2, 3]));
+      assert.deepEqual(await store.covers(), ["krenko-1.png"], "only the claimed deck's cover moves");
     });
+    // the deck that stayed unowned keeps its uploaded image
+    const pool = createPool(url, { max: 1 });
+    try {
+      assert.deepEqual(await PostgresStore.forPool(pool, "").getCover("atraxa-1.png"), new Uint8Array([4, 5, 6]));
+    } finally {
+      await pool.end();
+    }
     assert.equal((await admin(url, "users", "claim-decks", "stranger@example.com")).code, 1);
   });
 

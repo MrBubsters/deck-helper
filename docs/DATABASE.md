@@ -113,6 +113,21 @@ existed (step 3) have no owner. Once the database has accounts:
 
 `dh-web users list` shows how many decks each account has, and how many have no owner.
 
+## Upgrading to accounts
+
+The first deck-helper that kept decks here (before accounts) read every deck in the database, whoever's it is. The
+upgrade to accounts moves the decks into new tables and leaves the old table names as views that raise an error.
+So once one site has upgraded, a site still running the old version stops working ("this deck database has accounts
+now: update deck-helper on this site") instead of showing or deleting everyone's decks. Upgrade every site together:
+
+1. `pg_dump` the database (see Backups below).
+2. Stop every site and client that uses the database: each `dh-web`, MCP server, and anything that runs `./dh`.
+3. Update the code on each of them (`git pull`, `npm install`).
+4. Start one site (or run `./dh store info`): it upgrades the tables in a single transaction.
+5. Add your account and claim the decks (above), set `DECKHELPER_OWNER` where needed, then start the rest.
+
+There is no downgrade: to go back, restore the dump from step 1.
+
 ## Backups and going back to files
 
 ```bash
@@ -134,8 +149,9 @@ site together.
 
 | Table | Columns |
 |---|---|
-| `decks` | `owner_id` + `slug` (primary key), `data` (`json`: the deck file exactly as written), `version`, `updated_at` |
-| `deck_covers` | `owner_id` + `name` (primary key), `type` (image MIME type), `bytes`, `created_at` |
+| `owned_decks` | `owner_id` + `slug` (primary key), `data` (`json`: the deck file exactly as written), `version`, `updated_at` |
+| `owned_deck_covers` | `owner_id` + `name` (primary key), `type` (image MIME type), `bytes`, `created_at` |
+| `decks`, `deck_covers` | views that raise an error: the first release's names, kept so its sites can't touch the decks (see "Upgrading to accounts") |
 | `deck_helper_meta` | `key`, `value`: schema versions |
 | `agent_usage` | hosted mode: one row per agent API call (user, tokens, estimated cost) |
 | `user`, `session`, `account`, `verification` | hosted mode: accounts and logins (better-auth) |

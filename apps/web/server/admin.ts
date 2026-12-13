@@ -10,7 +10,7 @@ import { resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { FileStore, copyStore, redactUrl } from "@deck-helper/core";
 import {
-  PostgresStore, claimUnownedDecks, createPool, deckCountsByOwner, deleteOwnerDecks, migrateDecks, type Pool,
+  PostgresStore, claimUnownedDecks, createPool, deckCountsByOwner, migrateDecks, type Pool,
 } from "@deck-helper/store-postgres";
 import { AccountError, openAccounts, type Accounts } from "./accounts.ts";
 import { migrateUsageTable, monthlyUsage } from "./usage.ts";
@@ -96,14 +96,9 @@ export async function runAdmin(argv: string[]): Promise<number> {
           const user = await accounts.addUser(email ?? "", values.admin ? "admin" : "member");
           console.log(`added ${user.email} (${user.role}). They can log in with an emailed code now; tell them the address of the site.`);
         } else if (action === "remove") {
-          // Decks belong to the account's id, which a re-added email doesn't get back: never leave them orphaned.
           const user = await owner(accounts, email);
-          const decks = (await deckCountsByOwner(pool)).get(user.id) ?? 0;
-          if (decks && !values["delete-decks"])
-            throw new UsageError(`${user.email} has ${decks} decks. Save them first if wanted (dh-web export-decks ${user.email} <dir>), then remove with --delete-decks.`);
-          await accounts.removeUser(user.email);
-          const deleted = await deleteOwnerDecks(pool, user.id);
-          console.log(`removed ${user.email} and ended their sessions${deleted ? `; deleted ${deleted} decks` : ""}.`);
+          const { deletedDecks } = await accounts.removeUser(user.email, { deleteDecks: values["delete-decks"] });
+          console.log(`removed ${user.email} and ended their sessions${deletedDecks ? `; deleted ${deletedDecks} decks` : ""}.`);
         } else if (action === "role") {
           if (role !== "admin" && role !== "member") throw new UsageError("the role is admin or member");
           const user = await accounts.setRole(email ?? "", role);

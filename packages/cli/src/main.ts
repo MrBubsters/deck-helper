@@ -31,7 +31,17 @@ function brief(c: Candidate): string {
 const BOARD = ["mainboard", "maybeboard", "sideboard"] as const;
 const BUDGET = ["budget", "expensive"] as const;
 
-type Handler = (a: Record<string, any>) => Promise<void> | void;
+/** Runs a command. A number it returns is the exit code (default 0). */
+type Handler = (a: Record<string, any>) => Promise<void | number> | void | number;
+
+/** Prints a store copy's report; exit code 1 when any deck failed, so scripts don't take a partial copy for a backup. */
+async function emitCopy(copy: ReturnType<typeof copyStore>): Promise<number> {
+  const result = await copy;
+  await emit(result);
+  if (!result.failed.length) return 0;
+  console.error(`dh: ${result.failed.length} of ${result.failed.length + result.copied.length + result.skipped.length} decks failed to copy (see "failed")`);
+  return 1;
+}
 interface Command extends CommandSpec {
   run: Handler;
 }
@@ -412,7 +422,7 @@ const TOP: Record<string, Command | Group> = {
         async run(a) {
           if (!config.databaseUrl) throw new BadRequest("Set DECKHELPER_DATABASE_URL (in the environment or a .env file) to the database to migrate into.");
           const from = new FileStore(a.fromDir ?? config.decksDir);
-          await emit(copyStore(from, await deckStore(), { overwrite: a.overwrite }));
+          return emitCopy(copyStore(from, await deckStore(), { overwrite: a.overwrite }));
         },
       },
       export: {
@@ -420,7 +430,7 @@ const TOP: Record<string, Command | Group> = {
         positionals: [{ name: "dir" }],
         options: { overwrite: { type: "boolean", help: "replace deck files the directory already has" } },
         async run(a) {
-          await emit(copyStore(await deckStore(), new FileStore(a.dir), { overwrite: a.overwrite }));
+          return emitCopy(copyStore(await deckStore(), new FileStore(a.dir), { overwrite: a.overwrite }));
         },
       },
     },
@@ -468,8 +478,7 @@ export async function main(argv: string[]): Promise<number> {
       console.log(usage(path, cmd));
       return 0;
     }
-    await cmd.run(parse(cmd, args));
-    return 0;
+    return (await cmd.run(parse(cmd, args))) ?? 0;
   } catch (e) {
     if (e instanceof UsageError) console.error(`dh: ${e.message}\n(run \`dh --help\`)`);
     else if (e instanceof DeckStoreUnavailable) console.error(`dh: ${e.message}`);

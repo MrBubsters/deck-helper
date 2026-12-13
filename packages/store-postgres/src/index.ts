@@ -8,12 +8,18 @@
  *
  * Tables (created and upgraded on connect, see MIGRATIONS):
  *
- *   decks        owner_id, slug (primary key together), data (the deck file's JSON, as written), version, updated_at
- *   deck_covers  owner_id, name (primary key together), type (image MIME type), bytes, created_at
+ *   owned_decks        owner_id, slug (primary key together), data (the deck file's JSON, as written), version, updated_at
+ *   owned_deck_covers  owner_id, name (primary key together), type (image MIME type), bytes, created_at
  *
  * `owner_id` is the account id of the hosted web app's user the deck belongs to, or '' for decks with no owner
  * (a database without accounts, or decks moved in before accounts existed: `dh-web users claim-decks` gives them
  * to an account). A PostgresStore is opened for one owner and every statement it runs is limited to that owner.
+ * An account's store writes only while the account exists (see ACCOUNT_EXISTS), so a removed account's decks
+ * can't come back through a request that was still running.
+ *
+ * The first release (PR #45) kept decks in `decks` and `deck_covers` and read them with no owner filter. The upgrade
+ * moves them into the owned tables and leaves views that raise an error under the old names, so a site still running
+ * that release fails loudly instead of showing, or deleting, every account's decks.
  *
  * `data` is `json`, not `jsonb`: it keeps the deck file's text, key order included, so exports write back the same
  * files. Writes are versioned: a save from a deck loaded at an older version is refused (DeckConflict).
@@ -46,13 +52,45 @@ const MIGRATIONS: string[] = [
      bytes      bytea NOT NULL,
      created_at timestamptz NOT NULL DEFAULT now()
    );`,
-  // owners: existing decks and covers get '' (no owner)
+  // owners, added in place: existing decks and covers get '' (no owner). Never released alone: version 3 follows in
+  // the same transaction and moves the rows out.
   `ALTER TABLE decks ADD COLUMN owner_id text NOT NULL DEFAULT '';
    ALTER TABLE decks DROP CONSTRAINT decks_pkey;
    ALTER TABLE decks ADD PRIMARY KEY (owner_id, slug);
    ALTER TABLE deck_covers ADD COLUMN owner_id text NOT NULL DEFAULT '';
    ALTER TABLE deck_covers DROP CONSTRAINT deck_covers_pkey;
    ALTER TABLE deck_covers ADD PRIMARY KEY (owner_id, name);`,
+  // Owned decks get tables of their own. The old names become views that raise an error, so the first release (which
+  // runs CREATE TABLE IF NOT EXISTS decks, then queries with no owner) can't read every account's decks, delete them
+  // by slug, or start a fresh empty table: an existing view turns its CREATE into a no-op.
+  `CREATE TABLE owned_decks (
+     owner_id   text NOT NULL,
+     slug       text NOT NULL,
+     data       json NOT NULL,
+     version    bigint NOT NULL DEFAULT 1,
+     updated_at timestamptz NOT NULL DEFAULT now(),
+     PRIMARY KEY (owner_id, slug)
+   );
+   CREATE TABLE owned_deck_covers (
+     owner_id   text NOT NULL,
+     name       text NOT NULL,
+     type       text NOT NULL,
+     bytes      bytea NOT NULL,
+     created_at timestamptz NOT NULL DEFAULT now(),
+     PRIMARY KEY (owner_id, name)
+   );
+   INSERT INTO owned_decks (owner_id, slug, data, version, updated_at) SELECT owner_id, slug, data, version, updated_at FROM decks;
+   INSERT INTO owned_deck_covers (owner_id, name, type, bytes, created_at) SELECT owner_id, name, type, bytes, created_at FROM deck_covers;
+   DROP TABLE decks;
+   DROP TABLE deck_covers;
+   CREATE FUNCTION deck_helper_retired_tables()
+     RETURNS TABLE (slug text, data json, version bigint, updated_at timestamptz, name text, type text, bytes bytea, created_at timestamptz)
+     LANGUAGE plpgsql VOLATILE AS $$
+   BEGIN
+     RAISE EXCEPTION 'this deck database has accounts now: update deck-helper on this site (docs/DATABASE.md, "Upgrading to accounts")';
+   END $$;
+   CREATE VIEW decks AS SELECT slug, data, version, updated_at FROM deck_helper_retired_tables();
+   CREATE VIEW deck_covers AS SELECT name, type, bytes, created_at FROM deck_helper_retired_tables();`,
 ];
 
 /** Runs `fn` with one connection inside a transaction; rolls back if it throws. */
@@ -128,7 +166,15 @@ const conflict = {
   changed: (slug: string) => new DeckConflict(`Deck '${slug}' changed elsewhere since it was loaded (another site, the CLI or the agent); reload it and try again`),
   gone: (slug: string) => new DeckConflict(`Deck '${slug}' changed or was removed elsewhere; reload it and try again`),
   taken: (slug: string) => new DeckConflict(`Deck '${slug}' already exists (it was just created elsewhere); pick another name or reload`),
+  removed: () => new DeckConflict("This account was removed, so its decks can't be saved"),
 };
+
+/**
+ * The condition on every row an account's store inserts: the account ($1) still exists. FOR KEY SHARE holds its row
+ * until the write commits, and removing an account locks that row FOR UPDATE first (removeAccount), so the two take
+ * turns: a write that got there first is counted (and deleted with --delete-decks), and a later one inserts nothing.
+ */
+const ACCOUNT_EXISTS = `WHERE EXISTS (SELECT 1 FROM "user" WHERE id = $1 FOR KEY SHARE)`;
 
 export class PostgresStore implements DeckStore {
   readonly kind = "postgres";
@@ -177,23 +223,33 @@ export class PostgresStore implements DeckStore {
   }
 
   async get(slug: string): Promise<StoredDeck | null> {
-    const { rows } = await this.pool.query<Row>("SELECT slug, data, version FROM decks WHERE owner_id = $1 AND slug = $2", [this.owner, slug]);
+    const { rows } = await this.pool.query<Row>("SELECT slug, data, version FROM owned_decks WHERE owner_id = $1 AND slug = $2", [this.owner, slug]);
     return rows[0] ? { slug: rows[0].slug, data: rows[0].data, version: String(rows[0].version) } : null;
   }
 
   async has(slug: string) {
-    return (await this.pool.query("SELECT 1 FROM decks WHERE owner_id = $1 AND slug = $2", [this.owner, slug])).rows.length > 0;
+    return (await this.pool.query("SELECT 1 FROM owned_decks WHERE owner_id = $1 AND slug = $2", [this.owner, slug])).rows.length > 0;
   }
 
   // COLLATE "C" sorts by code point, like the file store's directory listing.
   async slugs() {
-    const { rows } = await this.pool.query<{ slug: string }>(`SELECT slug FROM decks WHERE owner_id = $1 ORDER BY slug COLLATE "C"`, [this.owner]);
+    const { rows } = await this.pool.query<{ slug: string }>(`SELECT slug FROM owned_decks WHERE owner_id = $1 ORDER BY slug COLLATE "C"`, [this.owner]);
     return rows.map((r) => r.slug);
   }
 
   async all() {
-    const { rows } = await this.pool.query<Row>(`SELECT slug, data, version FROM decks WHERE owner_id = $1 ORDER BY slug COLLATE "C"`, [this.owner]);
+    const { rows } = await this.pool.query<Row>(`SELECT slug, data, version FROM owned_decks WHERE owner_id = $1 ORDER BY slug COLLATE "C"`, [this.owner]);
     return rows.map((r) => ({ slug: r.slug, data: r.data, version: String(r.version) }));
+  }
+
+  /** What an INSERT ... SELECT adds a row on: for an account, only while it exists; for no owner, always. */
+  private get guard(): string {
+    return this.owner ? ACCOUNT_EXISTS : "";
+  }
+
+  /** An insert that added nothing although no row was in the way: was the account removed meanwhile? */
+  private async accountGone(db: Queryable): Promise<boolean> {
+    return !!this.owner && !(await db.query(`SELECT 1 FROM "user" WHERE id = $1`, [this.owner])).rows.length;
   }
 
   async put(slug: string, data: DeckFile, opts: PutOptions = {}): Promise<string> {
@@ -203,61 +259,61 @@ export class PostgresStore implements DeckStore {
     const overwrite = !!opts.overwrite;
     const owner = this.owner;
     const upsert = (db: Queryable) => db.query<{ version: string }>(
-      `INSERT INTO decks (owner_id, slug, data) VALUES ($1, $2, $3::text::json)
-       ON CONFLICT (owner_id, slug) DO UPDATE SET data = excluded.data, version = decks.version + 1, updated_at = now()
+      `INSERT INTO owned_decks (owner_id, slug, data) SELECT $1::text, $2::text, $3::text::json ${this.guard}
+       ON CONFLICT (owner_id, slug) DO UPDATE SET data = excluded.data, version = owned_decks.version + 1, updated_at = now()
        RETURNING version`, [owner, slug, json]);
     const create = (db: Queryable) => db.query<{ version: string }>(
-      `INSERT INTO decks (owner_id, slug, data) VALUES ($1, $2, $3::text::json)
+      `INSERT INTO owned_decks (owner_id, slug, data) SELECT $1::text, $2::text, $3::text::json ${this.guard}
        ON CONFLICT (owner_id, slug) DO NOTHING RETURNING version`, [owner, slug, json]);
+    /** The version an insert returned; none means the slug was taken, or the account is gone. */
+    const inserted = async (db: Queryable, rows: { version: string }[]) => {
+      if (rows[0]) return String(rows[0].version);
+      throw (await this.accountGone(db)) ? conflict.removed() : conflict.taken(slug);
+    };
 
     if (opts.from && opts.from !== slug) {
       const from = opts.from;
       return transaction(this.pool, async (client) => {
         const gone = overwrite || expected === null
-          ? await client.query("DELETE FROM decks WHERE owner_id = $1 AND slug = $2 RETURNING slug", [owner, from])
-          : await client.query("DELETE FROM decks WHERE owner_id = $1 AND slug = $2 AND version = $3 RETURNING slug", [owner, from, expected]);
+          ? await client.query("DELETE FROM owned_decks WHERE owner_id = $1 AND slug = $2 RETURNING slug", [owner, from])
+          : await client.query("DELETE FROM owned_decks WHERE owner_id = $1 AND slug = $2 AND version = $3 RETURNING slug", [owner, from, expected]);
         if (!gone.rows.length && !overwrite) throw conflict.gone(from);
-        const { rows } = await (overwrite ? upsert(client) : create(client));
-        if (!rows[0]) throw conflict.taken(slug);
-        return String(rows[0].version);
+        return inserted(client, (await (overwrite ? upsert(client) : create(client))).rows);
       });
     }
-    if (overwrite) return String((await upsert(this.pool)).rows[0].version);
-    if (expected === null) {
-      const { rows } = await create(this.pool);
-      if (!rows[0]) throw conflict.taken(slug);
-      return String(rows[0].version);
-    }
+    if (overwrite || expected === null) return inserted(this.pool, (await (overwrite ? upsert(this.pool) : create(this.pool))).rows);
+    // an update never adds a row, so it needs no account check: a removed account's rows are gone already
     const { rows } = await this.pool.query<{ version: string }>(
-      `UPDATE decks SET data = $3::text::json, version = version + 1, updated_at = now()
+      `UPDATE owned_decks SET data = $3::text::json, version = version + 1, updated_at = now()
        WHERE owner_id = $1 AND slug = $2 AND version = $4 RETURNING version`, [owner, slug, json, expected]);
     if (!rows[0]) throw conflict.changed(slug);
     return String(rows[0].version);
   }
 
   async delete(slug: string) {
-    return (await this.pool.query("DELETE FROM decks WHERE owner_id = $1 AND slug = $2 RETURNING slug", [this.owner, slug])).rows.length > 0;
+    return (await this.pool.query("DELETE FROM owned_decks WHERE owner_id = $1 AND slug = $2 RETURNING slug", [this.owner, slug])).rows.length > 0;
   }
 
   async getCover(name: string) {
-    const { rows } = await this.pool.query<{ bytes: Buffer }>("SELECT bytes FROM deck_covers WHERE owner_id = $1 AND name = $2", [this.owner, name]);
+    const { rows } = await this.pool.query<{ bytes: Buffer }>("SELECT bytes FROM owned_deck_covers WHERE owner_id = $1 AND name = $2", [this.owner, name]);
     return rows[0] ? new Uint8Array(rows[0].bytes) : null;
   }
 
   async putCover(name: string, bytes: Uint8Array, type: string) {
-    await this.pool.query(
-      `INSERT INTO deck_covers (owner_id, name, type, bytes) VALUES ($1, $2, $3, $4)
+    const { rowCount } = await this.pool.query(
+      `INSERT INTO owned_deck_covers (owner_id, name, type, bytes) SELECT $1::text, $2::text, $3::text, $4::bytea ${this.guard}
        ON CONFLICT (owner_id, name) DO UPDATE SET type = excluded.type, bytes = excluded.bytes`,
       [this.owner, name, type, Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength)],
     );
+    if (!rowCount) throw conflict.removed(); // an upsert always touches a row unless the guard stopped it
   }
 
   async deleteCover(name: string) {
-    await this.pool.query("DELETE FROM deck_covers WHERE owner_id = $1 AND name = $2", [this.owner, name]);
+    await this.pool.query("DELETE FROM owned_deck_covers WHERE owner_id = $1 AND name = $2", [this.owner, name]);
   }
 
   async covers() {
-    const { rows } = await this.pool.query<{ name: string }>(`SELECT name FROM deck_covers WHERE owner_id = $1 ORDER BY name COLLATE "C"`, [this.owner]);
+    const { rows } = await this.pool.query<{ name: string }>(`SELECT name FROM owned_deck_covers WHERE owner_id = $1 ORDER BY name COLLATE "C"`, [this.owner]);
     return rows.map((r) => r.name);
   }
 
@@ -270,32 +326,78 @@ export class PostgresStore implements DeckStore {
 
 /** How many decks each owner has ('' = no owner). */
 export async function deckCountsByOwner(pool: Pool): Promise<Map<string, number>> {
-  const { rows } = await pool.query<{ owner_id: string; decks: string }>("SELECT owner_id, count(*) AS decks FROM decks GROUP BY owner_id");
+  const { rows } = await pool.query<{ owner_id: string; decks: string }>("SELECT owner_id, count(*) AS decks FROM owned_decks GROUP BY owner_id");
   return new Map(rows.map((r) => [r.owner_id, Number(r.decks)]));
 }
 
-/** Deletes every deck and cover an owner has; returns the number of decks. */
-export function deleteOwnerDecks(pool: Pool, owner: string): Promise<number> {
+/** Deletes every deck and cover an owner has; returns the number of decks. Run it inside a transaction. */
+export async function deleteOwnerDecks(db: Queryable, owner: string): Promise<number> {
+  const decks = (await db.query("DELETE FROM owned_decks WHERE owner_id = $1", [owner])).rowCount ?? 0;
+  await db.query("DELETE FROM owned_deck_covers WHERE owner_id = $1", [owner]);
+  return decks;
+}
+
+/** removeAccount refused: the account still has decks, and deleting them wasn't asked for. */
+export class AccountHasDecks extends Error {
+  override name = "AccountHasDecks";
+  readonly decks: number;
+  constructor(decks: number) {
+    super(`the account has ${decks} decks`);
+    this.decks = decks;
+  }
+}
+
+/**
+ * Removes an account (better-auth's user, its sessions and sign-in records) in one transaction with its decks.
+ * Refused with AccountHasDecks while it has decks, unless `deleteDecks`. The account's row is locked first, so a
+ * deck write that is running finishes and is counted, and one that comes later finds the account gone
+ * (ACCOUNT_EXISTS): nothing is deleted without `deleteDecks`, and nothing is left without an owner.
+ * Returns the number of decks deleted, or null when there is no such account.
+ */
+export function removeAccount(pool: Pool, id: string, opts: { deleteDecks?: boolean } = {}): Promise<number | null> {
   return transaction(pool, async (client) => {
-    const decks = (await client.query("DELETE FROM decks WHERE owner_id = $1", [owner])).rowCount ?? 0;
-    await client.query("DELETE FROM deck_covers WHERE owner_id = $1", [owner]);
+    if (!(await client.query(`SELECT 1 FROM "user" WHERE id = $1 FOR UPDATE`, [id])).rows.length) return null;
+    const { rows } = await client.query<{ n: string }>("SELECT count(*) AS n FROM owned_decks WHERE owner_id = $1", [id]);
+    const decks = Number(rows[0].n);
+    if (decks && !opts.deleteDecks) throw new AccountHasDecks(decks);
+    await deleteOwnerDecks(client, id);
+    await client.query(`DELETE FROM "session" WHERE "userId" = $1`, [id]);
+    await client.query(`DELETE FROM "account" WHERE "userId" = $1`, [id]);
+    await client.query(`DELETE FROM "user" WHERE id = $1`, [id]);
     return decks;
   });
 }
 
 /**
- * Gives every deck with no owner (and its covers) to an account. A deck whose slug the account already uses stays
- * unowned and is listed in `kept`, so nothing is overwritten.
+ * Gives the decks with no owner to an account, with the uploaded covers they use. A deck stays unowned (listed in
+ * `kept`) when the account already has a deck with its slug, or a different cover image under its cover's name, so
+ * nothing of the account's is overwritten. A cover a kept deck also uses is copied rather than moved, so the kept
+ * deck keeps its image; covers no unowned deck uses stay where they are.
  */
 export function claimUnownedDecks(pool: Pool, owner: string): Promise<{ claimed: string[]; kept: string[] }> {
   if (!owner) throw new Error("claiming decks needs an account id");
   return transaction(pool, async (client) => {
-    const claimed = await client.query<{ slug: string }>(
-      `UPDATE decks SET owner_id = $1 WHERE owner_id = '' AND slug NOT IN (SELECT slug FROM decks WHERE owner_id = $1)
-       RETURNING slug`, [owner]);
+    const coverOf = `data->'cover'->>'upload'`;
+    const unowned = (await client.query<{ slug: string; cover: string | null }>(
+      `SELECT slug, ${coverOf} AS cover FROM owned_decks WHERE owner_id = '' ORDER BY slug COLLATE "C" FOR UPDATE`)).rows;
+    const mineSlugs = new Set((await client.query<{ slug: string }>("SELECT slug FROM owned_decks WHERE owner_id = $1", [owner])).rows.map((r) => r.slug));
+    // a cover name the account has already, with other bytes than the unowned one (the same image can be shared)
+    const clashing = new Set((await client.query<{ name: string }>(
+      `SELECT mine.name FROM owned_deck_covers mine JOIN owned_deck_covers theirs ON theirs.name = mine.name AND theirs.owner_id = ''
+       WHERE mine.owner_id = $1 AND mine.bytes IS DISTINCT FROM theirs.bytes`, [owner])).rows.map((r) => r.name));
+    const claim = unowned.filter((d) => !mineSlugs.has(d.slug) && !(d.cover && clashing.has(d.cover)));
+    const claimedSlugs = claim.map((d) => d.slug);
+    const covers = [...new Set(claim.flatMap((d) => (d.cover ? [d.cover] : [])))];
+    await client.query(`UPDATE owned_decks SET owner_id = $1 WHERE owner_id = '' AND slug = ANY($2::text[])`, [owner, claimedSlugs]);
+    // copy the claimed decks' covers to the account, then drop the unowned copies that no unowned deck uses any more
     await client.query(
-      `UPDATE deck_covers SET owner_id = $1 WHERE owner_id = '' AND name NOT IN (SELECT name FROM deck_covers WHERE owner_id = $1)`, [owner]);
-    const kept = await client.query<{ slug: string }>(`SELECT slug FROM decks WHERE owner_id = '' ORDER BY slug COLLATE "C"`);
-    return { claimed: claimed.rows.map((r) => r.slug).sort(), kept: kept.rows.map((r) => r.slug) };
+      `INSERT INTO owned_deck_covers (owner_id, name, type, bytes, created_at)
+       SELECT $1, name, type, bytes, created_at FROM owned_deck_covers WHERE owner_id = '' AND name = ANY($2::text[])
+       ON CONFLICT (owner_id, name) DO NOTHING`, [owner, covers]);
+    await client.query(
+      `DELETE FROM owned_deck_covers WHERE owner_id = '' AND name = ANY($1::text[])
+       AND name NOT IN (SELECT ${coverOf} FROM owned_decks WHERE owner_id = '' AND ${coverOf} IS NOT NULL)`, [covers]);
+    const claimedSet = new Set(claimedSlugs);
+    return { claimed: [...claimedSlugs].sort(), kept: unowned.filter((d) => !claimedSet.has(d.slug)).map((d) => d.slug) };
   });
 }

@@ -131,7 +131,8 @@ export function createApp(agent = new Agent(), options: AppOptions = {}) {
   const isAdmin = (c: Context) => !options.auth || currentUser(c)?.role === "admin";
   app.get("/api/session", (c) => {
     const user = currentUser(c);
-    return c.json({ auth: !!options.auth, user: user ? { email: user.email, role: user.role } : null });
+    // account: what the UI sends back in X-Deck-Helper-Account (auth.ts), so its calls stay with this account
+    return c.json({ auth: !!options.auth, account: user?.id ?? null, user: user ? { email: user.email, role: user.role } : null });
   });
 
   app.onError((e, c) => {

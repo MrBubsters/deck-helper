@@ -15,13 +15,71 @@ function goToLogin(): void {
   window.location.assign(`/login?next=${encodeURIComponent(here)}`);
 }
 
+export interface Session {
+  /** Whether this server requires a login (then the UI shows "Log out"). */
+  auth: boolean;
+  /** The signed-in account's id; null without accounts. */
+  account: string | null;
+  user: { email: string; role: "admin" | "member" } | null;
+}
+
+let pageSession: Promise<Session> | null = null;
+/** The account this page loaded as. Fetched once (again only after a failure) and then fixed for the page's life. */
+function loadSession(): Promise<Session> {
+  pageSession ??= fetch("/api/session")
+    .then(async (res) => {
+      if (res.status === 401) goToLogin();
+      if (!res.ok) throw new ApiError(res.status, `HTTP ${res.status}`);
+      return (await res.json()) as Session;
+    })
+    .catch((e) => {
+      pageSession = null;
+      throw e;
+    });
+  return pageSession;
+}
+
+/**
+ * Headers that bind a call to the page's account: if someone else has logged in on this browser since, the server
+ * refuses the call (409 account_changed) instead of running it against the other account's decks.
+ */
+async function accountHeaders(): Promise<Record<string, string>> {
+  const { account } = await loadSession();
+  return account ? { "X-Deck-Helper-Account": account } : {};
+}
+
+/**
+ * When the tab is shown again, checks that the browser is still logged in as the page's account; reloads (or goes
+ * to the login page) if not, so a tab left open never shows the old account's decks after a switch. Returns a stop.
+ */
+export function watchAccount(): () => void {
+  const check = async () => {
+    if (document.visibilityState !== "visible") return;
+    const page = await loadSession().catch(() => null);
+    if (!page?.auth) return;
+    const res = await fetch("/api/session").catch(() => null);
+    if (!res) return;
+    if (res.status === 401) return goToLogin();
+    const now = (await res.json().catch(() => null)) as Session | null;
+    if (now && now.account !== page.account) window.location.reload();
+  };
+  document.addEventListener("visibilitychange", check);
+  return () => document.removeEventListener("visibilitychange", check);
+}
+
+/** The server says another account logged in on this browser: this page still shows the old one, so reload it. */
+function reloadIfAccountChanged(status: number, body: string): void {
+  if (status === 409 && body.includes('"account_changed"')) window.location.reload();
+}
+
 async function req<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(path, {
     ...init,
-    headers: { "Content-Type": "application/json", ...(init?.headers || {}) },
+    headers: { "Content-Type": "application/json", ...(await accountHeaders()), ...(init?.headers || {}) },
   });
   if (res.status === 401) goToLogin();
   const text = await res.text();
+  reloadIfAccountChanged(res.status, text);
   if (!res.ok) {
     let msg = text;
     try {
@@ -67,8 +125,8 @@ export interface CompareResult {
 }
 
 export const api = {
-  /** Whether this server requires a login (then the UI shows "Log out"). */
-  session: () => req<{ auth: boolean; user: { email: string; role: "admin" | "member" } | null }>("/api/session"),
+  /** Whether this server requires a login, and whose page this is (fixed when the page loads). */
+  session: loadSession,
   listDecks: () => req<{ decks: DeckSummary[] }>("/api/decks").then((r) => r.decks),
   getDeck: (slug: string) => req<Deck>(`/api/decks/${encodeURIComponent(slug)}?cards=true&history=20`),
   formats: () => req<{ formats: FormatInfo[] }>("/api/formats").then((r) => r.formats),
@@ -79,8 +137,18 @@ export const api = {
   importUrl: (b: { url: string; name?: string }) => post<{ slug: string }>("/api/decks/import-url", b),
   setCover: (slug: string, cover: { card?: string; url?: string } | null) => put<unknown>(`/api/decks/${slug}/cover`, cover ?? {}),
   uploadCover: async (slug: string, file: File) => {
-    const res = await fetch(`/api/decks/${slug}/cover/upload`, { method: "POST", headers: { "Content-Type": file.type }, body: file });
-    if (!res.ok) throw new ApiError(res.status, ((await res.json().catch(() => ({}))) as { message?: string }).message || `HTTP ${res.status}`);
+    const res = await fetch(`/api/decks/${slug}/cover/upload`, { method: "POST", headers: { "Content-Type": file.type, ...(await accountHeaders()) }, body: file });
+    if (!res.ok) {
+      const text = await res.text();
+      reloadIfAccountChanged(res.status, text);
+      let message = "";
+      try {
+        message = (JSON.parse(text) as { message?: string }).message ?? "";
+      } catch {
+        /* not JSON */
+      }
+      throw new ApiError(res.status, message || `HTTP ${res.status}`);
+    }
     return res.json();
   },
   duplicateDeck: (slug: string, name?: string) => post<{ slug: string; name: string }>(`/api/decks/${slug}/duplicate`, { name }),
@@ -157,11 +225,15 @@ export const agentApi = {
   chat: async (sid: string, text: string, model: string | undefined, signal: AbortSignal, onEvent: (e: AgentEvent) => void, deck?: string) => {
     const res = await fetch(`/api/agent/sessions/${sid}/messages`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", ...(await accountHeaders()) },
       body: JSON.stringify({ text, model, deck }),
       signal,
     });
-    if (!res.ok || !res.body) throw new ApiError(res.status, (await res.text()) || `HTTP ${res.status}`);
+    if (!res.ok || !res.body) {
+      const body = await res.text();
+      reloadIfAccountChanged(res.status, body);
+      throw new ApiError(res.status, body || `HTTP ${res.status}`);
+    }
     const reader = res.body.getReader();
     const dec = new TextDecoder();
     let buf = "";

@@ -14,7 +14,7 @@
  *   functions directly, so password reset, change email, update user and the like are simply unreachable.
  */
 
-import type { Pool } from "@deck-helper/store-postgres";
+import { AccountHasDecks, removeAccount, type Pool } from "@deck-helper/store-postgres";
 import { betterAuth } from "better-auth";
 import { getMigrations } from "better-auth/db/migration";
 import { emailOTP } from "better-auth/plugins";
@@ -83,6 +83,26 @@ function authOptions(options: AccountsOptions) {
       }),
     ],
   };
+}
+
+/**
+ * The session token in a request's cookie, unverified: the cookie is `<token>.<signature>`. Deleting by an unverified
+ * token is safe: only someone who already has a session's token can name it.
+ */
+function sessionToken(headers: Headers): string | null {
+  for (const part of (headers.get("cookie") ?? "").split(";")) {
+    const [name, ...value] = part.trim().split("=");
+    if (name !== SESSION_COOKIE) continue;
+    let raw: string;
+    try {
+      raw = decodeURIComponent(value.join("="));
+    } catch {
+      return null;
+    }
+    const dot = raw.lastIndexOf(".");
+    return dot > 0 ? raw.slice(0, dot) : null;
+  }
+  return null;
 }
 
 const normalizeEmail = (email: string) => email.trim().toLowerCase();
@@ -158,13 +178,21 @@ export async function openAccounts(options: AccountsOptions) {
       }
     },
 
-    /** Ends the request's session. Returns the Set-Cookie headers that clear the cookie. */
-    async signOut(headers: Headers): Promise<string[]> {
+    /**
+     * Ends the request's session. setCookies always expires the cookie in this browser; `revoked` says whether the
+     * server ended the session too (false when the database failed, so the caller can say so). better-auth's own
+     * signOut logs a failed delete and reports success, so the session row is deleted here instead.
+     */
+    async signOut(headers: Headers): Promise<{ revoked: boolean; setCookies: string[] }> {
+      const setCookies = [`${SESSION_COOKIE}=; Max-Age=0; Path=/; HttpOnly; Secure; SameSite=Strict`];
+      const token = sessionToken(headers);
+      if (!token) return { revoked: true, setCookies }; // no session to end
       try {
-        const result = await auth.api.signOut({ headers, returnHeaders: true });
-        return result.headers.getSetCookie();
-      } catch {
-        return [];
+        await options.pool.query(`DELETE FROM "session" WHERE token = $1`, [token]);
+        return { revoked: true, setCookies };
+      } catch (error) {
+        console.error(`deck-helper: couldn't end a session at logout: ${(error as Error).message}`);
+        return { revoked: false, setCookies };
       }
     },
 
@@ -186,13 +214,25 @@ export async function openAccounts(options: AccountsOptions) {
       return { ...user, role };
     },
 
-    /** Removes the account and ends every session it has. Its decks stay unless the caller deletes them. */
-    async removeUser(email: string): Promise<AccountUser> {
+    /**
+     * Removes the account and ends every session it has, in one transaction with its decks (removeAccount). Refused
+     * while it has decks, unless `deleteDecks`: decks belong to the account's id, which a re-added email doesn't get
+     * back, so they are never left behind.
+     */
+    async removeUser(email: string, opts: { deleteDecks?: boolean } = {}): Promise<AccountUser & { deletedDecks: number }> {
       const user = await findUser(email);
-      if (!user) throw new AccountError(`${normalizeEmail(email)} isn't allowed`);
-      await context.internalAdapter.deleteUserSessions(user.id);
-      await context.internalAdapter.deleteUser(user.id);
-      return user;
+      const missing = () => new AccountError(`${normalizeEmail(email)} isn't allowed`);
+      if (!user) throw missing();
+      try {
+        const deletedDecks = await removeAccount(options.pool, user.id, opts);
+        if (deletedDecks === null) throw missing();
+        return { ...user, deletedDecks };
+      } catch (error) {
+        if (!(error instanceof AccountHasDecks)) throw error;
+        throw new AccountError(
+          `${user.email} has ${error.decks} decks. Save them first if wanted (dh-web export-decks ${user.email} <dir>), then remove with --delete-decks.`,
+        );
+      }
     },
 
     async listUsers(): Promise<(AccountUser & { lastSeen: string | null })[]> {
