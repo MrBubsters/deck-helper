@@ -1,0 +1,200 @@
+# A tour of the web app
+
+What each part of the deck-helper web app does. To install and start it, see
+[GETTING-STARTED.md](GETTING-STARTED.md).
+
+The screenshots show a Krenko, Mob Boss deck seeded from EDHREC's average list.
+
+## The layout
+
+![A deck open on the Cards tab](images/web-cards.webp)
+
+- **Sidebar (left).** Your decks, each with its cover art, color identity and a ring showing its card count.
+  **New / Import** creates a deck or brings one in. The `«` button collapses the sidebar.
+- **Header (top).** The commander (click the card for details), the format menu, the deck's name (click it to
+  rename), the card count against the format's size, the estimated price and the number of blocks. **The plan** is
+  the deck's strategy in your own words; **Edit plan** changes it. The agent and the recommendations read the plan,
+  so it is worth writing. **Cover** changes the deck's cover art.
+- **Tabs.** Cards, Blocks, Recommend, Analyze and Combos, plus Scan, History and Publish under **More**.
+- **Buttons on the right of the tab bar.** **Playtest**, **Agent**, duplicate the deck, delete the deck.
+
+## Cards
+
+The deck itself: the main deck, the maybeboard and the sideboard.
+
+- **Add a card:** type in the box, pick from the suggestions and press Enter. The menu next to it chooses the
+  board the card goes to.
+- **Views:** **Art** shows the cards, **Text** is a compact multi-column list of names and mana costs, **List** is
+  a table. The **Size** slider scales the view.
+- **Group** by type, block, mana value, color, subtype or rarity; **Sort** by mana value, name, color, type, price
+  or rarity. The choices are remembered.
+- **On each card:** `−` and `+` change the number of copies, and `→ maybe` moves it to the maybeboard. Click a card
+  for its full details.
+- **Right-click a card** for more: move it to another board, add it to blocks, make it the commander or a partner,
+  use its art as the deck's cover, or remove it.
+- **Search** opens a panel that takes any Scryfall search (`t:creature o:"create a treasure"`). Drag a result onto
+  the main deck or the maybeboard.
+- You can also drag a card in from a Scryfall or EDHREC page open in another browser tab.
+
+Cards are checked against Scryfall when they are added, so a misspelled name is reported instead of saved.
+
+## Blocks
+
+![The Blocks tab with a block named Goblin makers](images/web-blocks.webp)
+
+A block is a group of cards that serves one goal of the deck, with a one-line purpose: "Goblin makers: fill the
+board so Krenko's doubling gets out of hand fast". Blocks overlap; a good card is usually in two or three. They
+answer "what is this card doing here?", and the cards left **Untagged** are the first candidates to cut.
+
+- Create a block by typing its name, then drag cards onto it. Hold Shift while dragging to move a card out of its
+  old block instead of adding it to both.
+- **Suggest blocks with AI** asks the agent to read the deck and propose blocks. They arrive as suggestions for
+  you to accept or dismiss. (Needs the API key.)
+- Blocks can be published as Moxfield `#tags` (see [Publish](#publish)).
+
+## Recommend
+
+![The Recommend tab with scored card suggestions](images/web-recommend.webp)
+
+Cards the deck doesn't have yet, ranked for it. Narrow the list with the controls at the top:
+
+| Control | Effect |
+|---|---|
+| **Role** | Only cards that do one job: ramp, draw, removal, wipe, tutor, counterspell, protection, recursion, tokens or sacrifice outlet. |
+| **Theme** | One of the commander's EDHREC themes. |
+| **Scryfall query** | Any Scryfall search, limited to the deck's colors automatically. |
+| **max $** | A price ceiling per card. |
+| **new/hot** | Only cards EDHREC lists as new or trending. |
+| **no lands**, **no GC** | Leave out lands; leave out Game Changers. |
+
+Each card shows its score with the numbers behind it: synergy with this commander, the share of the commander's
+decks that play it, and its price. The score is `synergy + 0.6 × inclusion`, plus small bonuses for matching a
+theme or being new. A card with high synergy and low inclusion is a niche pick specific to this commander, which
+is often the most interesting kind. The score ranks cards; it does not know your plan, so read the card.
+
+EDHREC data covers Commander. For 60-card formats, recommendations come from the Scryfall query.
+
+## Analyze
+
+![The Analyze tab: summary, mana curve and roles](images/web-analyze.webp)
+
+A health check for the deck:
+
+- **Summary and issues:** card count against the format's size, color identity, price, the number of Game
+  Changers, and anything illegal: wrong size, cards outside the commander's colors, cards not legal in the
+  format, too many copies.
+- **Mana curve** and the count of each card type.
+- **Roles:** how many lands, ramp, draw, removal and wipes the deck has against a target range, marked **low**
+  when it falls short. Roles are detected from card text with simple patterns: reliable for counting, not for
+  judging a card.
+- **Tokens:** every token and emblem the deck's cards can make, and which cards make them, so you know what to
+  bring.
+
+### Mana base
+
+![The mana base analysis: on-curve rate per color and the hardest spells to cast](images/web-manabase.webp)
+
+**Analyze mana** plays thousands of simulated games to see how often each spell can be cast on curve (on the turn
+equal to its mana value) with this deck's lands, mana rocks and mana creatures.
+
+- **On curve** and **Avg delay** for the whole deck and for each color, next to the number of sources and spells
+  of that color. As a guide, 87% or more on curve with under 0.4 turns of delay is strong; under 80%, or over 0.6
+  turns, needs work.
+- **Swap one spell for a land** shows how much adding one more of each land would help.
+- **Cost reductions:** cards that usually cost less than their printed mana value (Blasphemous Act, for example)
+  can be given a discount or skipped, so they don't drag the numbers down.
+- **Hardest to cast on curve** lists the spells the mana base struggles with most.
+- **Free mulligan** switches the first free mulligan on or off.
+
+## Combos
+
+![The Combos tab listing combos in the deck](images/web-combos.webp)
+
+Combo data comes from [Commander Spellbook](https://commanderspellbook.com).
+
+- **In this deck:** complete combos, with their pieces, what they produce and step-by-step instructions under
+  **How it works**. Badges mark two-card combos and ones that win the game.
+- **One card away:** combos you would complete by adding a single card. Useful for finding upgrades, and for
+  noticing a combo you would rather not add by accident.
+- Combos that a maybeboard card would complete are listed separately.
+- **Bracket estimate:** Commander Spellbook's estimate of the deck's power bracket.
+- **Game mode** is for the table: tick the pieces you have in hand or in play, and the combos you can assemble
+  right now rise to the top.
+
+## Scan (under More)
+
+Reads cards from photos. Needs the API key.
+
+- **Add cards from photos:** lay cards out so every title is visible, take a photo or upload pictures, review what
+  was read, and add it to the deck. Cards whose title was hard to read are marked **CHECK**.
+- **Check physical deck:** photograph the whole deck, about 20 cards per photo. deck-helper counts what it sees
+  and compares it with the list, showing which cards are missing from the photos and which are extra.
+
+## History (under More)
+
+Every change to the deck, newest first: what was added, removed or moved, when, and why. Edits from the web app,
+the command line and agents all land here, and agents are instructed to give a reason for each one.
+
+## Publish
+
+Under **More**. deck-helper keeps the deck; this tab gets it onto a deck site.
+
+1. Link the deck's Moxfield or Archidekt address (optional, for the shortcut button).
+2. Press **Copy decklist**, open the deck on the site, and paste into **Bulk Edit** (Moxfield) or **Import**
+   (Archidekt).
+3. Press **Mark as synced**.
+
+From then on **Changes since last sync** shows what you have added and cut since the site was last updated. Tick
+"Include blocks as Moxfield tags" to publish each card's blocks as `#tags`.
+
+## Playtest
+
+![The playtester on turn 3 with lands and creatures in play](images/web-playtest.webp)
+
+**Playtest** shuffles the deck and deals an opening hand, to see how the deck draws without an opponent. Commander
+decks start at 40 life with the commander in the command zone; other formats start at 20.
+
+- Click a card in hand to play it, or drag it anywhere on the table. Drag along the hand to reorder it.
+- Click a permanent to tap it. Right-click any card for more actions.
+- Cards stay where you put them and can overlap, so an Aura or Equipment can sit on its creature.
+- Click a counter or a creature's power/toughness to add one; Shift-click takes one off. Double-click the
+  power/toughness to type it.
+- Drag a box over cards, or Shift-click them, to select several and act on them together.
+- **Tokens** offers the tokens this deck's cards make.
+
+| Key | Action | Key | Action |
+|---|---|---|---|
+| `N` or `Space` | Next turn | `T` | Tokens |
+| `D` | Draw | `S` | Shuffle |
+| `1`–`9` | Play that card from hand | `M` | Mulligan |
+| `U` | Untap | `+` / `−` | Life up / down |
+| `F` | Search the library | `Ctrl+C` / `Ctrl+V` | Copy and paste (token copies) |
+| `G` | Graveyard | `Ctrl+A` | Select the whole table |
+| `E` | Exile | `Del` | Selection to the graveyard |
+| `L` | Look at the top of the library | `Z` | Undo |
+| `V` | Flip the card under the pointer (`Shift+V` face down) | `R` | Restart |
+| `C` | Counter on the card under the pointer (`Shift+C` removes) | `Esc` | Close |
+
+A game is not saved: closing the playtester ends it.
+
+## Agent
+
+The **Agent** button opens a chat beside the deck. The agent is Claude with deck-helper's tools: it can read the
+deck and its plan, look up and search cards, pull recommendations, analyze, check combos, and edit the deck. It
+needs the API key ([Getting started](GETTING-STARTED.md#4-turn-on-the-ai-features-optional)).
+
+Things to ask it:
+
+- "What are the weakest ten cards for this plan, and what would you replace them with?"
+- "I want more card draw under $5. Put suggestions on the maybeboard."
+- "Does this deck have any two-card combos? I want to stay in bracket 3."
+- "Suggest blocks for this deck."
+
+How it behaves:
+
+- It puts suggestions on the **maybeboard** unless you ask it to change the main deck.
+- Every edit it makes is recorded in **History** with its reason.
+- Its tool calls are shown in the chat, so you can see what it looked up.
+- The menu at the top picks the model for your next message: Haiku 5.5 (fastest, cheapest), Sonnet 5.5 (the
+  default) or Opus 5.5 (strongest reasoning).
+- Chats are kept in memory only and are gone when the app restarts.

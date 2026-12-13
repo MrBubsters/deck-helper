@@ -97,8 +97,9 @@ open an issue for it instead of fixing it in the same PR.
 
 ## This repository: deck-helper
 
-TypeScript npm workspace run directly by Node: `packages/core`, `packages/cli` (`dh`), `packages/mcp`,
-`apps/web` (React UI in `src/`, Hono server in `server/`). How to use the `dh` toolbox is in `CLAUDE.md`.
+TypeScript npm workspace run directly by Node: `packages/core`, `packages/store-postgres`, `packages/cli` (`dh`),
+`packages/mcp`, `apps/web` (React UI in `src/`, Hono server in `server/`). How to use the `dh` toolbox is in
+`CLAUDE.md`; how to run and test the code is in `docs/DEVELOPMENT.md`.
 
 ### Scopes
 
@@ -120,6 +121,7 @@ module name: `scryfall`, `edhrec`, `spellbook`, `deck`, `analysis`, `recommend`,
 ```
 npm test
 npm run typecheck
+npm run build
 ```
 
 ## Before you open the PR

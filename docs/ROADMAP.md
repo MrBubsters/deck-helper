@@ -1,6 +1,6 @@
 # deck-helper: from personal tool to shippable product
 
-Last updated 2026-11-07.
+Research and decisions from 2026-11-07; status and next steps brought up to date on 2026-12-12.
 
 ## Where decks live: research findings
 
@@ -26,10 +26,12 @@ Do not build sync on reverse-engineered write endpoints: they break and may viol
 ```
 packages/core/       @deck-helper/core, no runtime dependencies
   scryfall/edhrec/spellbook/archidekt/moxfield   data clients (rate-limited, SQLite-cached)
-  deck.ts            deck files, text import/export, blocks, history, diff
-  analysis.ts, recommend.ts
+  deck.ts            the Deck model: text import/export, blocks, history, diff
+  store.ts           the deck store: files, or PostgreSQL through packages/store-postgres
+  analysis.ts, manabase.ts, recommend.ts
   service.ts         THE API SURFACE: plain async functions returning JSON-able data
   tools.ts           the agent tool registry (one definition per tool)
+packages/store-postgres/   the PostgreSQL deck store
 packages/cli/        dh       -> service
 packages/mcp/        dh-mcp   -> tools (MCP SDK)
 apps/web/            React UI + Hono server (dh-web) -> service; in-app agent -> tools (Claude SDK)
@@ -56,6 +58,17 @@ Done (0.2.1):
 - In-app agent panel: Claude tool loop over the MCP tool registry (one definition, two front ends), SSE streaming,
   server-side sessions, tool calls shown inline, deck refreshes when the agent edits it
 
+Done (0.3.0, as of 2026-12-12):
+- The TypeScript port (below)
+- Deck formats beyond Commander (Standard, Pauper, Modern, Brawl and others; `dh deck formats`)
+- Blocks, cover art, the Combos tab (Commander Spellbook), the tokens list and the mana base simulation
+- Web editor: grouping and sorting, art/text/list views, a right-click card menu, drag and drop between boards,
+  from the Scryfall search panel and from Scryfall or EDHREC pages
+- Reading cards from photos, and a solo playtester
+- The PostgreSQL deck store ([DATABASE.md](DATABASE.md)) and invite-only accounts
+  ([design/multi-user.md](design/multi-user.md))
+- 38 agent tools in the shared registry
+
 ## TypeScript port
 
 Decided 2026-11-08: move the backend to TypeScript (one language with the UI, shared API types, easier
@@ -75,17 +88,17 @@ packaging; official MCP and Claude SDKs exist for TS). Done in five stacked PRs 
    only Scryfall `edhrec_rank` + role heuristics so recommendations still work if EDHREC closes the door.
    Confirm Commander Spellbook's expectations for the combo API (`backend.commanderspellbook.com`, open and
    keyless; we cache for a day and credit them in the UI) before a public release.
-2. **Web editor polish.** Drag cards between boards; keyboard shortcuts; set/printing picker (Scryfall
-   `/cards/search?q=!"name"&unique=prints`); group-by (type/cmc/color/role); bulk paste into an existing deck;
-   undo via history; light theme.
+2. **Web editor polish.** Keyboard shortcuts; set/printing picker (Scryfall
+   `/cards/search?q=!"name"&unique=prints`); bulk paste into an existing deck; undo via history; light theme.
+   (Dragging between boards and group-by are done.)
 3. **Agent polish.** Persist chat sessions to disk; approval gate for mainboard edits (ask before cutting);
    show the agent's proposed swaps as cards; let the agent see the current tab/selection.
 4. **Moxfield bridge.** Browser extension that reads the open Moxfield deck page in the user's own session
    and sends it to the local app, and pastes the publish text into Bulk Edit. No server-side Moxfield calls.
 5. **Tests and CI.** Record Scryfall/EDHREC/Archidekt fixtures for offline tests of recommend/analyze;
-   GitHub Actions for `unittest` + `npm run build`; publish to PyPI with the built UI included.
-6. **Hosted later.** The web API is already a clean boundary. Multi-user means accounts, a database for
-   decks (same JSON shape), public deck URLs, and the EDHREC/Scryfall caches shared server-side.
+   GitHub Actions for `npm test`, `npm run typecheck` and `npm run build`.
+6. **Hosted.** Accounts and a database for decks (same JSON shape) are built. Not built: sharing decks between
+   users, public deck URLs, and EDHREC/Scryfall caches shared server-side.
 
 ## Running it
 

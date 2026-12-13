@@ -1,0 +1,223 @@
+# Home server: deck-helper for every device on your home network
+
+This guide runs deck-helper on one computer that stays on (a desktop, a mini PC, a home server) and lets you open
+it from the phones, tablets and other computers on the same home network.
+
+```mermaid
+flowchart LR
+  subgraph lan["Your home network"]
+    phone["Phone"]
+    laptop["Laptop"]
+    tablet["Tablet"]
+    server["The always-on computer<br/>deck-helper on port 8787<br/>decks stored here"]
+  end
+  phone --> server
+  laptop --> server
+  tablet --> server
+  server --> net["Scryfall, EDHREC,<br/>Commander Spellbook"]
+```
+
+Do [GETTING-STARTED.md](GETTING-STARTED.md) on that computer first. This guide picks up from a deck-helper that
+already works at `http://127.0.0.1:8787`.
+
+## Read this first: there is no login
+
+In this setup deck-helper has **no accounts and no password**. Anyone who can reach the computer on port 8787 can
+see, edit and delete every deck, and can use the agent on your Anthropic API key if you have set one.
+
+That is fine on a home network where you trust every device. It follows that:
+
+- **Use it only on a network you trust.** Not on shared, office, dorm or guest Wi-Fi.
+- **Never forward port 8787 on your router and never expose it to the internet.** For access away from home, use a
+  private VPN (see [Away from home](#away-from-home)).
+- **Everyone shares one set of decks.** There are no separate users.
+- **If you set an API key, set a monthly spend limit** for it in the [Claude Console](https://platform.claude.com),
+  because everyone on the network can spend on it.
+
+deck-helper enforces the first point as far as it can: it refuses to listen beyond the computer it runs on unless
+you add `--no-auth`, which is you confirming the network is trusted.
+
+## 1. Start it for the network
+
+On the always-on computer, in the `deck-helper` folder:
+
+```bash
+npm run web -- --host 0.0.0.0 --no-auth --no-browser
+```
+
+- `--host 0.0.0.0` listens on every network interface instead of only `127.0.0.1`.
+- `--no-auth` confirms you want that without a login.
+- `--no-browser` stops it from opening a browser window on the server.
+
+It prints:
+
+```
+deck-helper web: http://localhost:8787/
+  accounts: off (local mode, decks in files)
+```
+
+Without `--no-auth` it stops with "--host 0.0.0.0 would let anyone on the network edit your decks without a
+login", which is the safeguard described above.
+
+## 2. Open it from another device
+
+Find the server's address on your network:
+
+```bash
+hostname -I        # Linux: prints something like 192.168.1.50
+```
+
+(On macOS: `ipconfig getifaddr en0`.) On any device on the same network, open `http://192.168.1.50:8787` with your
+server's address in place of `192.168.1.50`.
+
+Home routers often hand out a different address after a restart. To keep the bookmark working, reserve the
+address for the server in your router's settings (usually called a DHCP reservation or static lease).
+
+### Opening it by name
+
+deck-helper answers to IP addresses and to `localhost`, and refuses any other name with "This server doesn't
+answer to that host name" (error 421). This blocks a kind of attack in which a malicious website points its own
+name at a device on your network.
+
+To use a name such as `mypc.local`, tell deck-helper the name is its own:
+
+```bash
+npm run web -- --host 0.0.0.0 --no-auth --no-browser --allowed-host mypc.local
+```
+
+`--allowed-host` can be given several times. The name itself has to resolve on your network already: `.local`
+names work when the server announces itself with mDNS (Avahi on Linux, Bonjour on macOS), and many routers let
+you assign a name to a device.
+
+## 3. Keep it running
+
+Started from a terminal, deck-helper stops when that terminal closes. On Linux, a systemd service starts it at
+boot and restarts it if it fails.
+
+Collect three values first:
+
+```bash
+whoami             # your user name
+pwd                # run inside the deck-helper folder: the folder's full path
+command -v node    # the full path of node
+```
+
+Create `/etc/systemd/system/deck-helper.service` (`sudo nano /etc/systemd/system/deck-helper.service`) with the
+three values filled in:
+
+```ini
+[Unit]
+Description=deck-helper web app (home network)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=YOUR_USER
+WorkingDirectory=/home/YOUR_USER/deck-helper
+ExecStart=/usr/bin/node apps/web/server/main.ts --host 0.0.0.0 --port 8787 --no-auth --no-browser
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
+```
+
+- `User=` is the user who installed deck-helper. The service then uses that user's decks and settings file, the
+  same ones as when you run it by hand.
+- `WorkingDirectory=` is the `deck-helper` folder.
+- `ExecStart=` must begin with the full path that `command -v node` printed. Append `--allowed-host <name>` here
+  if you use one.
+
+Stop any copy you started by hand, then:
+
+```bash
+sudo systemctl daemon-reload
+sudo systemctl enable --now deck-helper     # start now, and at every boot
+systemctl status deck-helper                # "active (running)"
+journalctl -u deck-helper -f                # follow the log; Ctrl+C to stop following
+```
+
+After changing the settings file, restart it: `sudo systemctl restart deck-helper`.
+
+On macOS or Windows there is no systemd; keep a terminal open, or use the system's own way of starting a program at
+login.
+
+## 4. Limit who can reach it (recommended)
+
+If the server runs a firewall, open port 8787 to your home network only. With `ufw` (Ubuntu, Debian), using your
+own network's range in place of `192.168.1.0/24`:
+
+```bash
+sudo ufw allow from 192.168.1.0/24 to any port 8787 proto tcp
+sudo ufw status
+```
+
+The range is your server's address with the last number replaced by `0/24` on a typical home network
+(`192.168.1.50` → `192.168.1.0/24`).
+
+If devices can't connect and a firewall is on, this rule is usually what is missing.
+
+## Things that work differently on the network
+
+- **The "Copy decklist" button on the Publish tab does nothing on other devices.** Browsers allow a page to write
+  to the clipboard only over HTTPS or on `localhost`, and this setup is plain HTTP. Tap the decklist text box
+  below the button instead: it selects the whole list, ready to copy by hand. On the server itself, at
+  `http://localhost:8787`, the button works.
+- **Photos work from phones.** "Take photo" opens the phone's camera. Reading the photo needs the API key, set on
+  the server.
+- **Two people editing the same deck.** Every save is checked against the version it started from. If someone
+  else changed the deck in between, the later save is refused and the page says "This deck was just changed
+  elsewhere, so the edit wasn't saved. It's reloaded now: try again." Nothing is silently overwritten.
+- **View settings are per device.** Card size, grouping, sorting and the pieces you tick in the Combos tab's game
+  mode are remembered in each browser, not shared. A playtest game is not saved anywhere: closing the playtester
+  ends it.
+
+## The agent and the command line
+
+Set `ANTHROPIC_API_KEY` in the settings file **on the server** (see
+[Getting started](GETTING-STARTED.md#4-turn-on-the-ai-features-optional)) and restart the service. The agent then
+works from every device. The key stays on the server; browsers never receive it.
+
+The `./dh` command line and the MCP server work on the server as before, on the same decks. To use them from
+another computer against the same decks, either connect to the server with SSH and run them there, or keep the
+decks in a shared database ([DATABASE.md](DATABASE.md)).
+
+## Updating
+
+On the server, in the `deck-helper` folder:
+
+```bash
+git pull
+npm install
+npm run build
+sudo systemctl restart deck-helper
+```
+
+## Backups
+
+The decks are files on the server, in the folder `./dh paths` prints as `decks_dir` (normally
+`~/.local/share/deck-helper/decks`). Copy that folder somewhere else from time to time:
+
+```bash
+cp -a ~/.local/share/deck-helper/decks ~/deck-backup-$(date +%F)
+```
+
+## Away from home
+
+Don't open the port to the internet. To reach your home deck-helper from elsewhere, put your devices and the
+server on a private VPN such as [Tailscale](https://tailscale.com) or [WireGuard](https://www.wireguard.com), and
+open the server by its VPN address (`http://100.x.y.z:8787` with Tailscale). Only your own devices are on that
+network, which keeps the "trusted network" assumption true. If you open it by a VPN name instead of the address,
+add that name with `--allowed-host`.
+
+## Troubleshooting
+
+| What you see | What to do |
+|---|---|
+| The page doesn't load from another device | Check the app is running with `--host 0.0.0.0` (the default answers only on the server itself), that both devices are on the same network, and the firewall rule in step 4. Guest Wi-Fi usually can't reach other devices. |
+| "This server doesn't answer to that host name" | You opened it by a name. Use the IP address, or add the name with `--allowed-host` ([Opening it by name](#opening-it-by-name)). |
+| It stops with `--host 0.0.0.0 would let anyone on the network edit your decks without a login` | Add `--no-auth`, after reading [Read this first](#read-this-first-there-is-no-login). |
+| The service fails to start | `journalctl -u deck-helper -n 30` shows why. The usual cause is a wrong path in `ExecStart=` or `WorkingDirectory=`. |
+| The page says "UI not built" | Run `npm run build` in the `deck-helper` folder, then `sudo systemctl restart deck-helper`. |
+| `EADDRINUSE` in the log | Another copy is already using port 8787. Stop the one you started by hand. |
+| The address stopped working after a router restart | The server was given a new address. Run `hostname -I` again and reserve the address in the router. |
+| "Copy decklist" does nothing | See [Things that work differently on the network](#things-that-work-differently-on-the-network). |

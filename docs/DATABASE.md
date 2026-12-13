@@ -5,14 +5,19 @@ it keeps them (and uploaded cover images) in PostgreSQL instead, so several deck
 a dev site, read and write the same decks. The CLI, the MCP server, the web app and the in-app agent all use the
 same setting.
 
-```
-   prod site (dh-web) ─┐
-   dev site  (dh-web) ─┼──>  PostgreSQL on its own server  (decks, covers, and with accounts: users, sessions, usage)
-   dh / dh-mcp        ─┘
+Most people don't need this: deck files are simpler, and one deck-helper on a [home server](HOME-SERVER.md)
+already serves every device in the house. Use a database when two or more separate installs must edit the same
+decks.
+
+```mermaid
+flowchart LR
+  prod["prod site (dh-web)"] --> db[("PostgreSQL on its own server<br/>decks and covers;<br/>with accounts: users, sessions, usage")]
+  dev["dev site (dh-web)"] --> db
+  tools["dh and dh-mcp<br/>on any machine"] --> db
 ```
 
-The hosted web app (accounts with emailed login codes, see [DEPLOYMENT.md](DEPLOYMENT.md)) keeps its accounts,
-sessions and agent usage in the same database, so a login works on every site that shares it.
+A deck-helper server that runs with accounts keeps its accounts, sessions and agent usage in the same database, so
+a login works on every site that shares it.
 
 **Both sites write to the same decks:** an edit on dev changes the deck on prod too. Use a separate database (and
 `dh store export` / `dh store migrate` to copy decks between them) if you want dev to be a sandbox.
@@ -97,7 +102,11 @@ The deck files are only read, never changed, and stay where they are. Keep them 
 ## Accounts and owners
 
 Every deck belongs to an owner: an account of the hosted web app, or no one. Decks moved in before any account
-existed (step 3) have no owner. Once the database has accounts:
+existed (step 3) have no owner. If you never run deck-helper with accounts, every deck stays unowned and this
+section doesn't apply.
+
+In the commands below, `dh-web` stands for `node apps/web/server/main.ts`, run in the `deck-helper` folder on a
+machine whose settings include `DECKHELPER_DATABASE_URL`. Once the database has accounts:
 
 - Give the unowned decks to your account (once, after `dh-web users add you@example.com --admin`):
 
