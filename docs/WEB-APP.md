@@ -71,9 +71,10 @@ its commander. Two controls add candidates and the rest filter them:
 
 To see only what a query finds, use **Search** on the Cards tab instead.
 
-Every candidate must be legal in the deck's format. For a deck with a commander, candidates, including the
-query's, are also limited to the commander's color identity. A deck without a commander (the 60-card formats) has
-no automatic color limit, so put one in the query yourself, for example `id<=WU`.
+Every candidate must be legal in the deck's format (the **Custom** format has no legality check). For a deck with
+a commander, candidates, including the query's, are also limited to the commander's color identity. A deck in a
+format without a commander (Standard, Modern, Pauper and so on) has no automatic color limit, so put one in the
+query yourself, for example `id<=WU`.
 
 Each card shows its score with the numbers behind it: synergy with this commander, the share of the commander's
 decks that play it, and its price. The score is `synergy + 0.6 × inclusion`, plus small bonuses for appearing on a
@@ -83,8 +84,8 @@ pick specific to this commander, which is often the most interesting kind.
 This ranking is built from EDHREC and Scryfall data only. It does **not** read the deck's plan, so read the card
 and judge it against the plan yourself, or ask the [agent](#agent), which does read the plan.
 
-EDHREC data covers Commander. For 60-card formats there are no EDHREC candidates, so the list is whatever the
-Scryfall query finds.
+EDHREC data is built around commanders. In a format without a commander there are no EDHREC candidates, so the
+list is whatever the Scryfall query finds.
 
 ## Analyze
 
@@ -150,13 +151,15 @@ and agents are instructed to give a reason for each one. Renames, format and com
 block edits and mana analysis settings are logged too.
 
 It is a log, not a way to undo, and it is not complete: **edits to the plan are not recorded**, so an earlier
-version of the plan can't be recovered from it.
+version of the plan can't be recovered from it. Linking a deck site and **Mark as synced** are not recorded either.
+
+The tab shows the latest 100 entries. `./dh deck history <deck> -n 500` prints more.
 
 ## Publish
 
 Under **More**. deck-helper keeps the deck; this tab gets it onto a deck site.
 
-1. Link the deck's Moxfield or Archidekt address (optional, for the shortcut button).
+1. Link the deck's Moxfield or Archidekt address (optional; a Moxfield link adds an **Open on Moxfield** button).
 2. Press **Copy decklist**, open the deck on the site, and paste into **Bulk Edit** (Moxfield) or **Import**
    (Archidekt).
 3. Press **Mark as synced**.
@@ -168,8 +171,8 @@ From then on **Changes since last sync** shows what you have added and cut since
 
 ![The playtester on turn 3 with lands and creatures in play](images/web-playtest.webp)
 
-**Playtest** shuffles the deck and deals an opening hand, to see how the deck draws without an opponent. Commander
-decks start at 40 life with the commander in the command zone; other formats start at 20.
+**Playtest** shuffles the deck and deals an opening hand, to see how the deck draws without an opponent. Decks in
+a format with a commander start at 40 life with the commander in the command zone; other formats start at 20.
 
 - Click a card in hand to play it, or drag it anywhere on the table. Drag along the hand to reorder it.
 - Click a permanent to tap it. Right-click any card for more actions.
@@ -215,4 +218,4 @@ How it behaves:
 - Its tool calls are shown in the chat, so you can see what it looked up.
 - The menu at the top picks the model for your next message: Haiku 5.5 (fastest, cheapest), Sonnet 5.5 (the
   default) or Opus 5.5 (strongest reasoning).
-- Chats are kept in memory only and are gone when the app restarts.
+- A chat is not saved. It lasts until you close the panel, reload the page or open another deck.

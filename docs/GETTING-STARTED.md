@@ -65,8 +65,9 @@ deck-helper web: http://127.0.0.1:8787/
   accounts: off (local mode, decks in files)
 ```
 
-Leave the terminal open while you use the app. Stop it with `Ctrl+C` and start it again the same way; your decks
-are saved as you go.
+If no browser window appears (usual under WSL, or on a computer without a desktop), open the printed address
+yourself. Leave the terminal open while you use the app. Stop it with `Ctrl+C` and start it again the same way;
+your decks are saved as you go.
 
 Options go after a `--`:
 
@@ -96,11 +97,20 @@ one `NAME=value` per line, lines starting with `#` are comments.
 
 ```bash
 mkdir -p ~/.config/deck-helper
-install -m 600 .env.example ~/.config/deck-helper/.env     # then edit it
+[ -e ~/.config/deck-helper/.env ] || install -m 600 .env.example ~/.config/deck-helper/.env
 ```
 
-`install -m 600` copies the example and makes the copy readable only by you. The file will hold your API key, and
-possibly a database password, so keep it that way: if you create it another way, run `chmod 600` on it.
+The second line creates the settings file from the example only if you don't have one yet, and makes it readable
+only by you (`-m 600`). If the file already exists, for example from an earlier install, the line does nothing:
+your settings are kept, and you edit that file. Either way, open `~/.config/deck-helper/.env` in a text editor to
+change settings.
+
+The file will hold your API key, and possibly a database password, so keep it private: if you create it another
+way, run `chmod 600` on it.
+
+`~/.config/deck-helper` is the default settings folder. If you have set `XDG_CONFIG_HOME` or
+`DECKHELPER_CONFIG_DIR`, the folder is elsewhere: `./dh paths` prints it as `config_dir`, and that is where the
+`.env` file belongs.
 
 The file can live in either of two places, and both are read:
 
@@ -108,8 +118,10 @@ The file can live in either of two places, and both are read:
 - `.env` in the `deck-helper` folder. Git ignores it, so it is never committed.
 
 If the same setting appears more than once, a variable set in your shell wins, then the `.env` in the
-`deck-helper` folder, then the one in `~/.config/deck-helper`. Settings are read when a program starts, so restart
-the web app after changing them.
+`deck-helper` folder, then the one in `~/.config/deck-helper`. A setting that is present but empty
+(`DECKHELPER_DECKS_DIR=` with nothing after it) still counts at its level: it hides the same setting further down
+the list and means "use the default". So leave the lines you don't use commented out. Settings are read when a
+program starts, so restart the web app after changing them.
 
 | Setting | What it does | Default |
 |---|---|---|
@@ -118,7 +130,7 @@ the web app after changing them.
 | `DECKHELPER_EFFORT` | How hard the agent thinks: `low`, `medium`, `high`, `xhigh` or `max`. Higher costs more. | `medium` |
 | `DECKHELPER_DECKS_DIR` | Folder that holds your decks. | `~/.local/share/deck-helper/decks` |
 | `DECKHELPER_CACHE_DIR` | Folder for cached card data. | `~/.cache/deck-helper` |
-| `DECKHELPER_USER_AGENT` | How deck-helper names itself to Scryfall and EDHREC. | `deck-helper/0.3 (https://github.com/MrBubsters/deck-helper)` |
+| `DECKHELPER_USER_AGENT` | How deck-helper names itself to the sites it fetches from (Scryfall, EDHREC, Commander Spellbook, Archidekt). | `deck-helper/0.3 (https://github.com/MrBubsters/deck-helper)` |
 | `DECKHELPER_DATABASE_URL`, `DECKHELPER_OWNER` | Keep decks in PostgreSQL instead of files. See [DATABASE.md](DATABASE.md). | not set: decks are files |
 | `MOXFIELD_USER_AGENT`, `MOXFIELD_USERNAME` | Only if Moxfield support has issued you an approved User-Agent string. Leave empty otherwise and use text import. | not set |
 
@@ -146,14 +158,16 @@ is used. Everything else in deck-helper is free and works without it.
 
 3. Restart the web app.
 
-Open a deck and press **Agent**. If the panel says "The agent isn't configured yet", the key was not found: check
-the file's location with `./dh paths` (it lists the settings files it read under `env_files`) and restart.
+Open a deck and press **Agent**. If the panel says "The agent isn't configured yet", the line under it gives the
+reason. "No valid Claude API credentials were found." means the key was not found or is not valid: check the
+file's location with `./dh paths` (it lists the settings files it read under `env_files`) and restart. A reason
+that names the model means `DECKHELPER_MODEL` is wrong.
 
 The settings file is not the only place deck-helper looks. It uses any Anthropic credentials available to the
-program: an `ANTHROPIC_API_KEY` or `ANTHROPIC_AUTH_TOKEN` variable in the shell you start it from, or a profile
-saved by `ant auth login`. So these features can be on without step 2, billed to those credentials. To see
-whether they are on, look at the Agent panel, or run `curl -s http://127.0.0.1:8787/api/config` while the app is
-running and read `"agent":{"available": ...}`.
+program, for example an `ANTHROPIC_API_KEY` or `ANTHROPIC_AUTH_TOKEN` variable in the shell you start it from, or
+a profile saved by `ant auth login`. So these features can be on without step 2, billed to those credentials. To
+see whether they are on, look at the Agent panel, or run `curl -s http://127.0.0.1:8787/api/config` while the app
+is running and read `"agent":{"available": ...}`.
 
 The agent uses Claude Sonnet 5.5 unless you choose otherwise. The menu in the panel switches between Haiku 5.5
 (fastest and cheapest), Sonnet 5.5 and Opus 5.5 (strongest) for your next message. The key stays on your computer:
@@ -192,14 +206,20 @@ Restart Claude Desktop afterwards. If it cannot find `node` (common when Node wa
 The MCP server and the web app edit the same decks, and both can run at once. An open deck page picks up outside
 changes when you return to its browser tab.
 
+That holds as long as both read the same settings. The Claude app starts the MCP server itself, and an app
+started from the desktop does not see variables you `export` in a terminal. If you have moved your decks
+(`DECKHELPER_DECKS_DIR`, `DECKHELPER_DATABASE_URL`, an `XDG_*` folder), set that in a settings file from step 3,
+not in the shell, or the MCP server will work on a different set of decks. To check, ask Claude to list your decks
+and compare with the sidebar of the web app.
+
 If you open the `deck-helper` folder itself in Claude Code, you don't need the MCP server: [CLAUDE.md](../CLAUDE.md)
 teaches Claude to use the `./dh` command line, and the skills `/build-deck`, `/find-cards` and `/sync-moxfield`
 run the common jobs.
 
 ## 6. The command line (optional)
 
-`./dh` does everything the web app's engine does, from a terminal. It prints JSON, which suits agents and scripts;
-many commands take `--brief` for readable output.
+`./dh` does most of what the web app does, from a terminal (deleting a deck and reading photos are only in the
+web app). It prints JSON, which suits agents and scripts; many commands take `--brief` for readable output.
 
 ```bash
 ./dh --help                                             # the command groups
@@ -253,7 +273,7 @@ npm install
 npm run build
 ```
 
-Then restart the web app. Your decks and settings are outside the code folder and are not touched.
+Then restart the web app. Updating does not touch your decks or your settings files.
 
 ## Backing up and moving your decks
 
@@ -285,8 +305,16 @@ The cache folder holds only downloaded card data. It can be deleted at any time 
 
 ## Removing deck-helper
 
-Delete the `deck-helper` folder, then the data folders if you don't want to keep your decks:
-`~/.local/share/deck-helper`, `~/.cache/deck-helper` and `~/.config/deck-helper`.
+1. If you set up the home server, undo that first: [HOME-SERVER.md](HOME-SERVER.md#turning-it-off).
+2. If you ran `npm link` in step 6 of this guide, remove the `dh` command: `npm uninstall -g @deck-helper/cli`.
+3. If you connected a Claude app in step 5 of this guide, remove the server there: `claude mcp remove deck-helper`
+   for Claude Code, or delete the `deck-helper` entry from Claude Desktop's config file.
+4. Run `./dh paths` and note the folders it prints, in case you moved them.
+5. Delete the `deck-helper` folder. This also deletes a `.env` settings file kept in it, and your decks if you
+   pointed `DECKHELPER_DECKS_DIR` at a folder inside it: move out anything you want to keep.
+6. If you don't want to keep your decks and settings, delete those folders too. By default they are
+   `~/.local/share/deck-helper` (decks), `~/.cache/deck-helper` (cached card data) and `~/.config/deck-helper`
+   (settings).
 
 ## Troubleshooting
 
@@ -297,7 +325,7 @@ Delete the `deck-helper` folder, then the data folders if you don't want to keep
 | `ERR_MODULE_NOT_FOUND` when starting | Run `npm install` in the `deck-helper` folder. |
 | `EADDRINUSE` when starting | Something already uses port 8787, often a copy of deck-helper in another terminal. Stop it, or pick another port: `npm run web -- --port 9000`. |
 | `npm install` warns that `esbuild` has install scripts | Harmless. The build works without them. |
-| Agent panel: "The agent isn't configured yet" | Set `ANTHROPIC_API_KEY` (step 4) and restart the app. |
+| Agent panel: "The agent isn't configured yet" | Read the reason under it. No credentials: set `ANTHROPIC_API_KEY` (step 4) and restart the app. A model that was not found: fix `DECKHELPER_MODEL`. |
 | Card images don't load | They come straight from Scryfall to your browser: check your internet connection, then reload. |
 | Card data or prices look out of date | Scryfall data is cached for 7 days, EDHREC and combos for 1 day. `./dh cache` clears the cache. |
 | "This server doesn't answer to that host name" | You opened the app by a name it doesn't know. On the same computer use `http://127.0.0.1:8787`; from other devices see [HOME-SERVER.md](HOME-SERVER.md). |

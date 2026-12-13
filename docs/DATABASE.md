@@ -26,10 +26,16 @@ a login works on every site that shares it.
 
 - Every read goes to the database, so a page load or API call always sees the latest decks.
 - An open deck page re-reads the deck when its browser tab becomes visible again.
-- Every deck has a version that each save increases by one. A save based on an older version is refused (HTTP 409 in the
-  web app, a `conflict` error for the agent), so the dev and prod sites can't silently overwrite each other. The
-  web app reloads the deck and asks you to repeat the edit. Edits are short "read, change, write" steps on the server,
-  so a conflict only happens when two edits to the same deck land within milliseconds of each other.
+- Every edit is a short "read, change, write" step on the server: it reads the deck as it is in the database at
+  that moment, changes it and writes it back. So adding or removing different cards from two sites works, even from
+  a page that has been open for a while.
+- Every deck has a version that each save increases by one, and a write based on an older version is refused (HTTP
+  409 in the web app, a `conflict` error for the agent). Because the read and the write are milliseconds apart,
+  this only catches two edits to the same deck landing at the same instant. For a card edit the web app then
+  reloads the deck and asks you to repeat it.
+- **It does not protect an edit that replaces something whole.** Saving the plan, a block's purpose or the deck's
+  name from a page that was opened before someone else changed it replaces their text without a warning. If two
+  people edit the same deck, coordinate.
 
 ## 1. Set up the database server
 
@@ -68,6 +74,8 @@ sudo systemctl restart postgresql
 ```
 
 Only let the prod and dev servers reach port 5432 (firewall, private network or VPN such as Tailscale/WireGuard).
+With Docker, a host firewall such as `ufw` does not do this: ports Docker publishes bypass it. Publish the port on
+a private address instead, for example `"10.0.0.5:5432:5432"` with the database server's own private address.
 deck-helper creates its tables on first connect; it needs no other setup.
 
 ## 2. Point each site at it
@@ -133,7 +141,7 @@ now: update deck-helper on this site") instead of showing or deleting everyone's
 
 1. `pg_dump` the database (see Backups below).
 2. Stop every site and client that uses the database: each `dh-web`, MCP server, and anything that runs `./dh`.
-3. Update the code on each of them (`git pull`, `npm install`).
+3. Update the code on each of them (`git pull`, `npm install`, `npm run build`).
 4. Start one site (or run `./dh store info`): it upgrades the tables in a single transaction.
 5. Add your account and claim the decks (above), set `DECKHELPER_OWNER` where needed, then start the rest.
 
@@ -142,19 +150,40 @@ There is no downgrade: to go back, restore the dump from step 1.
 ## Backups and going back to files
 
 ```bash
-pg_dump -Fc deckhelper > deckhelper-$(date +%F).dump   # everything: decks, covers, accounts, sessions, usage
+# everything: decks, covers, accounts, sessions, usage (the URL is your DECKHELPER_DATABASE_URL)
+pg_dump -Fc -d 'postgres://deckhelper:change-me@db.example.lan:5432/deckhelper' > deckhelper-$(date +%F-%H%M%S).dump
 ./dh store export ~/deck-backup-$(date +%F-%H%M%S)     # one owner's decks + covers as deck files (DECKHELPER_OWNER)
 dh-web export-decks you@example.com ~/deck-backup-$(date +%F-%H%M%S)   # the same, by account, from the server's admin commands
 ```
 
-Both export commands skip a deck that is already in the destination folder and still finish successfully, so
-export into a folder that doesn't exist yet (as above), or pass `--overwrite`. The export is complete when nothing
-is reported as skipped ("already there") or failed.
+For a backup, always export into a folder that doesn't exist yet, as above. Both export commands skip a deck
+that is already in the destination folder and still finish successfully, so an export into an old folder is not
+a current copy. `--overwrite` doesn't make it one either: it replaces the decks that still exist but leaves
+behind the files of decks you have since deleted or renamed, which a restore would bring back. An export into a
+new folder is complete when nothing is reported as skipped ("already there") or failed.
 
-Restore a dump with `pg_restore --clean -d deckhelper deckhelper-<date>.dump`. A dump holds everyone's decks and
-login sessions: keep it private (mode 0600, never in a shared folder).
+`pg_dump` and `pg_restore` are PostgreSQL's own tools. Run them on a machine that has them, in the same major
+version as the database server or newer; with the Docker setup above that can be the container itself
+(`docker compose exec -T db pg_dump -Fc -U deckhelper deckhelper > deckhelper-<date>.dump`).
 
-To stop using the database, export to the decks dir, then remove `DECKHELPER_DATABASE_URL`.
+Restore a dump with `pg_restore --clean -d '<the same URL>' deckhelper-<date>.dump`. A dump holds everyone's decks
+and login sessions: keep it private (mode 0600, never in a shared folder).
+
+### Going back to files
+
+The decks folder (`decks_dir` in `./dh paths`) usually still holds the deck files from before the move, and an
+export skips every deck that is already there. Exporting straight into it would leave you on those old copies.
+Move the old folder out of the way first:
+
+```bash
+./dh paths                                           # note decks_dir; the commands below use the default
+mv ~/.local/share/deck-helper/decks ~/.local/share/deck-helper/decks.before-database   # skip if there is no such folder
+./dh store export ~/.local/share/deck-helper/decks
+```
+
+Check that the output lists every deck under `copied`, with `skipped` and `failed` both empty. Then remove
+`DECKHELPER_DATABASE_URL` from the settings and restart `dh-web` / `dh-mcp`. `./dh store info` should now report
+`"kind": "files"` and the same number of decks.
 
 ## Tables
 

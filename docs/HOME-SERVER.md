@@ -41,8 +41,15 @@ That is fine on a home network where you trust every device. It follows that:
   curl -s http://127.0.0.1:8787/api/config
   ```
 
-  `"agent":{"available":false, ...}` means nobody can spend anything. `"available":true` means everyone on the
-  network can.
+  `"agent":{"available":true, ...}` means everyone on the network can spend. (With a `"warning"` next to it, the
+  server could not reach Anthropic to check: treat that as on.) `"available":false` means the AI features are off
+  at this moment, and `"reason"` says why. Read the reason: "No valid Claude API credentials were found." is the
+  answer that means there is nothing to spend on. Any other reason, such as a mistyped `DECKHELPER_MODEL`, means
+  credentials may well be there. The server checks again every time it is asked, so the features turn on by
+  themselves once the cause is gone.
+
+  The answer belongs to the copy that is running: ask again after you set it up as a service in step 3, because a
+  service's environment is not your terminal's.
 - **If they are on, set a monthly spend limit** for those credentials in the
   [Claude Console](https://platform.claude.com), because everyone on the network can spend on them.
 
@@ -133,8 +140,9 @@ Restart=on-failure
 WantedBy=multi-user.target
 ```
 
-- `User=` is the user who installed deck-helper. The service then uses that user's decks and settings file, the
-  same ones as when you run it by hand.
+- `User=` is the user who installed deck-helper. The service runs as that user and reads `.env` in the
+  `deck-helper` folder and `~/.config/deck-helper/.env`. It does **not** see variables you set in your own shell:
+  see [Check what the service is using](#check-what-the-service-is-using) below.
 - `WorkingDirectory=` is the `deck-helper` folder.
 - `ExecStart=` must begin with the full path that `command -v node` printed. Append `--allowed-host <name>` here
   if you use one.
@@ -149,6 +157,30 @@ journalctl -u deck-helper -f                # follow the log; Ctrl+C to stop fol
 ```
 
 After changing the settings file, restart it: `sudo systemctl restart deck-helper`.
+
+### Check what the service is using
+
+A service does not inherit your terminal's environment. Anything you set with `export` in your shell or its
+startup files (`DECKHELPER_DECKS_DIR`, `DECKHELPER_DATABASE_URL`, `ANTHROPIC_API_KEY`, the `XDG_*` folders) is
+visible to `npm run web` and `./dh` in that terminal but not to the service. The service could then be keeping
+its decks somewhere other than where `./dh` looks, and a backup made with `./dh` would be a backup of the wrong
+decks. The same goes for the AI features: they can be on in one and off in the other. `XDG_CONFIG_HOME` matters
+most of all, because it moves the settings file itself: with it set in your shell, `./dh` reads a settings file
+the service never sees.
+
+So keep every setting in a settings file that both read, and confirm it once the service is running:
+
+```bash
+curl -s http://127.0.0.1:8787/api/config     # what the running service uses
+./dh paths                                   # what the command line uses, run from the deck-helper folder
+```
+
+`deck_store`, `database`, `owner` and `decks_dir` must be the same in both outputs. If they differ, put the
+setting that differs into a settings file that **both** outputs list under `env_files`, restart the service and
+compare again. `.env` in the `deck-helper` folder is always read by both.
+
+In the first output, also read `"agent":{"available": ...}` again: it tells you whether the service, as it now
+runs, can spend on Anthropic credentials ([Read this first](#read-this-first-there-is-no-login)).
 
 On macOS or Windows there is no systemd; keep a terminal open, or use the system's own way of starting a program at
 login.
@@ -174,8 +206,13 @@ If devices can't connect and a firewall is on, this rule is usually what is miss
   to the clipboard only over HTTPS or on `localhost`, and this setup is plain HTTP. Tap the decklist text box
   below the button instead: it selects the whole list, ready to copy by hand. On the server itself, at
   `http://localhost:8787`, the button works.
-- **Photos work from phones.** "Take photo" opens the phone's camera. Reading the photo needs the API key, set on
-  the server.
+- **Photos work from phones.** "Take photo" opens the phone's camera. Reading the photo needs the AI features to
+  be on, on the server.
+- **The AI features are shared, one at a time.** Without accounts the whole household counts as one user. The
+  agent answers one message at a time across all devices: while it is working for one person, anyone else who
+  sends a message gets "The agent is still working on the previous message." Photos are read one at a time too:
+  a second person gets "A photo is already being read. Wait for it to finish." The server keeps ten agent chats;
+  opening an eleventh drops the oldest idle one, and its owner has to start a new chat.
 - **Two people editing the same deck: coordinate.** There is no locking and no merging. Each edit is applied on
   the server to the deck as it is at that moment, so adding or removing different cards from two devices works.
   An edit that replaces something whole does not: if two people have **Edit plan** open, the second to save
@@ -190,8 +227,10 @@ If devices can't connect and a firewall is on, this rule is usually what is miss
 ## The agent and the command line
 
 Set `ANTHROPIC_API_KEY` in the settings file **on the server** (see
-[Getting started](GETTING-STARTED.md#4-turn-on-the-ai-features-optional)) and restart the service. The agent then
-works from every device. The key stays on the server; browsers never receive it.
+[Getting started](GETTING-STARTED.md#4-turn-on-the-ai-features-optional)) and restart the service. The agent can
+then be used from every device, one message at a time for the whole household (see
+[Things that work differently on the network](#things-that-work-differently-on-the-network)). The key stays on
+the server; browsers never receive it.
 
 The `./dh` command line and the MCP server work on the server as before, on the same decks. To use them from
 another computer against the same decks, either connect to the server with SSH and run them there, or keep the
@@ -210,7 +249,9 @@ sudo systemctl restart deck-helper
 
 ## Backups
 
-On the server, in the `deck-helper` folder, as the user the service runs as:
+First make sure the command line sees the same decks as the service:
+[Check what the service is using](#check-what-the-service-is-using). Then, on the server, in the `deck-helper`
+folder, as the user the service runs as:
 
 ```bash
 ./dh store export ~/deck-backup-$(date +%F-%H%M%S)
@@ -235,6 +276,31 @@ server on a private VPN such as [Tailscale](https://tailscale.com) or [WireGuard
 open the server by its VPN address (`http://100.x.y.z:8787` with Tailscale). Only your own devices are on that
 network, which keeps the "trusted network" assumption true. If you open it by a VPN name instead of the address,
 add that name with `--allowed-host`.
+
+The firewall rule from step 4 names your home network's range only. If the page doesn't load over the VPN while
+that firewall is on, allow the VPN's network interface as well. With Tailscale and `ufw`:
+
+```bash
+sudo ufw allow in on tailscale0 to any port 8787 proto tcp
+```
+
+For WireGuard, use the name of your WireGuard interface (often `wg0`) in place of `tailscale0`.
+
+## Turning it off
+
+To stop serving the network and remove what this guide set up:
+
+```bash
+sudo systemctl disable --now deck-helper              # stop the service and don't start it at boot
+sudo rm /etc/systemd/system/deck-helper.service
+sudo systemctl daemon-reload
+sudo ufw status numbered                              # find the rules for port 8787 ...
+sudo ufw delete <number>                              # ... and delete each by its number
+```
+
+deck-helper itself, your decks and your settings are untouched: `npm run web` still runs it for this computer
+only. To remove deck-helper completely, continue with
+[Removing deck-helper](GETTING-STARTED.md#removing-deck-helper).
 
 ## Troubleshooting
 
