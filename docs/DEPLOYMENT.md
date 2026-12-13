@@ -305,7 +305,8 @@ address you haven't added: the page looks the same, and no email arrives.
   estimated cost per user. The Console has the exact figure; the workspace spend limit is what stops spending.
 - **Logging in:** sessions last 14 days (`DECKHELPER_SESSION_DAYS`) and survive restarts and updates. To log out
   **everyone** at once, put a new `DECKHELPER_AUTH_SECRET` in the secrets file and restart.
-- **Updating:** `cd /opt/deck-helper && ./deploy/update.sh` (fast-forwards to `main`, installs, builds, restarts).
+- **Updating:** `cd /opt/deck-helper && ./deploy/update.sh` (fast-forwards to `main`, installs, runs the
+  typecheck and tests, builds, restarts). If a check fails it goes back to the version it had and does not restart.
 - **Logs:** `journalctl -u deck-helper -f`. Failed codes show as `deck-helper: failed login code for "<email>" from "<address>"`:
   `journalctl -u deck-helper | grep "failed login"`. Email delivery problems show as `Resend refused a login email`.
 - **The `dh` CLI and Claude Code's MCP server** work on the same database from any machine that can reach it: set
