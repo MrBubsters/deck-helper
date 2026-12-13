@@ -84,6 +84,9 @@ npm run build        # UI bundle
 
 Run all three before pushing. Tests use `node --test`; a single package: `npm test -w @deck-helper/core`.
 
+GitHub Actions runs the same three on every pull request and on `main`, with Node 22 and 24
+(`.github/workflows/checks.yml`).
+
 ## How the code fits together
 
 ```
