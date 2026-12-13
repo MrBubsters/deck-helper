@@ -43,10 +43,16 @@ That is fine on a home network where you trust every device. It follows that:
 
   `"agent":{"available":true, ...}` means everyone on the network can spend. (With a `"warning"` next to it, the
   server could not reach Anthropic to check: treat that as on.) `"available":false` means the AI features are off
-  at this moment, and `"reason"` says why. Read the reason: "No valid Claude API credentials were found." is the
-  answer that means there is nothing to spend on. Any other reason, such as a mistyped `DECKHELPER_MODEL`, means
-  credentials may well be there. The server checks again every time it is asked, so the features turn on by
-  themselves once the cause is gone.
+  at this moment, and `"reason"` says why:
+
+  - A reason starting "Could not resolve authentication method" means the server found no credentials at all.
+    This is what a default install shows, and there is nothing to spend on.
+  - "No valid Claude API credentials were found." means it found credentials and Anthropic rejected them. Nothing
+    can be spent with them as they are.
+  - Any other reason, such as "Model '...' was not found. Check DECKHELPER_MODEL.", means working credentials may
+    well be there, and the features turn on once that cause is fixed.
+
+  The server checks again every time it is asked, so the answer can change without a restart.
 
   The answer belongs to the copy that is running: ask again after you set it up as a service in step 3, because a
   service's environment is not your terminal's.
@@ -175,9 +181,13 @@ curl -s http://127.0.0.1:8787/api/config     # what the running service uses
 ./dh paths                                   # what the command line uses, run from the deck-helper folder
 ```
 
-`deck_store`, `database`, `owner` and `decks_dir` must be the same in both outputs. If they differ, put the
-setting that differs into a settings file that **both** outputs list under `env_files`, restart the service and
-compare again. `.env` in the `deck-helper` folder is always read by both.
+`deck_store`, `database`, `owner` and `decks_dir` must be the same in both outputs, and `decks_dir` must be a
+full path starting with `/`. A relative `DECKHELPER_DECKS_DIR` can print the same text in both and still be two
+different folders, because each program resolves it from where it was started: replace it with the full path.
+
+If the outputs differ, put the setting that differs into a settings file that **both** outputs list under
+`env_files`, restart the service and compare again. `.env` in the `deck-helper` folder is always read by both;
+keep it readable only by you (`chmod 600 .env`).
 
 In the first output, also read `"agent":{"available": ...}` again: it tells you whether the service, as it now
 runs, can spend on Anthropic credentials ([Read this first](#read-this-first-there-is-no-login)).
@@ -294,9 +304,19 @@ To stop serving the network and remove what this guide set up:
 sudo systemctl disable --now deck-helper              # stop the service and don't start it at boot
 sudo rm /etc/systemd/system/deck-helper.service
 sudo systemctl daemon-reload
-sudo ufw status numbered                              # find the rules for port 8787 ...
-sudo ufw delete <number>                              # ... and delete each by its number
 ```
+
+Then remove the firewall rules you added. Repeat each `ufw allow ...` command you ran with `delete` in front of
+`allow`, with your own network range:
+
+```bash
+sudo ufw delete allow from 192.168.1.0/24 to any port 8787 proto tcp
+sudo ufw delete allow in on tailscale0 to any port 8787 proto tcp      # only if you added it
+sudo ufw status                                                        # no rule for port 8787 should be left
+```
+
+If you delete by number instead (`sudo ufw status numbered`, then `sudo ufw delete <number>`), look the numbers
+up again after every deletion: `ufw` renumbers the remaining rules each time.
 
 deck-helper itself, your decks and your settings are untouched: `npm run web` still runs it for this computer
 only. To remove deck-helper completely, continue with

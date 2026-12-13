@@ -39,7 +39,13 @@ a login works on every site that shares it.
 
 ## 1. Set up the database server
 
-Any PostgreSQL 13 or newer works. With Docker on the database server:
+Any PostgreSQL 13 or newer works. Only the deck-helper machines should be able to reach it on port 5432, so put
+it on a private network or a VPN such as Tailscale or WireGuard, never on a public address.
+
+With Docker on the database server, **edit two lines before you start it**: the password, and the address in
+`ports`. `10.0.0.5` below stands for the database server's own address on the private network; replace it with
+yours. Do not shorten the line to `"5432:5432"`: that publishes the database on every network interface, and ports
+Docker publishes are not blocked by a host firewall such as `ufw`.
 
 ```yaml
 # docker-compose.yml
@@ -50,14 +56,15 @@ services:
     environment:
       POSTGRES_DB: deckhelper
       POSTGRES_USER: deckhelper
-      POSTGRES_PASSWORD: change-me     # use a long random password
+      POSTGRES_PASSWORD: change-me     # replace with a long random password
     ports:
-      - "5432:5432"
+      - "10.0.0.5:5432:5432"           # replace 10.0.0.5 with this server's private address
     volumes:
       - ./pgdata:/var/lib/postgresql/data
 ```
 
 ```bash
+chmod 600 docker-compose.yml     # it holds the password
 docker compose up -d
 ```
 
@@ -65,17 +72,16 @@ Or with a distribution package (Debian/Ubuntu):
 
 ```bash
 sudo apt install postgresql
-sudo -u postgres psql -c "CREATE USER deckhelper WITH PASSWORD 'change-me';"
-sudo -u postgres psql -c "CREATE DATABASE deckhelper OWNER deckhelper;"
-# listen beyond localhost: in postgresql.conf set listen_addresses = '*'
+sudo -u postgres createuser --pwprompt deckhelper      # asks for the new user's password; use a long random one
+sudo -u postgres createdb --owner deckhelper deckhelper
+# listen on the private network: in postgresql.conf set listen_addresses = 'localhost,10.0.0.5'
+#   (10.0.0.5 stands for this server's private address)
 # allow the app servers: in pg_hba.conf add a line per site, e.g.
 #   host  deckhelper  deckhelper  10.0.0.0/24  scram-sha-256
 sudo systemctl restart postgresql
 ```
 
-Only let the prod and dev servers reach port 5432 (firewall, private network or VPN such as Tailscale/WireGuard).
-With Docker, a host firewall such as `ufw` does not do this: ports Docker publishes bypass it. Publish the port on
-a private address instead, for example `"10.0.0.5:5432:5432"` with the database server's own private address.
+With the package, also limit port 5432 to the deck-helper machines in the server's firewall.
 deck-helper creates its tables on first connect; it needs no other setup.
 
 ## 2. Point each site at it
@@ -86,6 +92,9 @@ On every machine that runs deck-helper (prod, dev, your laptop), add to `.env` i
 ```bash
 DECKHELPER_DATABASE_URL=postgres://deckhelper:change-me@db.example.lan:5432/deckhelper
 ```
+
+The URL contains the database password, so that file must be readable only by you: `chmod 600` it (the command in
+[Getting started](GETTING-STARTED.md#3-settings-optional) creates it that way).
 
 Add `?sslmode=require` when the connection crosses a network you don't trust. Then run `npm install` (it installs the
 `pg` driver) and check the connection:
@@ -149,9 +158,21 @@ There is no downgrade: to go back, restore the dump from step 1.
 
 ## Backups and going back to files
 
+A full dump of the database (decks, covers, accounts, sessions, usage), written so that only you can read it:
+
 ```bash
-# everything: decks, covers, accounts, sessions, usage (the URL is your DECKHELPER_DATABASE_URL)
-pg_dump -Fc -d 'postgres://deckhelper:change-me@db.example.lan:5432/deckhelper' > deckhelper-$(date +%F-%H%M%S).dump
+(umask 077; mkdir -p ~/deckhelper-dumps &&
+  pg_dump -Fc -d 'postgres://deckhelper@db.example.lan:5432/deckhelper' -f ~/deckhelper-dumps/deckhelper-$(date +%F-%H%M%S).dump)
+```
+
+The URL is your `DECKHELPER_DATABASE_URL` **without the password**: `pg_dump` asks for it. Don't put the password
+in the command, where it would stay in your shell history and show in the process list. For backups that run
+unattended, PostgreSQL reads the password from a `~/.pgpass` file (mode 0600). `umask 077` makes the dump, and the
+folder if it is new, readable only by you.
+
+Decks as deck files:
+
+```bash
 ./dh store export ~/deck-backup-$(date +%F-%H%M%S)     # one owner's decks + covers as deck files (DECKHELPER_OWNER)
 dh-web export-decks you@example.com ~/deck-backup-$(date +%F-%H%M%S)   # the same, by account, from the server's admin commands
 ```
@@ -163,11 +184,21 @@ behind the files of decks you have since deleted or renamed, which a restore wou
 new folder is complete when nothing is reported as skipped ("already there") or failed.
 
 `pg_dump` and `pg_restore` are PostgreSQL's own tools. Run them on a machine that has them, in the same major
-version as the database server or newer; with the Docker setup above that can be the container itself
-(`docker compose exec -T db pg_dump -Fc -U deckhelper deckhelper > deckhelper-<date>.dump`).
+version as the database server or newer. With the Docker setup above that can be the container itself, run on
+the database server in the folder with `docker-compose.yml`:
 
-Restore a dump with `pg_restore --clean -d '<the same URL>' deckhelper-<date>.dump`. A dump holds everyone's decks
-and login sessions: keep it private (mode 0600, never in a shared folder).
+```bash
+(umask 077; mkdir -p ~/deckhelper-dumps &&
+  docker compose exec -T db pg_dump -Fc -U deckhelper deckhelper > ~/deckhelper-dumps/deckhelper-$(date +%F-%H%M%S).dump)
+```
+
+Restore a dump with the same password-free URL; `pg_restore` asks for the password too:
+
+```bash
+pg_restore --clean -d 'postgres://deckhelper@db.example.lan:5432/deckhelper' ~/deckhelper-dumps/deckhelper-<date>.dump
+```
+
+A dump holds everyone's decks and login sessions: keep it private (mode 0600, never in a shared folder).
 
 ### Going back to files
 

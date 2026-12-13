@@ -142,6 +142,13 @@ program starts, so restart the web app after changing them.
 
 If the standard `XDG_DATA_HOME`, `XDG_CACHE_HOME` or `XDG_CONFIG_HOME` variables are set, the defaults follow them.
 
+**Write every folder setting as a full path from `/`**, such as `/home/you/mtg/decks`. deck-helper uses the value
+exactly as written. A relative path (`./decks`, `decks`) means a different folder for each program, depending on
+where it was started, so the web app, the command line, a service and an MCP server would each keep their own
+decks. `~` is not expanded in a settings file either: `~/decks` there is a folder literally named `~`. This
+applies to `DECKHELPER_DECKS_DIR`, `DECKHELPER_CACHE_DIR`, `DECKHELPER_CONFIG_DIR` and the `XDG_*` variables. In
+`./dh paths`, every folder should start with `/`.
+
 ## 4. Turn on the AI features (optional)
 
 Two features in the web app call Claude through Anthropic's API: the **Agent** panel (a chat that can read and edit
@@ -159,9 +166,14 @@ is used. Everything else in deck-helper is free and works without it.
 3. Restart the web app.
 
 Open a deck and press **Agent**. If the panel says "The agent isn't configured yet", the line under it gives the
-reason. "No valid Claude API credentials were found." means the key was not found or is not valid: check the
-file's location with `./dh paths` (it lists the settings files it read under `env_files`) and restart. A reason
-that names the model means `DECKHELPER_MODEL` is wrong.
+reason:
+
+- A reason starting "Could not resolve authentication method" means no key was found. Check the file's location
+  with `./dh paths` (it lists the settings files it read under `env_files`), that the line is not commented out,
+  and restart.
+- "No valid Claude API credentials were found." means a key was found and Anthropic rejected it. Check it for
+  typos, or create a new one.
+- "Model '...' was not found. Check DECKHELPER_MODEL." means the key works and `DECKHELPER_MODEL` is wrong.
 
 The settings file is not the only place deck-helper looks. It uses any Anthropic credentials available to the
 program, for example an `ANTHROPIC_API_KEY` or `ANTHROPIC_AUTH_TOKEN` variable in the shell you start it from, or
@@ -209,8 +221,9 @@ changes when you return to its browser tab.
 That holds as long as both read the same settings. The Claude app starts the MCP server itself, and an app
 started from the desktop does not see variables you `export` in a terminal. If you have moved your decks
 (`DECKHELPER_DECKS_DIR`, `DECKHELPER_DATABASE_URL`, an `XDG_*` folder), set that in a settings file from step 3,
-not in the shell, or the MCP server will work on a different set of decks. To check, ask Claude to list your decks
-and compare with the sidebar of the web app.
+not in the shell, and write folders as full paths from `/` (a relative path points somewhere else for a program
+started from another folder). Otherwise the MCP server will work on a different set of decks. To check, ask
+Claude to list your decks and compare with the sidebar of the web app.
 
 If you open the `deck-helper` folder itself in Claude Code, you don't need the MCP server: [CLAUDE.md](../CLAUDE.md)
 teaches Claude to use the `./dh` command line, and the skills `/build-deck`, `/find-cards` and `/sync-moxfield`
@@ -325,7 +338,7 @@ The cache folder holds only downloaded card data. It can be deleted at any time 
 | `ERR_MODULE_NOT_FOUND` when starting | Run `npm install` in the `deck-helper` folder. |
 | `EADDRINUSE` when starting | Something already uses port 8787, often a copy of deck-helper in another terminal. Stop it, or pick another port: `npm run web -- --port 9000`. |
 | `npm install` warns that `esbuild` has install scripts | Harmless. The build works without them. |
-| Agent panel: "The agent isn't configured yet" | Read the reason under it. No credentials: set `ANTHROPIC_API_KEY` (step 4) and restart the app. A model that was not found: fix `DECKHELPER_MODEL`. |
+| Agent panel: "The agent isn't configured yet" | Read the reason under it; [step 4](#4-turn-on-the-ai-features-optional) lists what each one means. With no key at all, set `ANTHROPIC_API_KEY` and restart the app. |
 | Card images don't load | They come straight from Scryfall to your browser: check your internet connection, then reload. |
 | Card data or prices look out of date | Scryfall data is cached for 7 days, EDHREC and combos for 1 day. `./dh cache` clears the cache. |
 | "This server doesn't answer to that host name" | You opened the app by a name it doesn't know. On the same computer use `http://127.0.0.1:8787`; from other devices see [HOME-SERVER.md](HOME-SERVER.md). |
