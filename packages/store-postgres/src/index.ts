@@ -130,6 +130,29 @@ export async function migrateSchema(pool: Pool, key: string, migrations: string[
   });
 }
 
+/**
+ * Runs schema work that someone else's code issues (better-auth's migrations) under the same lock as migrateSchema,
+ * so two sites starting at once against a fresh database don't both create the same tables. `fn` gets a stand-in
+ * pool whose one connection holds the lock (a session lock, released afterwards): hand it to that code as its
+ * database. Everything it runs goes through that connection.
+ */
+export async function withSchemaLock<T>(pool: Pool, fn: (lockedPool: Pool) => Promise<T>): Promise<T> {
+  const client = await pool.connect();
+  try {
+    await client.query("SELECT pg_advisory_lock($1)", [SCHEMA_LOCK]);
+    try {
+      // the connection, lent out: release() is a no-op, so it stays with the lock until fn is done
+      const lent = { query: (...args: unknown[]) => (client.query as (...a: unknown[]) => unknown)(...args), release: () => {} };
+      const lockedPool = { connect: async () => lent, query: lent.query, end: async () => {}, on: () => lockedPool };
+      return await fn(lockedPool as unknown as Pool);
+    } finally {
+      await client.query("SELECT pg_advisory_unlock($1)", [SCHEMA_LOCK]);
+    }
+  } finally {
+    client.release();
+  }
+}
+
 /** A connection pool. The hosted web app makes one per process and shares it: decks, accounts, sessions, usage. */
 export function createPool(url: string, opts: { max?: number } = {}): Pool {
   const pool = new pg.Pool({
@@ -356,17 +379,26 @@ export class AccountHasDecks extends Error {
  */
 export function removeAccount(pool: Pool, id: string, opts: { deleteDecks?: boolean } = {}): Promise<number | null> {
   return transaction(pool, async (client) => {
-    if (!(await client.query(`SELECT 1 FROM "user" WHERE id = $1 FOR UPDATE`, [id])).rows.length) return null;
+    const account = (await client.query<{ email: string }>(`SELECT email FROM "user" WHERE id = $1 FOR UPDATE`, [id])).rows[0];
+    if (!account) return null;
     const { rows } = await client.query<{ n: string }>("SELECT count(*) AS n FROM owned_decks WHERE owner_id = $1", [id]);
     const decks = Number(rows[0].n);
     if (decks && !opts.deleteDecks) throw new AccountHasDecks(decks);
     await deleteOwnerDecks(client, id);
     await client.query(`DELETE FROM "session" WHERE "userId" = $1`, [id]);
     await client.query(`DELETE FROM "account" WHERE "userId" = $1`, [id]);
+    // Codes not yet used: better-auth keys them by email ("<type>-otp-<email>"), not by account, so a code sent
+    // before the removal would otherwise log in to the account if the address is added again within 10 minutes.
+    await client.query(`DELETE FROM "verification" WHERE identifier = ANY($1::text[])`, [
+      OTP_TYPES.map((type) => `${type}-otp-${account.email.toLowerCase()}`),
+    ]);
     await client.query(`DELETE FROM "user" WHERE id = $1`, [id]);
     return decks;
   });
 }
+
+/** The email-OTP code types better-auth keeps in "verification" (identifier `<type>-otp-<email>`). */
+const OTP_TYPES = ["sign-in", "email-verification", "forget-password"];
 
 /**
  * Gives the decks with no owner to an account, with the uploaded covers they use. A deck stays unowned (listed in
@@ -377,6 +409,10 @@ export function removeAccount(pool: Pool, id: string, opts: { deleteDecks?: bool
 export function claimUnownedDecks(pool: Pool, owner: string): Promise<{ claimed: string[]; kept: string[] }> {
   if (!owner) throw new Error("claiming decks needs an account id");
   return transaction(pool, async (client) => {
+    // As every account write does (ACCOUNT_EXISTS): the account can't be removed while its claim runs, and a claim
+    // for an account removed since the caller looked it up moves nothing.
+    if (!(await client.query(`SELECT 1 FROM "user" WHERE id = $1 FOR KEY SHARE`, [owner])).rows.length)
+      throw new Error("that account no longer exists; nothing was claimed");
     const coverOf = `data->'cover'->>'upload'`;
     const unowned = (await client.query<{ slug: string; cover: string | null }>(
       `SELECT slug, ${coverOf} AS cover FROM owned_decks WHERE owner_id = '' ORDER BY slug COLLATE "C" FOR UPDATE`)).rows;

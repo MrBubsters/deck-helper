@@ -14,6 +14,8 @@
  * subject line, so it doesn't show in lock-screen notifications.
  */
 
+import type { LimitStore } from "./limits.ts";
+
 export type CodeSender = (email: string, code: string) => void;
 
 const RESEND_URL = "https://api.resend.com/emails";
@@ -46,25 +48,37 @@ export function resendSender(options: { apiKey: string; from: string; fetch?: ty
 export const DEFAULT_DAILY_EMAILS = 80;
 
 /**
- * Sends at most `limit` emails per rolling 24 hours, everyone together. Past it, codes are not sent and an error is
- * logged; the login page looks the same as always (it never says whether an email went out).
+ * Sends at most `limit` emails per rolling 24 hours, everyone together, counted in `store` (the database, so every
+ * site sharing it counts together). Past it, codes are not sent and an error is logged; the login page looks the
+ * same as always (it never says whether an email went out). The count is checked after the caller has its answer,
+ * so known emails answer as fast as unknown ones; if the count can't be checked, nothing is sent.
+ * The returned promise is for tests: callers don't wait for it.
  */
-export function withDailyLimit(sender: CodeSender, limit = DEFAULT_DAILY_EMAILS, now: () => number = Date.now): CodeSender {
-  let sent: number[] = [];
+export function withDailyLimit(sender: CodeSender, limit: number, store: LimitStore, now: () => number = Date.now): (email: string, code: string) => Promise<void> {
   let warned = false;
-  return (email, code) => {
-    const time = now();
-    sent = sent.filter((at) => time - at < 24 * 3600_000);
-    if (sent.length >= limit) {
-      if (!warned) console.error(`deck-helper: SECURITY: ${limit} login emails in 24 hours; no more go out until the count drops. Someone may be flooding the login form (DECKHELPER_MAIL_DAILY_LIMIT).`);
-      warned = true;
-      return;
-    }
-    warned = false;
-    sent.push(time);
-    sender(email, code);
-  };
+  return (email, code) =>
+    store
+      .exclusive(async (counters) => {
+        const time = now();
+        await counters.forgetBefore(time - DAY);
+        if ((await counters.times(MAIL_BUCKET, "all", time - DAY + 1)).length >= limit) return false;
+        await counters.add(MAIL_BUCKET, "all", time);
+        return true;
+      })
+      .then((allowed) => {
+        if (allowed) {
+          warned = false;
+          sender(email, code);
+          return;
+        }
+        if (!warned) console.error(`deck-helper: SECURITY: ${limit} login emails in 24 hours; no more go out until the count drops. Someone may be flooding the login form (DECKHELPER_MAIL_DAILY_LIMIT).`);
+        warned = true;
+      })
+      .catch((error: Error) => console.error(`deck-helper: couldn't check the daily email limit, so no login email went out: ${error.message}`));
 }
+
+const DAY = 24 * 3600_000;
+const MAIL_BUCKET = "login-emails";
 
 export function consoleSender(): CodeSender {
   return (email, code) => console.log(`deck-helper: login code for ${email}: ${code} (DECKHELPER_MAIL=console: local testing only)`);

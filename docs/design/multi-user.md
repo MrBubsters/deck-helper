@@ -235,8 +235,9 @@ These run as the `deckhelper` user, like the CLI example in the deploy guide. Th
   it if it's reached. `dh-web usage` shows who spent what.
 - **better-auth's HTTP endpoints aren't mounted.** The server-rendered login pages call it directly, so its other
   endpoints (password reset, change email, update user and so on) can't be reached. Its own rate limiter only applies
-  to those endpoints, so the limits are deck-helper's (per client, per email, wrong codes overall), kept in memory:
-  a restart clears them.
+  to those endpoints, so the limits are deck-helper's (per client, per email, wrong codes overall). They are counted
+  in the database (`login_limits`, apps/web/server/limits.ts), because codes from one site work on every site sharing
+  it: counted per process, each site would give a guesser the full allowance again.
 - **`deck_cover` is keyed by owner and file name** (not a deck id), and decks by `(owner_id, slug)`. Every query
   filters on the owner.
 - **`dh-web users remove` refuses while the person has decks**, unless `--delete-decks`. Decks belong to the account

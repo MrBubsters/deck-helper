@@ -8,7 +8,8 @@
  *
  * Every request after the gate runs inside the signed-in user's deck store (withStore), so deck code can only see
  * that user's decks. Requests for a code and code checks are limited per client (an IPv6 /64 counts as one client),
- * per email address (codes asked for, and wrong codes, per 15 minutes and per day), and wrong codes overall.
+ * per email address (codes asked for, and wrong codes, per 15 minutes and per day), and wrong codes overall. The
+ * counts live in the database (limits.ts), so every site sharing it (prod and dev) counts together.
  *
  * The wrong-code pauses (per email, and everyone together) hold back only the clients that sent wrong codes. A
  * client with no recent wrong code still logs in, so a stranger who knows a member's email can't lock the member out
@@ -25,37 +26,35 @@ import type { Context, Hono, MiddlewareHandler } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { withStore, type DeckStore } from "@deck-helper/core";
 import { CODE_LENGTH, CODE_TTL_SECONDS, type AccountUser, type Accounts } from "./accounts.ts";
+import type { LimitCounters, LimitStore } from "./limits.ts";
 
-const MAX_TRACKED_CLIENTS = 10_000;
 const MAX_EMAIL_LENGTH = 254;
 const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 
 // ---------------- login limits ----------------
 
+/** At most `perClient` tries per key (a client, an email, ...) in any `perClientWindowMs`. */
 export interface LoginLimits {
   perClient: number;
   perClientWindowMs: number;
-  overall: number;
-  overallWindowMs: number;
 }
 
 const MINUTE = 60_000;
 const DAY = 24 * 60 * MINUTE;
-const NO_OVERALL = { overall: Number.POSITIVE_INFINITY, overallWindowMs: 1 };
 
 /** Per client (an IPv6 /64 is one client): 10 requests, asking for a code or checking one, per 15 minutes. */
-export const DEFAULT_LIMITS: LoginLimits = { perClient: 10, perClientWindowMs: 15 * MINUTE, ...NO_OVERALL };
+export const DEFAULT_LIMITS: LoginLimits = { perClient: 10, perClientWindowMs: 15 * MINUTE };
 /** Per email, whether or not it is allowlisted (so the limits say nothing about who has access): */
 export const EMAIL_LIMITS = {
   /** codes asked for: 3 per 15 minutes... */
-  codes: { perClient: 3, perClientWindowMs: 15 * MINUTE, ...NO_OVERALL },
+  codes: { perClient: 3, perClientWindowMs: 15 * MINUTE },
   /** ...and 10 per day, so nobody can flood a member's inbox or use up the email quota through one address */
-  codesPerDay: { perClient: 10, perClientWindowMs: DAY, ...NO_OVERALL },
+  codesPerDay: { perClient: 10, perClientWindowMs: DAY },
   /**
    * wrong codes: 10 per day (logged loudly), then that email is paused until the oldest leaves the window, for
    * every client that sent a wrong code for it that day. Other clients, such as the member at home, aren't paused.
    */
-  wrongCodesPerDay: { perClient: 10, perClientWindowMs: DAY, ...NO_OVERALL },
+  wrongCodesPerDay: { perClient: 10, perClientWindowMs: DAY },
 };
 /**
  * Wrong codes from everyone together, per hour. Past it, code checks pause for every client that sent a wrong code
@@ -65,61 +64,49 @@ export const EMAIL_LIMITS = {
  */
 export const DEFAULT_WRONG_CODES_PER_HOUR = 50;
 const HOUR = 60 * MINUTE;
-const overallWrongCodes = (perHour: number): LoginLimits => ({ perClient: perHour, perClientWindowMs: HOUR, ...NO_OVERALL });
+const overallWrongCodes = (perHour: number): LoginLimits => ({ perClient: perHour, perClientWindowMs: HOUR });
 /** One wrong code in the window marks a client (or a client and email) as one a pause applies to. */
-const failedWithin = (windowMs: number): LoginLimits => ({ perClient: 1, perClientWindowMs: windowMs, ...NO_OVERALL });
+const failedWithin = (windowMs: number): LoginLimits => ({ perClient: 1, perClientWindowMs: windowMs });
+/** The longest window any limit looks back over: older counts are deleted. */
+const LONGEST_WINDOW = DAY;
 
+/**
+ * One limit, counted in a LimitStore (limits.ts) under its bucket name, so every site sharing the store counts
+ * together. Call its methods inside one `exclusive` section to check and record a try as a single step.
+ */
 export class LoginLimiter {
-  private readonly byClient = new Map<string, number[]>();
-  private overall: number[] = [];
+  private readonly bucket: string;
   private readonly limits: LoginLimits;
   private readonly now: () => number;
 
-  constructor(limits: LoginLimits = DEFAULT_LIMITS, now: () => number = Date.now) {
+  constructor(bucket: string, limits: LoginLimits = DEFAULT_LIMITS, now: () => number = Date.now) {
+    this.bucket = bucket;
     this.limits = limits;
     this.now = now;
   }
 
-  /** Seconds until this client may try again; 0 when it may try now. */
-  retryAfter(client: string): number {
+  /** Seconds until this key may try again; 0 when it may try now. */
+  async retryAfter(counters: LimitCounters, key: string): Promise<number> {
     const now = this.now();
-    this.overall = this.overall.filter((time) => now - time < this.limits.overallWindowMs);
-    const mine = (this.byClient.get(client) ?? []).filter((time) => now - time < this.limits.perClientWindowMs);
-    if (mine.length) this.byClient.set(client, mine);
-    else this.byClient.delete(client);
-    const waits: number[] = [];
-    if (mine.length >= this.limits.perClient) waits.push(mine[mine.length - this.limits.perClient] + this.limits.perClientWindowMs - now);
-    if (this.overall.length >= this.limits.overall)
-      waits.push(this.overall[this.overall.length - this.limits.overall] + this.limits.overallWindowMs - now);
-    return waits.length ? Math.max(1, Math.ceil(Math.max(...waits) / 1000)) : 0;
+    const recent = await counters.times(this.bucket, key, now - this.limits.perClientWindowMs + 1);
+    if (recent.length < this.limits.perClient) return 0;
+    const wait = recent[recent.length - this.limits.perClient] + this.limits.perClientWindowMs - now;
+    return Math.max(1, Math.ceil(wait / 1000));
   }
 
-  /** Counts a try before it is checked, so parallel tries cannot slip past the limit. */
-  recordAttempt(client: string): void {
-    const now = this.now();
-    this.overall.push(now);
-    const mine = this.byClient.get(client) ?? [];
-    this.byClient.delete(client); // re-insert so the map stays ordered by last attempt
-    this.byClient.set(client, [...mine, now]);
-    if (this.byClient.size > MAX_TRACKED_CLIENTS) this.byClient.delete(this.byClient.keys().next().value!);
+  /** Counts a try (before it is checked, so parallel tries cannot slip past the limit). */
+  recordAttempt(counters: LimitCounters, key: string): Promise<void> {
+    return counters.add(this.bucket, key, this.now());
   }
 
-  /** Takes back one try counted for this client (the most recent), e.g. a reserved try that turned out fine. */
-  release(client: string): void {
-    const mine = this.byClient.get(client);
-    if (!mine?.length) return;
-    const last = mine[mine.length - 1];
-    if (mine.length > 1) this.byClient.set(client, mine.slice(0, -1));
-    else this.byClient.delete(client);
-    const at = this.overall.lastIndexOf(last);
-    if (at >= 0) this.overall.splice(at, 1);
+  /** Takes back this key's most recent try, e.g. a reserved try that turned out fine. */
+  release(counters: LimitCounters, key: string): Promise<void> {
+    return counters.removeNewest(this.bucket, key);
   }
 
-  /** A successful login clears this client's count and takes its tries back out of the overall count. */
-  recordSuccess(client: string, tries = 1): void {
-    const refund = Math.min(tries, this.byClient.get(client)?.length ?? 0, this.overall.length);
-    this.byClient.delete(client);
-    if (refund > 0) this.overall.splice(this.overall.length - refund, refund);
+  /** Forgets this key's tries (a successful login). */
+  recordSuccess(counters: LimitCounters, key: string): Promise<void> {
+    return counters.clear(this.bucket, key);
   }
 }
 
@@ -282,6 +269,8 @@ export interface AuthOptions {
   storeFor: (user: AccountUser) => DeckStore;
   /** Take the client address from X-Forwarded-For (only when the server is reachable through the proxy alone). */
   trustProxy?: boolean;
+  /** Where the login limits are counted: the database (databaseLimitStore), so every site sharing it counts together. */
+  limitStore: LimitStore;
   limits?: LoginLimits;
   /** Wrong codes from everyone together per hour before clients that sent them are paused (DEFAULT_WRONG_CODES_PER_HOUR). */
   wrongCodesPerHour?: number;
@@ -303,33 +292,40 @@ export function currentUser(c: Context): AccountUser | undefined {
 export function installAuth(app: Hono<any>, options: AuthOptions): void {
   const { accounts } = options;
   const now = options.now ?? Date.now;
-  const clients = new LoginLimiter(options.limits ?? DEFAULT_LIMITS, now);
-  const codesPerEmail = new LoginLimiter(EMAIL_LIMITS.codes, now);
-  const codesPerEmailPerDay = new LoginLimiter(EMAIL_LIMITS.codesPerDay, now);
-  const wrongCodesPerEmail = new LoginLimiter(EMAIL_LIMITS.wrongCodesPerDay, now);
-  const wrongCodesOverall = new LoginLimiter(overallWrongCodes(options.wrongCodesPerHour ?? DEFAULT_WRONG_CODES_PER_HOUR), now);
+  // the bucket names are what the counts are stored under (login_limits.bucket): keep them stable
+  const clients = new LoginLimiter("tries-per-client", options.limits ?? DEFAULT_LIMITS, now);
+  const codesPerEmail = new LoginLimiter("codes-per-email", EMAIL_LIMITS.codes, now);
+  const codesPerEmailPerDay = new LoginLimiter("codes-per-email-per-day", EMAIL_LIMITS.codesPerDay, now);
+  const wrongCodesPerEmail = new LoginLimiter("wrong-codes-per-email", EMAIL_LIMITS.wrongCodesPerDay, now);
+  const wrongCodesOverall = new LoginLimiter("wrong-codes-overall", overallWrongCodes(options.wrongCodesPerHour ?? DEFAULT_WRONG_CODES_PER_HOUR), now);
   /** Clients that sent a wrong code for an email today (key: client and email): an email's pause applies to them. */
-  const failedForEmail = new LoginLimiter(failedWithin(DAY), now);
+  const failedForEmail = new LoginLimiter("failed-for-email", failedWithin(DAY), now);
   /** Clients that sent a wrong code in the last hour: the everyone-together pause applies to them. */
-  const failedLately = new LoginLimiter(failedWithin(HOUR), now);
+  const failedLately = new LoginLimiter("failed-lately", failedWithin(HOUR), now);
   const EVERYONE = "everyone";
   const clientEmail = (client: string, email: string) => `${client} ${email}`;
   let warnedOverall = false;
   /** Seconds this client waits for this email's pause: 0 when the email isn't paused, or the client sent it no wrong code. */
-  const emailPause = (client: string, email: string) =>
-    failedForEmail.retryAfter(clientEmail(client, email)) ? wrongCodesPerEmail.retryAfter(email) : 0;
+  const emailPause = async (counters: LimitCounters, client: string, email: string) =>
+    (await failedForEmail.retryAfter(counters, clientEmail(client, email))) ? wrongCodesPerEmail.retryAfter(counters, email) : 0;
   const hoursOrMinutes = (seconds: number) => (seconds > 3600 ? plural(Math.ceil(seconds / 3600), "hour") : minutes(seconds));
   const pausedForEmail = (wait: number) => `Too many wrong codes for this address today. Try again in ${hoursOrMinutes(wait)}.`;
   const noStore = { "Cache-Control": "no-store" };
   const appendCookies = (c: Context, cookies: string[]) => cookies.forEach((cookie) => c.header("Set-Cookie", cookie, { append: true }));
+  /** Runs one check-and-record with the counts to itself (on every site sharing the store), dropping stale counts. */
+  const withCounts = <T,>(fn: (counters: LimitCounters) => Promise<T>) =>
+    options.limitStore.exclusive(async (counters) => {
+      await counters.forgetBefore(now() - LONGEST_WINDOW);
+      return fn(counters);
+    });
 
   /** Checks the per-client limit and counts this try. Returns the seconds to wait, or 0. */
-  const limited = (c: Context): { client: string; wait: number } => {
-    const client = limitKey(clientAddress(c, !!options.trustProxy));
-    const wait = clients.retryAfter(client);
-    if (!wait) clients.recordAttempt(client);
-    return { client, wait };
+  const limited = async (counters: LimitCounters, client: string): Promise<number> => {
+    const wait = await clients.retryAfter(counters, client);
+    if (!wait) await clients.recordAttempt(counters, client);
+    return wait;
   };
+  const clientOf = (c: Context) => limitKey(clientAddress(c, !!options.trustProxy));
   const readForm = async (c: Context) => {
     const form = await c.req.parseBody().catch(() => ({}) as Record<string, unknown>);
     const text = (key: string, max: number) => (typeof form[key] === "string" && (form[key] as string).length <= max ? (form[key] as string).trim() : "");
@@ -370,18 +366,25 @@ export function installAuth(app: Hono<any>, options: AuthOptions): void {
   // Step 1: ask for a code. The answer is the same whether or not the email is allowlisted.
   app.post("/login", smallBody, async (c) => {
     const { next, email } = await readForm(c);
-    const { client, wait } = limited(c);
-    if (wait) return c.html(emailPage(next, `Too many tries. Wait ${minutes(wait)} and try again.`, email), 429, { ...noStore, "Retry-After": String(wait) });
-    if (!email) return c.html(emailPage(next, "Type your email address."), 400, noStore);
-    const lockedWait = emailPause(client, email);
-    if (lockedWait) return c.html(emailPage(next, pausedForEmail(lockedWait), email), 429, { ...noStore, "Retry-After": String(lockedWait) });
-    const emailWait = Math.max(codesPerEmail.retryAfter(email), codesPerEmailPerDay.retryAfter(email));
-    if (emailWait)
-      return c.html(codePage(next, email, `Several codes were asked for already. Use the newest one, or wait ${hoursOrMinutes(emailWait)} for another.`), 429, {
-        ...noStore, "Retry-After": String(emailWait),
-      });
-    codesPerEmail.recordAttempt(email);
-    codesPerEmailPerDay.recordAttempt(email);
+    const client = clientOf(c);
+    const verdict = await withCounts(async (counters) => {
+      const wait = await limited(counters, client);
+      if (wait) return { wait, kind: "client" as const };
+      if (!email) return { kind: "no-email" as const };
+      const lockedWait = await emailPause(counters, client, email);
+      if (lockedWait) return { wait: lockedWait, kind: "paused" as const };
+      const emailWait = Math.max(await codesPerEmail.retryAfter(counters, email), await codesPerEmailPerDay.retryAfter(counters, email));
+      if (emailWait) return { wait: emailWait, kind: "email" as const };
+      await codesPerEmail.recordAttempt(counters, email);
+      await codesPerEmailPerDay.recordAttempt(counters, email);
+      return { kind: "send" as const };
+    });
+    const retry = (wait: number) => ({ ...noStore, "Retry-After": String(wait) });
+    if (verdict.kind === "client") return c.html(emailPage(next, `Too many tries. Wait ${minutes(verdict.wait)} and try again.`, email), 429, retry(verdict.wait));
+    if (verdict.kind === "no-email") return c.html(emailPage(next, "Type your email address."), 400, noStore);
+    if (verdict.kind === "paused") return c.html(emailPage(next, pausedForEmail(verdict.wait), email), 429, retry(verdict.wait));
+    if (verdict.kind === "email")
+      return c.html(codePage(next, email, `Several codes were asked for already. Use the newest one, or wait ${hoursOrMinutes(verdict.wait)} for another.`), 429, retry(verdict.wait));
     await accounts.sendCode(email);
     return c.html(codePage(next, email), 200, noStore);
   });
@@ -389,41 +392,55 @@ export function installAuth(app: Hono<any>, options: AuthOptions): void {
   // Step 2: check the code and start a session.
   app.post("/login/verify", smallBody, async (c) => {
     const { next, email, code } = await readForm(c);
-    const { client, wait } = limited(c);
-    if (wait) return c.html(codePage(next, email, `Too many tries. Wait ${minutes(wait)} and try again.`), 429, { ...noStore, "Retry-After": String(wait) });
-    const lockedWait = emailPause(client, email);
-    if (lockedWait) return c.html(emailPage(next, pausedForEmail(lockedWait), email), 429, { ...noStore, "Retry-After": String(lockedWait) });
-    const busyWait = failedLately.retryAfter(client) ? wrongCodesOverall.retryAfter(EVERYONE) : 0;
-    if (busyWait)
-      return c.html(codePage(next, email, `Too many wrong codes lately. Wait ${minutes(busyWait)} and try again.`), 429, { ...noStore, "Retry-After": String(busyWait) });
-    // Count this check as a wrong code before awaiting it, and take that back if it succeeds. Otherwise several
-    // checks sent at once would all pass the pauses above before the first failure was counted: the client is
-    // marked (and the pauses apply to it) from its first check on.
-    wrongCodesOverall.recordAttempt(EVERYONE);
-    failedLately.recordAttempt(client);
-    if (email) {
-      wrongCodesPerEmail.recordAttempt(email);
-      failedForEmail.recordAttempt(clientEmail(client, email));
-    }
+    const client = clientOf(c);
+    const verdict = await withCounts(async (counters) => {
+      const wait = await limited(counters, client);
+      if (wait) return { wait, kind: "client" as const };
+      const lockedWait = await emailPause(counters, client, email);
+      if (lockedWait) return { wait: lockedWait, kind: "paused" as const };
+      const busyWait = (await failedLately.retryAfter(counters, client)) ? await wrongCodesOverall.retryAfter(counters, EVERYONE) : 0;
+      if (busyWait) return { wait: busyWait, kind: "busy" as const };
+      // Count this check as a wrong code before running it, and take that back if it succeeds. Otherwise several
+      // checks sent at once (to this site or another sharing the database) would all pass the pauses above before
+      // the first failure was counted: the client is marked, and the pauses apply to it, from its first check on.
+      await wrongCodesOverall.recordAttempt(counters, EVERYONE);
+      await failedLately.recordAttempt(counters, client);
+      if (email) {
+        await wrongCodesPerEmail.recordAttempt(counters, email);
+        await failedForEmail.recordAttempt(counters, clientEmail(client, email));
+      }
+      return { kind: "check" as const };
+    });
+    const retry = (wait: number) => ({ ...noStore, "Retry-After": String(wait) });
+    if (verdict.kind === "client") return c.html(codePage(next, email, `Too many tries. Wait ${minutes(verdict.wait)} and try again.`), 429, retry(verdict.wait));
+    if (verdict.kind === "paused") return c.html(emailPage(next, pausedForEmail(verdict.wait), email), 429, retry(verdict.wait));
+    if (verdict.kind === "busy")
+      return c.html(codePage(next, email, `Too many wrong codes lately. Wait ${minutes(verdict.wait)} and try again.`), 429, retry(verdict.wait));
     const result = await accounts.signIn(email, code.replace(/\s/g, ""));
     if (!result.ok) {
       const from = JSON.stringify(clientAddress(c, !!options.trustProxy));
       console.warn(`deck-helper: failed login code for ${JSON.stringify(email)} from ${from}`);
-      if (wrongCodesOverall.retryAfter(EVERYONE)) {
+      const [overallPaused, emailPaused] = await withCounts(async (counters) => [
+        (await wrongCodesOverall.retryAfter(counters, EVERYONE)) > 0,
+        !!email && (await wrongCodesPerEmail.retryAfter(counters, email)) > 0,
+      ]);
+      if (overallPaused) {
         if (!warnedOverall)
           console.error(`deck-helper: SECURITY: wrong login codes from everyone together reached the hourly limit (DECKHELPER_LOGIN_WRONG_CODES_PER_HOUR); clients that sent one are paused. Someone may be guessing, or the limit is too low for the member count.`);
         warnedOverall = true;
       } else warnedOverall = false;
-      if (email && wrongCodesPerEmail.retryAfter(email))
+      if (emailPaused)
         console.error(`deck-helper: SECURITY: ${EMAIL_LIMITS.wrongCodesPerDay.perClient} wrong codes for ${JSON.stringify(email)} in a day (last from ${from}); clients that sent them are paused for that address for up to 24 hours. Someone may be guessing.`);
       // one message for every failure (wrong, expired, used up, unknown email), so it tells nothing about the email
       return c.html(codePage(next, email, "That code is wrong or has expired."), 401, noStore);
     }
-    wrongCodesOverall.release(EVERYONE); // this check's reservation: successes never use up the overall limit
-    clients.recordSuccess(client, 2); // the code request and this check
-    wrongCodesPerEmail.recordSuccess(email, Number.POSITIVE_INFINITY); // a typo or two earlier today doesn't count against them
-    failedForEmail.recordSuccess(clientEmail(client, email));
-    failedLately.recordSuccess(client);
+    await withCounts(async (counters) => {
+      await wrongCodesOverall.release(counters, EVERYONE); // this check's reservation: successes never use up the overall limit
+      await clients.recordSuccess(counters, client); // the code request and this check
+      await wrongCodesPerEmail.recordSuccess(counters, email); // a typo or two earlier today doesn't count against them
+      await failedForEmail.recordSuccess(counters, clientEmail(client, email));
+      await failedLately.recordSuccess(counters, client);
+    });
     appendCookies(c, result.setCookies);
     return c.redirect(next, 303);
   });

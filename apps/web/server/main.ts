@@ -23,13 +23,14 @@ import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { serve } from "@hono/node-server";
-import { redactUrl, setDefaultStore } from "@deck-helper/core";
+import { DeckStoreUnavailable, deckStore, redactUrl, setDefaultStore } from "@deck-helper/core";
 import { PostgresStore, createPool, migrateDecks } from "@deck-helper/store-postgres";
 import { openAccounts } from "./accounts.ts";
 import { ADMIN_COMMANDS, ADMIN_USAGE, runAdmin } from "./admin.ts";
 import { Agent } from "./agent.ts";
 import { DIST, createApp } from "./app.ts";
 import { DEFAULT_WRONG_CODES_PER_HOUR, type AuthOptions } from "./auth.ts";
+import { databaseLimitStore, type LimitStore } from "./limits.ts";
 import { DEFAULT_DAILY_EMAILS, consoleSender, resendSender, withDailyLimit, type CodeSender } from "./mail.ts";
 import { migrateUsageTable, recordUsage } from "./usage.ts";
 
@@ -86,7 +87,7 @@ const env = (name: string) => process.env[name]?.trim() || undefined;
 if (env("DECKHELPER_PASSWORD_HASH"))
   console.warn("dh-web: DECKHELPER_PASSWORD_HASH is no longer used: logins are emailed codes now (see docs/DEPLOYMENT.md).");
 
-function mailer(): CodeSender {
+function mailer(limitStore: LimitStore): CodeSender {
   if (env("DECKHELPER_MAIL") === "console") {
     if (values["require-auth"]) fail("DECKHELPER_MAIL=console prints login codes in the log; it isn't allowed with --require-auth.");
     return consoleSender();
@@ -97,7 +98,7 @@ function mailer(): CodeSender {
   const limit = env("DECKHELPER_MAIL_DAILY_LIMIT");
   const daily = limit ? Number(limit) : DEFAULT_DAILY_EMAILS;
   if (!(Number.isInteger(daily) && daily >= 1)) fail("DECKHELPER_MAIL_DAILY_LIMIT must be a whole number of emails, 1 or more");
-  return withDailyLimit(resendSender({ apiKey, from }), daily);
+  return withDailyLimit(resendSender({ apiKey, from }), daily, limitStore);
 }
 
 function publicUrl(): string {
@@ -132,10 +133,12 @@ async function loadHosted(): Promise<{ auth: AuthOptions; agent: Agent; database
   if (!(Number.isInteger(wrongCodesPerHour) && wrongCodesPerHour >= 1))
     fail("DECKHELPER_LOGIN_WRONG_CODES_PER_HOUR must be a whole number of wrong codes, 1 or more");
   const baseURL = publicUrl();
-  const deliverCode = mailer();
 
-  // One pool for everything: decks, accounts and sessions (better-auth), usage.
+  // One pool for everything: decks, accounts and sessions (better-auth), usage, login limits. Nothing connects yet.
   const pool = createPool(database);
+  // Login limits and the email cap are counted in the database, so prod and dev sharing it count together.
+  const limitStore = databaseLimitStore(pool);
+  const deliverCode = mailer(limitStore);
   try {
     await migrateDecks(pool);
     await migrateUsageTable(pool);
@@ -150,7 +153,7 @@ async function loadHosted(): Promise<{ auth: AuthOptions; agent: Agent; database
   return {
     baseURL,
     database: redactUrl(database),
-    auth: { accounts, storeFor: (user) => PostgresStore.forPool(pool, user.id), trustProxy: values["trust-proxy"], wrongCodesPerHour },
+    auth: { accounts, storeFor: (user) => PostgresStore.forPool(pool, user.id), limitStore, trustProxy: values["trust-proxy"], wrongCodesPerHour },
     agent: new Agent(undefined, {
       onUsage: (owner, entry) => void recordUsage(pool, owner, entry).catch((e) => console.error(`deck-helper: couldn't record agent usage: ${e.message}`)),
     }),
@@ -165,7 +168,17 @@ if (!hosted && !isLoopback(values.host) && !values["no-auth"])
 
 // Local mode: the config's store (deck files, or the database as DECKHELPER_OWNER). Decks load by slug only: the
 // CLI may read a deck from any .json path, a web request may not (Deck.filePaths stays off here).
-if (!hosted) setDefaultStore(undefined);
+if (!hosted) {
+  setDefaultStore(undefined);
+  // Open it now: a database with accounts and no (or an unknown) DECKHELPER_OWNER stops the start with the reason,
+  // rather than starting and failing every deck request.
+  try {
+    await deckStore();
+  } catch (e) {
+    if (e instanceof DeckStoreUnavailable) fail(e.message);
+    throw e;
+  }
+}
 
 const port = Number(values.port);
 const shown = values.host === "0.0.0.0" ? "localhost" : values.host;

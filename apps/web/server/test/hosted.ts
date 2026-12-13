@@ -10,6 +10,7 @@ import { SESSION_COOKIE, openAccounts, type Accounts } from "../accounts.ts";
 import { Agent } from "../agent.ts";
 import { createApp } from "../app.ts";
 import type { AuthOptions } from "../auth.ts";
+import { databaseLimitStore } from "../limits.ts";
 import { migrateUsageTable } from "../usage.ts";
 
 export const HOST = "deck.example";
@@ -76,9 +77,25 @@ export async function hostedApp(extra: Partial<AuthOptions> = {}, agent = noClau
   await accounts.addUser("alice@example.com", "admin");
   await accounts.addUser("bob@example.com");
   // allowedHosts as main.ts sets it: the public URL's host
-  const app = createApp(agent, { auth: { accounts, storeFor: (user) => PostgresStore.forPool(pool, user.id), ...extra }, allowedHosts: [HOST] });
+  const app = siteApp(pool, accounts, extra, agent);
   const storeOf = async (email: string) => PostgresStore.forPool(pool, (await accounts.findUser(email))!.id);
   return { app, accounts, pool, codes, storeOf };
+}
+
+/** One site's app on a database, as main.ts builds it (login limits counted in the database). */
+function siteApp(pool: Pool, accounts: Accounts, extra: Partial<AuthOptions> = {}, agent = noClaude()) {
+  return createApp(agent, {
+    auth: { accounts, storeFor: (user) => PostgresStore.forPool(pool, user.id), limitStore: databaseLimitStore(pool), ...extra },
+    allowedHosts: [HOST],
+  });
+}
+
+/** A second site on the same database (prod and dev): its own process state, the same accounts, codes and decks. */
+export async function secondSite(hosted: Hosted, extra: Partial<AuthOptions> = {}): Promise<Hosted["app"]> {
+  const accounts = await openAccounts({
+    pool: hosted.pool, secret: "test-secret-".padEnd(40, "x"), baseURL: ORIGIN, deliverCode: (email, code) => hosted.codes.set(email, code),
+  });
+  return siteApp(hosted.pool, accounts, extra);
 }
 
 type RequestInit = { method?: string; cookie?: string; headers?: Record<string, string>; body?: string | Uint8Array<ArrayBuffer> };

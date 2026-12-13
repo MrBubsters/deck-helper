@@ -23,9 +23,9 @@
  */
 
 import { AsyncLocalStorage } from "node:async_hooks";
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { existsSync, linkSync, mkdirSync, readFileSync, readdirSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
-import { basename, join } from "node:path";
+import { basename, extname, join } from "node:path";
 import { config } from "./config.ts";
 import type { DeckFile, DeckJson } from "./deck.ts";
 
@@ -278,13 +278,17 @@ export async function closeDeckStore(): Promise<void> {
 /**
  * Copy every deck and cover from one store into another: deck files into the database, one user's decks out to
  * files, a backup. Slugs, history, blocks and notes come across unchanged. Decks the target already has are skipped
- * unless `overwrite`, so running it twice is safe. A deck whose uploaded image is missing falls back to the default
- * cover rather than a broken one. A deck that can't be copied is listed in `failed` and the rest still go.
+ * unless `overwrite`, so running it twice is safe: without `overwrite` each deck is written create-only, so a deck
+ * someone creates in the target meanwhile (another site) is skipped, never replaced. A deck whose uploaded image is
+ * missing falls back to the default cover rather than a broken one. An image never replaces a different one the
+ * target already has under the same name (another deck's): the copy gets a new name instead. A deck that can't be
+ * copied is listed in `failed` and the rest still go.
  */
 export async function copyStore(from: DeckStore, to: DeckStore, opts: { overwrite?: boolean } = {}) {
   const copied: string[] = [], skipped: string[] = [], failed: { slug: string; error: string }[] = [];
   let covers = 0;
   for (const d of await from.all()) {
+    let wroteCover: string | null = null; // an image this copy added to the target, removed again if the deck isn't
     try {
       if (!opts.overwrite && (await to.has(d.slug))) {
         skipped.push(d.slug);
@@ -294,17 +298,31 @@ export async function copyStore(from: DeckStore, to: DeckStore, opts: { overwrit
       const cover = data.cover;
       if (cover && "upload" in cover) {
         const bytes = safeCoverName(cover.upload) ? await from.getCover(cover.upload) : null;
-        if (bytes) {
-          await to.putCover(cover.upload, bytes, coverType(cover.upload));
-          covers++;
-        } else {
+        if (!bytes) {
           const { cover: _missing, ...rest } = data;
           data = rest;
+        } else {
+          const there = await to.getCover(cover.upload);
+          if (!there || Buffer.compare(there, bytes) !== 0) {
+            const name = there ? `${d.slug}-${randomBytes(4).toString("hex")}${extname(cover.upload)}` : cover.upload;
+            await to.putCover(name, bytes, coverType(name));
+            wroteCover = name;
+            covers++;
+            if (name !== cover.upload) data = { ...data, cover: { upload: name } };
+          } // else the same image is there already
         }
       }
-      await to.put(d.slug, data, { overwrite: true });
+      try {
+        await to.put(d.slug, data, { overwrite: !!opts.overwrite });
+      } catch (e) {
+        if (opts.overwrite || !(e instanceof DeckConflict)) throw e;
+        if (wroteCover) await to.deleteCover(wroteCover).catch(() => {});
+        skipped.push(d.slug); // created in the target since the check above
+        continue;
+      }
       copied.push(d.slug);
     } catch (e) {
+      if (wroteCover) await to.deleteCover(wroteCover).catch(() => {});
       failed.push({ slug: d.slug, error: (e as Error).message });
     }
   }

@@ -118,4 +118,39 @@ describe("copyStore", () => {
     const again = await copyStore(alice, bob);
     assert.deepEqual([again.copied, again.skipped], [[], ["covered", "lost-cover", "plain-deck"]]);
   });
+
+  test("a deck created in the target after the check is skipped, not overwritten", async () => {
+    await alice.put("krenko", deck("Krenko", { notes: "from the copy", cover: { upload: "krenko-1111.png" } }).toJSON());
+    await alice.putCover("krenko-1111.png", PNG, "image/png");
+    // the target says it has no krenko, and someone creates one (another site) before the copy writes it
+    const racing = Object.create(bob) as FileStore;
+    racing.has = async (slug: string) => {
+      const free = !(await bob.has(slug));
+      if (free) await bob.put(slug, deck("Krenko", { notes: "made on the other site" }).toJSON());
+      return !free;
+    };
+    const r = await copyStore(alice, racing);
+    assert.deepEqual([r.copied, r.skipped, r.failed], [[], ["krenko"], []]);
+    assert.equal((await bob.get("krenko"))!.data.notes, "made on the other site");
+    assert.equal(await bob.getCover("krenko-1111.png"), null, "the skipped deck's image is taken back out");
+  });
+
+  test("an image never replaces a different one the target has under the same name", async () => {
+    const OTHER = new Uint8Array([...PNG.slice(0, 12), 9, 9, 9, 9]);
+    await bob.put("renamed", deck("Renamed", { cover: { upload: "shared-5555.png" } }).toJSON());
+    await bob.putCover("shared-5555.png", OTHER, "image/png");
+    await alice.put("original", deck("Original", { cover: { upload: "shared-5555.png" } }).toJSON());
+    await alice.putCover("shared-5555.png", PNG, "image/png");
+    await alice.put("same-image", deck("Same Image", { cover: { upload: "same-7777.png" } }).toJSON());
+    await alice.putCover("same-7777.png", PNG, "image/png");
+    await bob.putCover("same-7777.png", PNG, "image/png");
+
+    const r = await copyStore(alice, bob);
+    assert.deepEqual(r.copied, ["original", "same-image"]);
+    assert.deepEqual(await bob.getCover("shared-5555.png"), OTHER, "the target's deck keeps its image");
+    const moved = ((await bob.get("original"))!.data.cover as { upload: string }).upload;
+    assert.match(moved, /^original-[0-9a-f]{8}\.png$/);
+    assert.deepEqual(await bob.getCover(moved), PNG, "the copied deck shows its own image under a new name");
+    assert.equal(((await bob.get("same-image"))!.data.cover as { upload: string }).upload, "same-7777.png", "the same image is reused");
+  });
 });

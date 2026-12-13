@@ -1,17 +1,25 @@
 import { useEffect, useMemo, useState } from "react";
 import { api } from "../api";
+import { accountKey } from "../storageKeys";
 import type { Combo, CombosResult, Deck } from "../types";
 import type { DeckOps } from "./DeckView";
 import { Icon, ManaCost, OracleText } from "../brand";
 import { useToast } from "./Toast";
 
-/** Pieces you have access to right now (hand / battlefield), remembered per deck for the current game. */
+/**
+ * Pieces you have access to right now (hand / battlefield), remembered per deck for the current game, and per
+ * account: on a shared browser another account's deck with the same slug has its own pieces.
+ */
 function useGamePieces(slug: string): [Set<string>, (name: string) => void, () => void] {
-  const key = `dh.game.${slug}`;
-  const [have, setHave] = useState<Set<string>>(() => {
-    try { return new Set(JSON.parse(localStorage.getItem(key) || "[]")); } catch { return new Set(); }
-  });
-  const save = (s: Set<string>) => { try { localStorage.setItem(key, JSON.stringify([...s])); } catch { /* private mode */ } };
+  const [account, setAccount] = useState<string | null | undefined>(undefined); // undefined until the session is known
+  useEffect(() => { api.session().then((s) => setAccount(s.account), () => setAccount(undefined)); }, []);
+  const key = account === undefined ? null : accountKey(`dh.game.${slug}`, account);
+  const [have, setHave] = useState<Set<string>>(() => new Set());
+  useEffect(() => {
+    if (!key) return;
+    try { setHave(new Set(JSON.parse(localStorage.getItem(key) || "[]"))); } catch { setHave(new Set()); }
+  }, [key]);
+  const save = (s: Set<string>) => { if (key) try { localStorage.setItem(key, JSON.stringify([...s])); } catch { /* private mode */ } };
   const toggle = (name: string) => setHave((prev) => {
     const next = new Set(prev);
     if (next.has(name)) next.delete(name); else next.add(name);

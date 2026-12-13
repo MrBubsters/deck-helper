@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
 import { mkdtempSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -122,6 +123,45 @@ describe("dh-web users", () => {
     assert.equal(await runAdmin(["users", "list"]), 1);
     assert.match(output.join("\n"), /DECKHELPER_DATABASE_URL/);
     if (previous !== undefined) process.env.DECKHELPER_DATABASE_URL = previous;
+  });
+});
+
+describe("dh-web without a login, on a database that has accounts", () => {
+  const MAIN = join(import.meta.dirname, "../main.ts");
+  /** Starts dh-web (local mode) as its own process; resolves when it exits, or when it says it's serving (then stops it). */
+  function start(url: string, owner: string): Promise<{ code: number | null; out: string }> {
+    const root = mkdtempSync(join(tmpdir(), "dh-web-start-"));
+    const env = {
+      ...process.env, DECKHELPER_DATABASE_URL: url, DECKHELPER_OWNER: owner, DECKHELPER_AUTH_SECRET: "",
+      DECKHELPER_CONFIG_DIR: join(root, "config"), DECKHELPER_DECKS_DIR: join(root, "decks"), DECKHELPER_CACHE_DIR: join(root, "cache"),
+    };
+    const port = String(40000 + Math.floor(Math.random() * 10000));
+    // spawn, not spawnSync: the test database is served from this process, so its event loop must keep running
+    const child = spawn(process.execPath, [MAIN, "--no-browser", "--port", port], { env });
+    let out = "";
+    return new Promise((done) => {
+      const read = (chunk: Buffer) => {
+        out += chunk.toString();
+        if (out.includes("deck-helper web:")) child.kill();
+      };
+      child.stdout.on("data", read);
+      child.stderr.on("data", read);
+      child.on("exit", (code) => done({ code, out }));
+    });
+  }
+
+  test("refuses to start without DECKHELPER_OWNER, or with an unknown one, and says why", async () => {
+    const { url } = await testDatabase();
+    await admin(url, "users", "add", "owner@example.com", "--admin");
+    const missing = await start(url, "");
+    assert.equal(missing.code, 1, missing.out);
+    assert.match(missing.out, /set DECKHELPER_OWNER/);
+    assert.doesNotMatch(missing.out, /deck-helper web:/, "never started serving");
+    const unknown = await start(url, "nobody@example.com");
+    assert.equal(unknown.code, 1, unknown.out);
+    assert.match(unknown.out, /nobody@example\.com isn't an account/);
+    const ok = await start(url, "owner@example.com");
+    assert.match(ok.out, /deck-helper web:/, "starts with a known owner");
   });
 });
 

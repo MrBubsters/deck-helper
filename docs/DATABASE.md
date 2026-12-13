@@ -154,6 +154,7 @@ site together.
 | `decks`, `deck_covers` | views that raise an error: the first release's names, kept so its sites can't touch the decks (see "Upgrading to accounts") |
 | `deck_helper_meta` | `key`, `value`: schema versions |
 | `agent_usage` | hosted mode: one row per agent API call (user, tokens, estimated cost) |
+| `login_limits` | hosted mode: recent login tries and login emails (bucket, key such as an email or client address, time), so every site counts the login limits together; older than a day is deleted |
 | `user`, `session`, `account`, `verification` | hosted mode: accounts and logins (better-auth) |
 
 `owner_id` is the account's id, or `''` for no owner. `data` is `json` rather than `jsonb` so the deck keeps its key

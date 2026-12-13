@@ -4,11 +4,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, mock, test } from "node:test";
 import { setDefaultStore } from "@deck-helper/core";
-import { CODE_LENGTH } from "../accounts.ts";
+import { CODE_LENGTH, openAccounts } from "../accounts.ts";
 import { MAX_BODY_BYTES, createApp, hostAllowed } from "../app.ts";
 import { DEFAULT_WRONG_CODES_PER_HOUR, EMAIL_LIMITS, LoginLimiter, limitKey, safeNextPath } from "../auth.ts";
+import { databaseLimitStore, memoryLimitStore, type LimitCounters, type LimitStore } from "../limits.ts";
 import { withDailyLimit } from "../mail.ts";
-import { SESSION_COOKIE, askCode, form, formHeaders, hostedApp, localRequest, logIn, noClaude, request, sendCode, sessionCookie } from "./hosted.ts";
+import {
+  SESSION_COOKIE, askCode, form, formHeaders, hostedApp, localRequest, logIn, noClaude, request, secondSite, sendCode, sessionCookie, testDatabase,
+} from "./hosted.ts";
 
 let restoreFetch: { mock: { restore(): void } };
 before(() => {
@@ -50,35 +53,49 @@ describe("next path after login", () => {
 });
 
 describe("login limits", () => {
-  test("N tries per client, then a wait until the oldest try leaves the window", () => {
+  const counted = <T,>(store: LimitStore, fn: (counters: LimitCounters) => Promise<T>) => store.exclusive(fn);
+
+  test("N tries per client, then a wait until the oldest try leaves the window", async () => {
     let now = 1_000_000;
-    const limiter = new LoginLimiter({ perClient: 5, perClientWindowMs: 60_000, overall: 100, overallWindowMs: 3_600_000 }, () => now);
-    for (let i = 0; i < 5; i++) {
-      assert.equal(limiter.retryAfter("a"), 0);
-      limiter.recordAttempt("a");
-      now += 1000;
-    }
-    assert.equal(limiter.retryAfter("a"), 55);
-    assert.equal(limiter.retryAfter("b"), 0, "other clients are not affected");
-    now += 55_000;
-    assert.equal(limiter.retryAfter("a"), 0);
+    const limiter = new LoginLimiter("test", { perClient: 5, perClientWindowMs: 60_000 }, () => now);
+    await counted(memoryLimitStore(), async (counters) => {
+      for (let i = 0; i < 5; i++) {
+        assert.equal(await limiter.retryAfter(counters, "a"), 0);
+        await limiter.recordAttempt(counters, "a");
+        now += 1000;
+      }
+      assert.equal(await limiter.retryAfter(counters, "a"), 55);
+      assert.equal(await limiter.retryAfter(counters, "b"), 0, "other clients are not affected");
+      now += 55_000;
+      assert.equal(await limiter.retryAfter(counters, "a"), 0);
+    });
   });
 
-  test("a successful login clears the client's count and gives back only its own tries", () => {
-    const limiter = new LoginLimiter({ perClient: 5, perClientWindowMs: 60_000, overall: 4, overallWindowMs: 60_000 });
-    limiter.recordAttempt("attacker");
-    limiter.recordAttempt("attacker");
-    for (let i = 0; i < 10; i++) {
-      limiter.recordAttempt("owner");
-      limiter.recordAttempt("owner");
-      limiter.recordSuccess("owner", 2);
-    }
-    assert.equal(limiter.retryAfter("someone"), 0, "the owner's logins don't use up the overall budget");
-    limiter.recordAttempt("owner");
-    limiter.recordSuccess("owner", 5); // claims more tries than it made: only its own one comes back
-    limiter.recordAttempt("x");
-    limiter.recordAttempt("y");
-    assert.ok(limiter.retryAfter("someone") > 0, "the attacker's two tries still count");
+  test("release takes back only the newest try; success forgets the key", async () => {
+    const limiter = new LoginLimiter("test", { perClient: 2, perClientWindowMs: 60_000 });
+    await counted(memoryLimitStore(), async (counters) => {
+      await limiter.recordAttempt(counters, "a");
+      await limiter.recordAttempt(counters, "a");
+      assert.ok((await limiter.retryAfter(counters, "a")) > 0);
+      await limiter.release(counters, "a");
+      assert.equal(await limiter.retryAfter(counters, "a"), 0);
+      await limiter.recordAttempt(counters, "a");
+      await limiter.recordAttempt(counters, "b");
+      await limiter.recordSuccess(counters, "a");
+      assert.deepEqual(await counters.times("test", "a", 0), []);
+      assert.equal((await counters.times("test", "b", 0)).length, 1, "other keys are kept");
+    });
+  });
+
+  test("two sites on one database count together", async () => {
+    const { pool } = await testDatabase();
+    const prod = databaseLimitStore(pool), dev = databaseLimitStore(pool);
+    const limiter = new LoginLimiter("test", { perClient: 3, perClientWindowMs: 60_000 });
+    await counted(prod, (c) => limiter.recordAttempt(c, "bob@example.com"));
+    await counted(dev, (c) => limiter.recordAttempt(c, "bob@example.com"));
+    assert.equal(await counted(prod, (c) => limiter.retryAfter(c, "bob@example.com")), 0);
+    await counted(prod, (c) => limiter.recordAttempt(c, "bob@example.com"));
+    assert.ok((await counted(dev, (c) => limiter.retryAfter(c, "bob@example.com"))) > 0, "dev sees prod's tries");
   });
 
   test("an IPv6 /64 counts as one client; IPv4 and mapped IPv4 stay as they are", () => {
@@ -93,11 +110,6 @@ describe("login limits", () => {
     assert.equal(limitKey("1:2:3"), "1:2:3", "malformed addresses are kept whole");
   });
 
-  test("the overall limit stops many clients together", () => {
-    const limiter = new LoginLimiter({ perClient: 5, perClientWindowMs: 60_000, overall: 10, overallWindowMs: 60_000 });
-    for (let i = 0; i < 10; i++) limiter.recordAttempt(`client-${i}`);
-    assert.ok(limiter.retryAfter("someone-new") > 0);
-  });
 });
 
 describe("hosted app: login", () => {
@@ -536,20 +548,68 @@ describe("app without accounts (local use)", () => {
 });
 
 describe("login emails", () => {
-  test("at most N a day, everyone together; then nothing is sent and the log says why", () => {
-    let now = 0;
+  test("at most N a day, everyone together and on every site; then nothing is sent and the log says why", async () => {
+    let now = Date.parse("2026-12-10T12:00:00Z");
     const sent: string[] = [];
     const errors = mock.method(console, "error", () => {});
     try {
-      const send = withDailyLimit((email) => sent.push(email), 3, () => now);
-      for (let i = 0; i < 5; i++) send(`p${i}@example.com`, "12345678");
+      const { pool } = await testDatabase();
+      // prod and dev on one database, each with its own sender
+      const prod = withDailyLimit((email) => sent.push(email), 3, databaseLimitStore(pool), () => now);
+      const dev = withDailyLimit((email) => sent.push(email), 3, databaseLimitStore(pool), () => now);
+      for (let i = 0; i < 5; i++) await (i % 2 ? dev : prod)(`p${i}@example.com`, "12345678");
       assert.deepEqual(sent, ["p0@example.com", "p1@example.com", "p2@example.com"]);
-      assert.equal(errors.mock.callCount(), 1, "one warning, not one per refused email");
+      assert.equal(errors.mock.callCount(), 2, "one warning per site, not one per refused email");
       now += 24 * 3600_000;
-      send("later@example.com", "12345678");
+      await prod("later@example.com", "12345678");
       assert.equal(sent.at(-1), "later@example.com");
     } finally {
       errors.mock.restore();
     }
+  });
+});
+
+describe("two sites on one database (prod and dev)", () => {
+  test("share the per-email code limit", async () => {
+    const hosted = await hostedApp({ trustProxy: true });
+    const dev = await secondSite(hosted, { trustProxy: true });
+    const sites = [hosted.app, dev];
+    for (let i = 0; i < EMAIL_LIMITS.codes.perClient; i++)
+      assert.equal((await askCode(sites[i % 2], "bob@example.com", { "x-forwarded-for": `198.51.100.${i}` })).status, 200);
+    for (const site of sites) assert.equal((await askCode(site, "bob@example.com", { "x-forwarded-for": "198.51.100.50" })).status, 429);
+  });
+
+  test("share the wrong-code pause, and a code from one site works on the other", async () => {
+    const hosted = await hostedApp({ trustProxy: true });
+    const dev = await secondSite(hosted, { trustProxy: true });
+    await quietly(async () => {
+      const guesser = { "x-forwarded-for": "198.51.100.1" };
+      for (let i = 0; i < EMAIL_LIMITS.wrongCodesPerDay.perClient; i++)
+        assert.equal((await sendCode(i % 2 ? dev : hosted.app, "bob@example.com", ZEROS, guesser)).status, 401);
+      for (const site of [hosted.app, dev]) assert.equal((await sendCode(site, "bob@example.com", ZEROS, guesser)).status, 429, "paused on both");
+    });
+    const member = { "x-forwarded-for": "203.0.113.7" };
+    assert.equal((await askCode(hosted.app, "bob@example.com", member)).status, 200);
+    const res = await sendCode(dev, "bob@example.com", hosted.codes.get("bob@example.com")!, member);
+    assert.equal(res.status, 303);
+  });
+
+  test("a removed account's unused code stops working, even if the address is added again", async () => {
+    const hosted = await hostedApp();
+    await askCode(hosted.app, "bob@example.com");
+    const oldCode = hosted.codes.get("bob@example.com")!;
+    await hosted.accounts.removeUser("bob@example.com");
+    await hosted.accounts.addUser("bob@example.com");
+    assert.equal((await sendCode(hosted.app, "bob@example.com", oldCode)).status, 401);
+    const { rows } = await hosted.pool.query(`SELECT 1 FROM "verification" WHERE identifier LIKE '%bob@example.com'`);
+    assert.equal(rows.length, 0);
+  });
+
+  test("two sites starting at once on a fresh database set up the account tables once", async () => {
+    const { pool } = await testDatabase();
+    const open = () => openAccounts({ pool, secret: "test-secret-".padEnd(40, "x"), baseURL: "https://deck.example", deliverCode: () => {} });
+    const [a] = await Promise.all([open(), open()]);
+    await a.addUser("someone@example.com");
+    assert.ok(await a.findUser("someone@example.com"));
   });
 });

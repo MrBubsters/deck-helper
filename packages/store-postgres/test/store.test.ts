@@ -246,6 +246,11 @@ describe("owners", () => {
       await assert.rejects(bob.putCover("two-1.png", new Uint8Array([1]), "image/png"), /account was removed/);
       assert.deepEqual(await bob.slugs(), ["one"]);
       assert.deepEqual(await bob.covers(), []);
+      // claiming for it moves nothing either
+      const unowned = PostgresStore.forPool(pool, "");
+      await unowned.put("waiting", deck("Waiting"));
+      await assert.rejects(claimUnownedDecks(pool, "u-bob"), /no longer exists/);
+      assert.deepEqual(await unowned.slugs(), ["waiting"]);
       await assert.rejects(PostgresStore.forPool(pool, "u-alice").put("one", deck("One"), { expected: "1" }), DeckConflict, "a slug clash is still a conflict");
     } finally {
       await pool.end();

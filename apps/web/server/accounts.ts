@@ -14,7 +14,7 @@
  *   functions directly, so password reset, change email, update user and the like are simply unreachable.
  */
 
-import { AccountHasDecks, removeAccount, type Pool } from "@deck-helper/store-postgres";
+import { AccountHasDecks, removeAccount, withSchemaLock, type Pool } from "@deck-helper/store-postgres";
 import { betterAuth } from "better-auth";
 import { getMigrations } from "better-auth/db/migration";
 import { emailOTP } from "better-auth/plugins";
@@ -122,8 +122,12 @@ export type SignInResult = { ok: true; setCookies: string[]; user: AccountUser }
 export async function openAccounts(options: AccountsOptions) {
   if (options.secret.length < 32) throw new AccountError("DECKHELPER_AUTH_SECRET must be at least 32 characters (use `openssl rand -base64 32`)");
   const config = authOptions(options);
-  const { runMigrations } = await getMigrations(config);
-  await runMigrations();
+  // better-auth works out which tables are missing, then makes them: under the schema lock, so two sites starting
+  // together against a fresh database don't both try to create them
+  await withSchemaLock(options.pool, async (lockedPool) => {
+    const { runMigrations } = await getMigrations({ ...config, database: lockedPool });
+    await runMigrations();
+  });
   const auth = betterAuth(config);
   const context = await auth.$context;
   const toUser = (user: { id: string; email: string; role?: unknown }): AccountUser => ({
