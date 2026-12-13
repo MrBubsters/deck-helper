@@ -31,7 +31,7 @@ Data sources:
 
 ## Command cheat sheet
 ```
-dh card "Name" ["Name2" ...]            # Scryfall summaries (batch is one request per 75 cards)
+dh card "Name" ["Name2" ...] [--fuzzy]  # Scryfall summaries (batch is one request per 75 cards); --fuzzy for inexact names
 dh search '<scryfall query>' [--brief]  # full Scryfall syntax, sorted by EDHREC rank
 dh commanders --theme <slug> --colors BR --text 'o:sacrifice'   # find commanders for a mechanic
 dh edhrec commander "Name" [--theme tokens] [--budget budget]    # raw EDHREC lists + themes
@@ -55,6 +55,8 @@ dh deck new "Name" --format pauper --notes "plan..."   # dh deck formats lists i
 dh deck duplicate <d> [--name "Copy"]    # copy a deck (unlinked from Moxfield/Archidekt) to try a variant
 dh deck rename <d> "New name"            # rename; the slug (file name) follows the name
 dh deck format <d> <format>              # change format (leaving a commander format moves commanders to the main deck)
+dh deck set-commander <d> "Name" ["Partner"]   # set the commander(s); replaced commanders return to the 99
+dh deck cover <d> --card "Name" | --url <image> | --file <png/jpg/webp/gif> | --clear   # the deck's cover art
 dh deck import <file|-> --name "Name" [--commander X] [--moxfield-id URL]
 dh deck import-url <archidekt-url> [--name "Name"]   # Archidekt public JSON; Moxfield URLs need an approved UA
 dh deck add|remove <d> "Card" ["Card"...] [--board maybeboard] --reason "..."
@@ -63,10 +65,12 @@ dh deck note <d> "text" [--append]       # the deck's plan/strategy; read it bef
 dh deck diff <d>                         # local vs. last Moxfield snapshot
 dh deck oracle <d>                       # every card as one compact line (read a whole list at once)
 dh deck blocks <d>                       # blocks + untagged cards
-dh deck block <d> "Name" [--purpose ".."] [--add "Card" ..] [--remove "Card" ..] [--accept] [--delete]
+dh deck block <d> "Name" [--purpose ".."] [--rename "New"] [--add "Card" ..] [--remove "Card" ..] [--accept] [--delete]
 dh deck export <d> --tags                # text with blocks as Moxfield #tags
 dh deck combos <d> [--brief] [--limit N] # combos in the deck / one card away + bracket estimate (Commander Spellbook)
 dh deck tokens <d> [--maybe] [--brief]   # tokens/emblems the deck's cards make, and which cards make them (Scryfall)
+dh deck manabase <d> [--brief] [--sims N] [--no-variants]   # simulated on-curve cast rate per spell and color
+dh deck manabase-settings <d> [--discount '4 The Great Henge'] [--ignore "Card"] [--free-mulligan|--no-free-mulligan] [--clear]
 
 dh store info | migrate [--from-dir D] [--overwrite] | export <dir>   # files vs. PostgreSQL deck store
 
@@ -135,7 +139,8 @@ TypeScript npm workspace; Node runs the `.ts` files directly.
   in-app agent both publish exactly these tools.
 - `packages/core/src/`: `scryfall.ts` (cards, images, prices; cached), `edhrec.ts`, `spellbook.ts` (combos,
   bracket estimate), `archidekt.ts` (read-only import), `moxfield.ts` (text publish plan), `deck.ts` (deck files,
-  text import/export, blocks, history, diff), `analysis.ts` (roles, curve, legality), `recommend.ts` (pool + scoring)
+  text import/export, blocks, history, diff), `formats.ts` (deck formats and their rules), `analysis.ts` (roles,
+  curve, legality), `manabase.ts` (mana base simulation), `recommend.ts` (pool + scoring)
 - **Deck storage:** `store.ts` (the async, versioned `DeckStore` interface, `FileStore`, and which store applies:
   `deckStore()`, the per-request `withStore`, `setDefaultStore`) and `packages/store-postgres` (`PostgresStore`: one
   owner's decks in PostgreSQL; '' = decks with no owner). Deck code must go through `deckStore()`, never the file
@@ -149,7 +154,10 @@ TypeScript npm workspace; Node runs the `.ts` files directly.
   Once the database has accounts, `dh`, `dh-mcp` and a no-login `dh-web` need `DECKHELPER_OWNER=<email>`.
   A new API route or agent tool is covered by `server/test/isolation.test.ts` automatically; keep it passing.
   Design: `docs/design/multi-user.md`; operations: `docs/DEPLOYMENT.md`.
-- Tests sit next to each package (`node --test`). Run everything with `npm test`; types with `npm run typecheck`.
+- Tests sit next to each package (`node --test`). Run everything with `npm test`; types with `npm run typecheck`;
+  the UI bundle with `npm run build`.
+- User-facing guides: `README.md`, `docs/GETTING-STARTED.md` (one computer), `docs/HOME-SERVER.md` (home network),
+  `docs/WEB-APP.md` (tour). They quote commands, options, labels and messages: update them with the code.
 
 ## Changing this repository
 When you change code in this repository, follow [CONTRIBUTING.md](CONTRIBUTING.md): PR titles are
