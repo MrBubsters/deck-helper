@@ -426,12 +426,56 @@ function simulate(cards: SimCard[], spells: SpellRow[], opts: { sims: number; se
 
 const round = (x: number, d = 3) => Math.round(x * 10 ** d) / 10 ** d;
 
+type DeckLike = { format?: string; commanders: string[]; boards: { mainboard: Record<string, number> } };
+
+/** Deck colors (the commanders' identity in commander formats, else every color in the spells' costs) and what its fetch effects can find. */
+function buildDeckModel(deck: DeckLike, cards: Record<string, CardLike | undefined>): DeckModel {
+  const colors = new Set<Color>();
+  const main = Object.entries(deck.boards.mainboard);
+  if (formatRules(deck.format).commander && deck.commanders.length) for (const c of deck.commanders) for (const x of cards[c]?.color_identity ?? []) colors.add(x as Color);
+  else for (const [n] of [...main, ...deck.commanders.map((c) => [c, 1] as const)]) for (const p of parseCost(cards[n]?.mana_cost).pips) p.forEach((c) => colors.add(c));
+  const basicColors = new Set<Color>();
+  const typeColors = new Set<Color>();
+  for (const [n] of main) {
+    const c = cards[n];
+    if (!c || !isLandFace(c.type_line, 0)) continue;
+    const tl = (c.type_line ?? "").toLowerCase();
+    for (const [t, col] of Object.entries(BASIC_TYPES)) {
+      if (!tl.includes(t)) continue;
+      typeColors.add(col);
+      if (tl.includes("basic")) basicColors.add(col);
+    }
+  }
+  return { colors, basicColors, typeColors };
+}
+
+/**
+ * Main-deck lands that can make each of the deck's colors, in WUBRG order (a dual counts for both, "any color" for
+ * every deck color, fetchlands by what they can find). `C` counts lands that make only colorless mana.
+ */
+export function countLandSources(deck: DeckLike, cards: Record<string, CardLike | undefined>): Record<string, number> {
+  const model = buildDeckModel(deck, cards);
+  const sources: Record<string, number> = Object.fromEntries(COLORS.filter((c) => model.colors.has(c)).map((c) => [c, 0]));
+  let colorless = 0;
+  for (const [name, qty] of Object.entries(deck.boards.mainboard)) {
+    const c = cards[name];
+    if (!c) continue;
+    const role = classify(c, model);
+    if (role.kind !== "land") continue;
+    const made = new Set(role.units.flat());
+    if (!made.size) colorless += qty;
+    for (const col of made) sources[col] = (sources[col] ?? 0) + qty;
+  }
+  if (colorless) sources.C = colorless;
+  return sources;
+}
+
 /**
  * Analyze a deck's colored mana. `cards` maps every name in commanders + mainboard to its Scryfall summary;
  * names without data are skipped (reported in notes).
  */
 export function analyzeManabase(
-  deck: { format?: string; commanders: string[]; boards: { mainboard: Record<string, number> } },
+  deck: DeckLike,
   cards: Record<string, CardLike | undefined>,
   opts: ManabaseOptions = {},
 ): ManabaseResult {
@@ -446,25 +490,10 @@ export function analyzeManabase(
   const ignored = new Set((opts.ignore ?? []).map(lc));
   const reducers: ManabaseResult["cost_reducers"] = [];
 
-  // Deck colors: the commanders' identity in commander formats, else every color in the spells' costs.
-  const colors = new Set<Color>();
   const missing: string[] = [];
   const main = Object.entries(deck.boards.mainboard);
-  if (rules.commander && deck.commanders.length) for (const c of deck.commanders) for (const x of cards[c]?.color_identity ?? []) colors.add(x as Color);
-  else for (const [n] of [...main, ...deck.commanders.map((c) => [c, 1] as const)]) for (const p of parseCost(cards[n]?.mana_cost).pips) p.forEach((c) => colors.add(c));
-  const basicColors = new Set<Color>();
-  const typeColors = new Set<Color>();
-  for (const [n] of main) {
-    const c = cards[n];
-    if (!c || !isLandFace(c.type_line, 0)) continue;
-    const tl = (c.type_line ?? "").toLowerCase();
-    for (const [t, col] of Object.entries(BASIC_TYPES)) {
-      if (!tl.includes(t)) continue;
-      typeColors.add(col);
-      if (tl.includes("basic")) basicColors.add(col);
-    }
-  }
-  const model: DeckModel = { colors, basicColors, typeColors };
+  const model = buildDeckModel(deck, cards);
+  const colors = model.colors;
 
   // Build the library and the spells to judge.
   function addSpell(name: string, c: CardLike, qty: number, commander: boolean) {

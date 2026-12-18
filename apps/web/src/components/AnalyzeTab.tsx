@@ -5,6 +5,8 @@ import { money } from "../util";
 import type { DeckOps } from "./DeckView";
 import { useToast } from "./Toast";
 import CardDetail from "./CardDetail";
+import ColorBalance from "./ColorBalance";
+import ManaCurveChart from "./ManaCurveChart";
 import ManabasePanel from "./ManabasePanel";
 import TokensPanel from "./TokensPanel";
 
@@ -25,8 +27,6 @@ export default function AnalyzeTab({ deck }: { deck: Deck; ops: DeckOps }) {
 
   if (!a) return <div className="tab-status pad muted">Analyzing…</div>;
 
-  const curveKeys = ["0", "1", "2", "3", "4", "5", "6", "7"];
-  const maxCurve = Math.max(1, ...curveKeys.map((k) => a.curve[k] || 0));
   const T = a.targets;
   const roleNames = Array.from(new Set([...Object.keys(T), ...Object.keys(a.roles)])).filter((r) => r !== "land");
   const sizeOk = a.deck_size.exact ? a.card_count === a.deck_size.min : a.card_count >= a.deck_size.min;
@@ -54,22 +54,15 @@ export default function AnalyzeTab({ deck }: { deck: Deck; ops: DeckOps }) {
 
       <section className="panel">
         <h3>Mana curve <span className="muted">avg {a.avg_cmc_nonland} (nonland)</span></h3>
-        <div className="curve">
-          {curveKeys.map((k) => (
-            <div key={k} className="bar-col">
-              <div className="bar" style={{ height: `${((a.curve[k] || 0) / maxCurve) * 100}%` }}>
-                <span>{a.curve[k] || ""}</span>
-              </div>
-              <div className="bar-label">{k === "7" ? "7+" : k}</div>
-            </div>
-          ))}
-        </div>
+        <ManaCurveChart curve={a.curve} colors={a.curve_colors} />
         <div className="an-types">
           {Object.entries(a.types).map(([t, n]) => (
             <span key={t}>{t} <b>{n}</b></span>
           ))}
         </div>
       </section>
+
+      <ColorBalance mana={a.mana} />
 
       <section className="panel">
         <h3>Roles</h3>

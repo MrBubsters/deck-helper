@@ -46,7 +46,7 @@ in the web app edit the same deck files, and every change carries a reason into 
 Done (0.2.0):
 - Service layer; MCP server (26 tools + `deck://` resource) tested over stdio with a real client
 - Web app: deck list, art/list views grouped by type, +/- quantities, autocomplete add, maybeboard
-  promotion, commander banner, notes/plan editing, analysis (curve, roles vs. targets, issues, price),
+  promotion, commander banner, notes/plan editing, analysis (curve by color, color distribution, roles vs. targets, issues, price),
   EDHREC recommendations with score explanations and one-click add, history, publish (copy text, diff
   since last sync, mark synced, link hosts), new/import dialog (new, Archidekt URL, pasted text)
 - Archidekt URL import (also `dh deck import-url`)

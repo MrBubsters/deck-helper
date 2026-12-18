@@ -9,6 +9,7 @@ import type { Deck } from "./deck.ts";
 import type { CardSummary } from "./scryfall.ts";
 import { collection } from "./scryfall.ts";
 import { copyLimit, formatRules } from "./formats.ts";
+import { countLandSources } from "./manabase.ts";
 
 export const ROLE_PATTERNS: Record<string, string[]> = {
   ramp: [
@@ -70,6 +71,15 @@ export interface Analysis {
   card_count: number;
   avg_cmc_nonland: number;
   curve: Record<string, number>;
+  /** The curve split by card color: mana value -> color -> nonland cards. Colors are W, U, B, R, G, M (multicolor) and C (colorless). */
+  curve_colors: Record<string, Record<string, number>>;
+  /** Color demand against color supply, keyed W, U, B, R, G and C (colorless), in that order; a color with nothing is left out. */
+  mana: {
+    /** Colored symbols in the mana costs of the main deck and the commanders (a hybrid symbol counts for each of its colors; C is {C}). */
+    symbols: Record<string, number>;
+    /** Main-deck lands that can make each color (a dual counts for both; C is lands that make only colorless). */
+    sources: Record<string, number>;
+  };
   types: Record<string, number>;
   roles: Record<string, number>;
   role_gaps: Record<string, string>;
@@ -102,6 +112,23 @@ const countDesc = (m: Map<string, number>) => Object.fromEntries([...m.entries()
 const inc = (m: Map<string, number>, k: string, n = 1) => m.set(k, (m.get(k) ?? 0) + n);
 const round2 = (n: number) => Math.round(n * 100) / 100;
 
+const MANA_KEYS = ["W", "U", "B", "R", "G", "C"];
+const CURVE_COLOR_KEYS = ["W", "U", "B", "R", "G", "M", "C"];
+/** A record's entries in the given key order, without the keys it does not have. */
+const inOrder = (record: Record<string, number>, keys: string[]) => Object.fromEntries(keys.filter((k) => k in record).map((k) => [k, record[k]]));
+
+/** The color a card counts as on the curve: its one color, M for two or more, C for none. */
+function cardColor(card: Pick<CardSummary, "colors">): string {
+  const colors = card.colors ?? [];
+  return colors.length > 1 ? "M" : (colors[0] ?? "C");
+}
+
+/** Add a mana cost's colored symbols to `counts`: {W/U} counts for W and U, {2/W} and {W/P} for W, {C} for C. */
+function countSymbols(counts: Map<string, number>, manaCost: string | null | undefined, qty: number): void {
+  for (const [, symbol] of (manaCost ?? "").matchAll(/\{([^}]+)\}/g))
+    for (const part of new Set(symbol.toUpperCase().split("/"))) if (MANA_KEYS.includes(part)) inc(counts, part, qty);
+}
+
 export async function analyze(deck: Deck): Promise<Analysis> {
   const fmt = formatRules(deck.format);
   const names = [...deck.commanders, ...Object.keys(deck.boards.mainboard), ...Object.keys(deck.boards.sideboard)];
@@ -110,6 +137,9 @@ export async function analyze(deck: Deck): Promise<Analysis> {
 
   const curve = new Map<string, number>(), types = new Map<string, number>(), roleCounts = new Map<string, number>();
   const roleCards: Record<string, string[]> = {};
+  const curveColors: Record<string, Record<string, number>> = {};
+  const symbols = new Map<string, number>();
+  for (const name of deck.commanders) countSymbols(symbols, cards[name]?.mana_cost, 1);
   const issues: string[] = [];
   const gameChangers: string[] = [];
   let usd = 0;
@@ -119,7 +149,14 @@ export async function analyze(deck: Deck): Promise<Analysis> {
     if (!c) continue;
     const pt = primaryType(c);
     inc(types, pt, qty);
-    if (pt !== "Land") inc(curve, String(Math.min(Math.trunc(c.cmc ?? 0), 7)), qty);
+    if (pt !== "Land") {
+      const manaValue = String(Math.min(Math.trunc(c.cmc ?? 0), 7));
+      inc(curve, manaValue, qty);
+      const byColor = (curveColors[manaValue] ??= {});
+      const color = cardColor(c);
+      byColor[color] = (byColor[color] ?? 0) + qty;
+      countSymbols(symbols, c.mana_cost, qty);
+    }
     for (const r of roles(c)) {
       inc(roleCounts, r, qty);
       (roleCards[r] ??= []).push(name);
@@ -171,6 +208,8 @@ export async function analyze(deck: Deck): Promise<Analysis> {
     card_count: total,
     avg_cmc_nonland: avg,
     curve: Object.fromEntries([...curve.entries()].sort(([a], [b]) => Number(a) - Number(b))),
+    curve_colors: Object.fromEntries(Object.keys(curveColors).sort((a, b) => Number(a) - Number(b)).map((k) => [k, inOrder(curveColors[k], CURVE_COLOR_KEYS)])),
+    mana: { symbols: inOrder(Object.fromEntries(symbols), MANA_KEYS), sources: inOrder(countLandSources(deck, cards), MANA_KEYS) },
     types: countDesc(types),
     roles: countDesc(roleCounts),
     role_gaps: gaps,
