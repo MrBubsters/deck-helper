@@ -451,10 +451,27 @@ input[type="checkbox"] { accent-color: var(--accent); width: 15px; height: 15px;
 .panel h3 { display: flex; align-items: baseline; gap: 0.5rem; }
 .panel h3 .muted { font-family: var(--font-ui); font-size: 0.8rem; font-weight: 400; }
 .curve { display: flex; align-items: flex-end; gap: 0.55rem; height: 170px; padding-top: 1.2rem; }
-.bar-col { flex: 1; display: flex; flex-direction: column; align-items: center; height: 100%; justify-content: flex-end; }
-.bar { width: 100%; background: linear-gradient(180deg, #f0cf8a, #b97a3c); border-radius: 6px 6px 2px 2px; min-height: 2px; position: relative; box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.4) inset; }
-.bar span { position: absolute; top: -1.25rem; left: 0; right: 0; text-align: center; font-size: 0.78rem; color: var(--text-2); font-variant-numeric: tabular-nums; }
-.bar-label { color: var(--muted); font-size: 0.78rem; margin-top: 0.4rem; font-variant-numeric: tabular-nums; }
+.bar-col { flex: 1; display: flex; flex-direction: column; align-items: stretch; height: 100%; }
+.bar-plot { flex: 1; min-height: 0; position: relative; border-bottom: 1px solid var(--line-2); }
+/* Columns stack card colors from the baseline up, with a 2px gap of surface between parts. */
+.bar-stack { position: absolute; left: 0; right: 0; bottom: 0; display: flex; flex-direction: column-reverse; gap: 2px; min-height: 2px; border-radius: 4px 4px 0 0; overflow: hidden; }
+.bar-seg { flex: 1 1 0; min-height: 2px; }
+.bar-seg:hover, .share-seg:hover { filter: brightness(1.15); }
+.bar-total { position: absolute; left: 0; right: 0; margin-bottom: 0.2rem; text-align: center; font-size: 0.78rem; color: var(--text-2); font-variant-numeric: tabular-nums; }
+.bar-label { color: var(--muted); font-size: 0.78rem; margin-top: 0.4rem; text-align: center; font-variant-numeric: tabular-nums; }
+.chart-legend { list-style: none; display: flex; flex-wrap: wrap; gap: 0.3rem 1.1rem; margin: 0.9rem 0 0; padding: 0; color: var(--text-2); font-family: var(--font-ui); font-size: 0.8rem; }
+.chart-legend li { display: inline-flex; align-items: center; gap: 0.4rem; }
+.chart-legend b { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
+.swatch { flex: none; width: 10px; height: 10px; border-radius: 3px; }
+/* Color distribution: two bars of shares to compare, one above the other. */
+.share-bars { display: grid; grid-template-columns: max-content minmax(0, 1fr); align-items: center; gap: 0.5rem 0.9rem; max-width: 600px; margin-bottom: 1.1rem; }
+.share-label { color: var(--muted); font-family: var(--font-ui); font-size: 0.8rem; }
+.share-bar { display: flex; gap: 2px; height: 28px; }
+.share-bar.empty { align-items: center; }
+.share-seg { flex: 1 1 0; min-width: 3px; border-radius: 4px; overflow: hidden; display: flex; align-items: center; padding-left: 0.45rem; font-family: var(--font-ui); font-size: 0.76rem; font-weight: 650; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.color-table td:first-child { white-space: nowrap; }
+.color-table .num { width: 4.5rem; }
+.color-table .share { color: var(--muted); font-weight: 400; }
 .roles { width: 100%; border-collapse: collapse; }
 .roles td { padding: 0.45rem 0.4rem; border-bottom: 1px solid var(--line); vertical-align: top; }
 .roles td:first-child { text-transform: capitalize; }
@@ -675,7 +692,7 @@ details.inline summary { cursor: pointer; }
 /* ---------- type roles (last, so it wins over `font: inherit` on controls) ---------- */
 /* Controls and dense data stay in the UI sans for legibility at small sizes. */
 button, input, select, label, .btn, .tab, .seg, .tag, .chip, .chip-toggle, .eyebrow, .tile-qty, .tile-badge, .tile-gc,
-.ring-label, .stat small, .deck-item-sub, .bar span, .bar-label, .roles th, .roles .num, .model-pick, .kv, .nav-toggle,
+.ring-label, .stat small, .deck-item-sub, .bar-total, .bar-label, .roles th, .roles .num, .model-pick, .kv, .nav-toggle,
 .shelf-sub, .shelf-meta, .sidebar-foot, .tc-dot, .toolcall, .muted.small, .small.muted {
   font-family: var(--font-ui);
 }

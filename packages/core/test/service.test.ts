@@ -13,6 +13,8 @@ function fakeServices(extra: (method: string, url: string, body: any) => unknown
   const card = (name: string) => ({
     id: name, name, cmc: 2, type_line: name.includes("Mountain") ? "Basic Land — Mountain" : "Artifact",
     oracle_text: name === "Skullclamp" ? "Whenever equipped creature dies, draw two cards." : "{T}: Add {C}.",
+    ...(name === "Boros Charm" ? { mana_cost: "{R}{W}", colors: ["R", "W"] } : {}),
+    produced_mana: name.includes("Mountain") ? ["R"] : [],
     color_identity: [], legalities: { commander: "legal", standard: "legal", pauper: name === "Sol Ring" ? "not_legal" : "legal", vintage: name === "Sol Ring" ? "restricted" : "legal" }, prices: { usd: "1.00" }, image_uris: { art_crop: `art:${name}` },
   });
   return mockFetch((method, url, body) => {
@@ -242,12 +244,22 @@ describe("analysis + scoring", () => {
     const a = await svc.analyze("ana", true);
     assert.equal(a.card_count, 14);
     assert.deepEqual(a.curve, { "2": 3 });
+    assert.deepEqual(a.curve_colors, { "2": { C: 3 } });
     assert.equal(a.types.Land, 10);
     assert.ok(a.issues.includes("Singleton violation: 2x Sol Ring"));
     assert.ok(a.issues.some((i) => i.startsWith("Deck has 14 cards")));
     assert.deepEqual(a.role_cards?.draw, ["Skullclamp"]);
     assert.equal(a.role_gaps.land, "10 (want 35-38)");
     assert.equal(a.est_price_usd, 13);
+  });
+
+  test("analyze: curve by card color, cost symbols and land sources per color", async () => {
+    await svc.importText("Deck\n2 Boros Charm\n1 Sol Ring\n3 Mountain\n", "Colors", { format: "standard", force: true });
+    const a = await svc.analyze("colors");
+    assert.deepEqual(a.curve_colors, { "2": { M: 2, C: 1 } });
+    // Colors come from the costs (no commander); a color with no land is listed at 0.
+    assert.deepEqual(a.mana, { symbols: { W: 2, R: 2 }, sources: { W: 0, R: 3 } });
+    assert.deepEqual(Object.keys(a.mana.sources), ["W", "R"]);
   });
 
   test("formats: aliases and copy limits", () => {
