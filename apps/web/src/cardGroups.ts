@@ -21,9 +21,9 @@ export const GROUP_BY = ["type", "block", "cmc", "color", "subtype", "rarity", "
 export type GroupBy = (typeof GROUP_BY)[number];
 export const GROUP_LABEL: Record<GroupBy, string> = { type: "Type", block: "Block", cmc: "Mana value", color: "Color", subtype: "Subtype", rarity: "Rarity", none: "None" };
 
-export const SORT_BY = ["cmc", "name", "color", "type", "price", "rarity"] as const;
+export const SORT_BY = ["cmc", "name", "color", "type", "price", "rarity", "set"] as const;
 export type SortBy = (typeof SORT_BY)[number];
-export const SORT_LABEL: Record<SortBy, string> = { cmc: "Mana value", name: "Name", color: "Color", type: "Type", price: "Price", rarity: "Rarity" };
+export const SORT_LABEL: Record<SortBy, string> = { cmc: "Mana value", name: "Name", color: "Color", type: "Type", price: "Price", rarity: "Rarity", set: "Set" };
 
 /** `also`: the other group a double-faced spell // land card is listed under too. */
 export type Entry = { name: string; qty: number; card?: Card; also?: string };
@@ -66,6 +66,8 @@ const rarityRank = (card?: Card) => {
   const i = RARITY_ORDER.indexOf(card?.rarity ?? "");
   return i < 0 ? RARITY_ORDER.length : i;
 };
+/** Sort by set code (a to z); cards with no set data go last. */
+const setRank = (a?: Card, b?: Card) => (a?.set ?? "\uffff").localeCompare(b?.set ?? "\uffff");
 const typeRank = (card?: Card) => TYPE_ORDER.indexOf(primaryType(card));
 const cmcOf = (card?: Card) => card?.cmc ?? 99;
 
@@ -79,6 +81,7 @@ export function compareEntries(a: Entry, b: Entry, sortBy: SortBy): number {
     case "color": return colorRank(a.card) - colorRank(b.card) || byCmc || byName;
     case "type": return typeRank(a.card) - typeRank(b.card) || byCmc || byName;
     case "rarity": return rarityRank(a.card) - rarityRank(b.card) || byCmc || byName;
+    case "set": return setRank(a.card, b.card) || byName;
     case "price": return (b.card?.usd ?? -1) - (a.card?.usd ?? -1) || byName;
   }
 }

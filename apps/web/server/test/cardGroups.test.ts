@@ -75,6 +75,9 @@ describe("card groups", () => {
       "Nicol Bolas, the Ravager", "Sol Ring", "Ulamog, the Ceaseless Hunger", "Command Tower", "Forest",
     ]);
     assert.deepEqual(order("rarity").slice(0, 4), ["Agadeem's Awakening", "Nicol Bolas, the Ravager", "Kenrith, the Returned King", "Ulamog, the Ceaseless Hunger"]);
+    const withSets = { ...CARDS, "Sol Ring": { ...CARDS["Sol Ring"], set: "c21" }, "Counterspell": { ...CARDS.Counterspell, set: "mh2" }, "Llanowar Elves": { ...CARDS["Llanowar Elves"], set: "c21" } };
+    const bySet = groupCards(deck(["Sol Ring", "Counterspell", "Llanowar Elves", "Forest"], { cards: withSets } as Partial<Deck>), "mainboard", "none", "set")[0].entries.map((e) => e.name);
+    assert.deepEqual(bySet, ["Llanowar Elves", "Sol Ring", "Counterspell", "Forest"]); // set code, then name; no set last
     assert.deepEqual(order("type").slice(0, 2), ["Llanowar Elves", "Elvish Archdruid"]);
     assert.deepEqual(order("type").at(-1), "Forest");
   });
