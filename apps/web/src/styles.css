@@ -364,12 +364,14 @@ input[type="checkbox"] { accent-color: var(--accent); width: 15px; height: 15px;
 .tile-qty { position: absolute; top: 7px; right: 7px; background: rgba(15, 16, 19, 0.85); color: var(--text); border: 1px solid var(--line-2); border-radius: 999px; padding: 0.05rem 0.5rem; font-weight: 700; font-size: 0.78rem; }
 .tile-badge { position: absolute; top: 7px; left: 7px; background: var(--brass); color: var(--accent-ink); border-radius: 6px; padding: 0.08rem 0.42rem; font-weight: 750; font-size: 0.7rem; letter-spacing: 0.02em; box-shadow: 0 2px 6px rgba(0, 0, 0, 0.45); }
 .tile-gc { position: absolute; bottom: 7px; left: 7px; background: rgba(15, 16, 19, 0.85); color: var(--accent-2); border: 1px solid var(--accent); border-radius: 6px; padding: 0 0.35rem; font-weight: 750; font-size: 0.66rem; }
-.tile-actions { display: flex; justify-content: center; gap: 0.25rem; margin-top: 0.4rem; opacity: 0; transition: opacity 0.15s; }
+.tile-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 0.25rem; min-width: 0; margin-top: 0.4rem; opacity: 0; transition: opacity 0.15s; }
 .tile:hover .tile-actions, .tile:focus-within .tile-actions { opacity: 1; }
 .tile-actions button, .row-actions button { background: var(--bg-3); border: 1px solid var(--line); color: var(--text-2); border-radius: 6px; padding: 0.15rem 0.5rem; cursor: pointer; font: inherit; font-size: 0.76rem; }
 .tile-actions button:hover, .row-actions button:hover { border-color: var(--accent); color: var(--accent-2); }
 .tile-actions button:disabled { opacity: 0.5; cursor: default; }
-.tile-actions span { font-size: 0.8rem; align-self: center; min-width: 1.2em; text-align: center; font-variant-numeric: tabular-nums; }
+.tile-actions > span:not(.qty-stepper) { font-size: 0.8rem; align-self: center; min-width: 1.2em; text-align: center; font-variant-numeric: tabular-nums; }
+.tile-actions .qty-stepper { justify-content: center; }
+.tile-actions .qty-stepper .qty-value { font-size: 0.8rem; }
 /* − n + quantity control (QtyStepper): grid tiles, list rows, text rows (on hover) and the card detail pane. */
 .qty-stepper { display: inline-flex; align-items: center; gap: 0.2rem; }
 .qty-stepper button { background: var(--bg-3); border: 1px solid var(--line); color: var(--text-2); border-radius: 6px; padding: 0 0.42rem; min-width: 1.6em; line-height: 1.5; cursor: pointer; font: inherit; font-size: 0.8rem; }
