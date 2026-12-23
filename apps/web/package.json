@@ -32,7 +32,7 @@
     "@types/react-dom": "^18.3.1",
     "@vitejs/plugin-react": "^4.3.4",
     "typescript": "^5.6.3",
-    "vite": "^6.0.3"
+    "vite": "^6.4.6"
   },
   "description": "deck-helper web app: card-art Commander deck editor (React) + local API server and in-app agent (Hono).",
   "bin": {
