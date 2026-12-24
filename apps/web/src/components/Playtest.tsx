@@ -329,12 +329,11 @@ export default function Playtest({ deck, onClose }: { deck: Deck; onClose: () =>
     if (sel.size) setSelected(NONE);
     one();
   };
-  const ptBefore = useRef<{ id: number; text: string; changed: boolean } | null>(null); // the value before the last click on a badge
   const savePT = () => {
     if (ptEdit) act((x) => pt.setPT(x, ptEdit.id, ptEdit.text));
     setPtEdit(null);
   };
-  /** The power/toughness badge of a permanent: click to type a new one. Shown for creatures and anything given one. */
+  /** The power/toughness badge of a permanent: right-click to type a new one; left-click adds +1/+1. Shown for creatures and anything given one. */
   const ptBadge = (c: PCard) => {
     const stop = (e: React.SyntheticEvent) => e.stopPropagation();
     if (ptEdit?.id === c.id) {
@@ -351,26 +350,14 @@ export default function Playtest({ deck, onClose }: { deck: Deck; onClose: () =>
     const printed = printedPT(c, data(c));
     const shown = c.pt ?? printed;
     if (!shown) return null;
-    const numeric = /^-?\d+\/-?\d+$/.test(shown);
     const bump = (delta: number) => act((x) => pt.bumpPT(x, c.id, delta, printed));
     return (
       <span
         className={`pt-pt ${c.pt ? "set" : ""}`} role="button"
-        title="Power/toughness: click for +1/+1, Shift-click or right-click for -1/-1, double-click to type one"
+        title="Power/toughness: click for +1/+1, right-click to type one"
         onPointerDown={stop} onDoubleClick={stop}
-        onClick={(e) => {
-          e.stopPropagation();
-          if (e.detail <= 1) {
-            ptBefore.current = { id: c.id, text: shown, changed: numeric };
-            bump(e.shiftKey ? -1 : 1);
-          } else if (e.detail === 2) {
-            // The second click of a double-click: take back what the first one added, then open the box.
-            const before = ptBefore.current?.id === c.id ? ptBefore.current : { text: shown, changed: false };
-            if (before.changed) undo();
-            setPtEdit({ id: c.id, text: before.text });
-          }
-        }}
-        onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); bump(-1); }}
+        onClick={(e) => { e.stopPropagation(); bump(1); }}
+        onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); setPtEdit({ id: c.id, text: shown }); }}
       >{shown}</span>
     );
   };
@@ -650,7 +637,7 @@ export default function Playtest({ deck, onClose }: { deck: Deck; onClose: () =>
           {g.zones.battlefield.length === 0 && (
             <p className="pt-hint pt-field-hint">
               Click a card in your hand to play it, or drag it anywhere on the table; drag it along your hand to reorder. Cards stay where you put them and can overlap, so lay
-              an Aura or Equipment on its creature. Click a permanent to tap it; right-click any card for more. Click a counter or a creature's power/toughness to add one (Shift-click to take one off); double-click the power/toughness to type it. Drag a box over cards (or Shift-click them) to
+              an Aura or Equipment on its creature. Click a permanent to tap it; right-click any card for more. Click a counter or a creature's power/toughness to add one (Shift-click a counter to take one off); right-click the power/toughness to type it. Drag a box over cards (or Shift-click them) to
               select several, then drag, click or right-click one to act on them all.
               <span className="pt-keys">
                 Keys: <kbd>N</kbd>/<kbd>Space</kbd> next turn · <kbd>D</kbd> draw · <kbd>1</kbd>–<kbd>9</kbd> play from hand · <kbd>U</kbd> untap · <kbd>F</kbd> search library ·{" "}
