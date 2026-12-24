@@ -1,11 +1,13 @@
 import { useState } from "react";
-import { overlapRows, sharedCounts } from "../blockOverlap";
+import { overlapColumns, overlapRows } from "../blockOverlap";
 import { ManaCost } from "../brand";
 import type { Block, Deck } from "../types";
 
 /**
- * The Blocks tab's Overlap view: one row per card that is in two or more blocks, one column per block, and a
- * dot where the card is tagged. Clicking a block's heading keeps only that block's cards.
+ * The Blocks tab's Overlap view: one row per card that is in two or more blocks, one column per block that
+ * shares cards (the block sharing the most first), and a dot where the card is tagged. A line joins a card's
+ * dots, the row ends with its blocks' names, and pointing at a card lights up those blocks' headings. Clicking a block's name keeps only that
+ * block's cards.
  */
 export default function BlockOverlap({ blocks, deck, onMenu }: {
   blocks: Block[];
@@ -14,20 +16,23 @@ export default function BlockOverlap({ blocks, deck, onMenu }: {
   onMenu: (name: string) => (e: React.MouseEvent) => void;
 }) {
   const [focus, setFocus] = useState<string | null>(null);
-  // The focused block may have been renamed or deleted since it was clicked.
-  const focused = blocks.some((b) => b.name === focus) ? focus : null;
-  const all = overlapRows(blocks);
-  const rows = focused ? overlapRows(blocks, focused) : all;
-  const shared = sharedCounts(all);
+  /** The card under the pointer; its blocks' headings are lit. */
+  const [pointed, setPointed] = useState<string | null>(null);
+  const { columns, unshared, shared } = overlapColumns(blocks);
+  // The focused block may have been renamed or deleted, or may no longer share a card, since it was clicked.
+  const focused = columns.some((b) => b.name === focus) ? focus : null;
+  const total = overlapRows(columns).length;
+  const rows = overlapRows(columns, focused);
   const tagged = new Set(blocks.flatMap((b) => b.cards)).size;
+  const lit = new Set(rows.find((r) => r.name === pointed)?.blocks);
 
-  if (all.length === 0)
+  if (total === 0)
     return <div className="pad muted">No card is in more than one block yet, so there is no overlap to show.</div>;
 
   return (
     <section className="overlap">
       <p className="muted small overlap-summary">
-        <b>{all.length}</b> of <b>{tagged}</b> tagged cards are in two or more blocks.{" "}
+        <b>{total}</b> of <b>{tagged}</b> tagged cards are in two or more blocks.{" "}
         {focused ? (
           <>
             Showing the <b>{rows.length}</b> in “{focused}”. <button className="link" onClick={() => setFocus(null)}>Show all</button>
@@ -37,48 +42,66 @@ export default function BlockOverlap({ blocks, deck, onMenu }: {
         )}
       </p>
       <div className="overlap-scroll">
-        <table className="overlap-table">
+        <table className="overlap-table" onMouseLeave={() => setPointed(null)}>
           <thead>
             <tr>
               <th scope="col" className="overlap-card">Card</th>
-              {blocks.map((b) => (
-                <th key={b.name} scope="col" className={`overlap-block ${focused === b.name ? "focus" : ""} ${b.suggested ? "suggested" : ""}`}>
+              {columns.map((b, i) => (
+                <th
+                  key={b.name} scope="col"
+                  className={`overlap-block ${i % 2 ? "" : "band"} ${focused === b.name ? "focus" : ""} ${lit.has(b.name) ? "lit" : ""} ${b.suggested ? "suggested" : ""}`}
+                >
                   <button
                     onClick={() => setFocus(focused === b.name ? null : b.name)}
                     aria-pressed={focused === b.name}
-                    title={`${b.name}: ${shared[b.name] || 0} of its ${b.cards.length} cards are also in another block${b.suggested ? " (suggested block)" : ""}`}
+                    title={`${b.name}: ${shared[b.name]} of its ${b.cards.length} cards are also in another block${b.suggested ? " (suggested block)" : ""}`}
                   >
                     <span className="overlap-block-name">{b.name}</span>
-                    <span className="overlap-block-count">{shared[b.name] || 0}</span>
+                    <span className="overlap-block-count">{shared[b.name]}</span>
                   </button>
                 </th>
               ))}
-              <th scope="col" className="overlap-total">Blocks</th>
+              <th scope="col" className="overlap-names">Blocks</th>
             </tr>
           </thead>
           <tbody>
-            {rows.map((r) => (
-              <tr key={r.name} onContextMenu={onMenu(r.name)}>
-                <th scope="row" className="overlap-card">
-                  <div className="overlap-card-in">
-                    <span className="name" title={r.name}>{r.name}</span>
-                    <ManaCost cost={deck.cards?.[r.name]?.mana_cost} size={12} />
-                  </div>
-                </th>
-                {blocks.map((b) => {
-                  const inBlock = r.blocks.includes(b.name);
-                  return (
-                    <td key={b.name} className={`overlap-cell ${focused === b.name ? "focus" : ""}`} title={inBlock ? `${r.name} is in “${b.name}”` : undefined}>
-                      {inBlock && <span className="overlap-dot" role="img" aria-label={`in ${b.name}`} />}
-                    </td>
-                  );
-                })}
-                <td className="overlap-total">{r.blocks.length}</td>
-              </tr>
-            ))}
+            {rows.map((r) => {
+              const first = columns.findIndex((b) => b.name === r.blocks[0]);
+              const last = columns.findIndex((b) => b.name === r.blocks[r.blocks.length - 1]);
+              return (
+                <tr key={r.name} onContextMenu={onMenu(r.name)} onMouseEnter={() => setPointed(r.name)}>
+                  <th scope="row" className="overlap-card">
+                    <div className="overlap-card-in">
+                      <span className="name" title={r.name}>{r.name}</span>
+                      <ManaCost cost={deck.cards?.[r.name]?.mana_cost} size={12} />
+                    </div>
+                  </th>
+                  {columns.map((b, i) => {
+                    const inBlock = r.blocks.includes(b.name);
+                    // The line that joins this card's dots: from its first block's column to its last.
+                    const join = i === first ? "join-start" : i === last ? "join-end" : i > first && i < last ? "join" : "";
+                    return (
+                      <td
+                        key={b.name}
+                        className={`overlap-cell ${i % 2 ? "" : "band"} ${focused === b.name ? "focus" : ""} ${join}`}
+                        title={inBlock ? `${r.name} is in “${b.name}”` : undefined}
+                      >
+                        <span className={inBlock ? "overlap-dot" : "overlap-dot empty"} role={inBlock ? "img" : undefined} aria-label={inBlock ? `in ${b.name}` : undefined} />
+                      </td>
+                    );
+                  })}
+                  <td className="overlap-names">{r.blocks.join(" · ")}</td>
+                </tr>
+              );
+            })}
           </tbody>
         </table>
       </div>
+      {unshared.length > 0 && (
+        <p className="muted small overlap-unshared">
+          Not shown, because {unshared.length === 1 ? "it shares" : "they share"} no cards with another block: {unshared.join(", ")}.
+        </p>
+      )}
     </section>
   );
 }

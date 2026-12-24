@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import { overlapRows, sharedCounts } from "../../src/blockOverlap.ts";
+import { overlapColumns, overlapRows, sharedCounts } from "../../src/blockOverlap.ts";
 
 const BLOCKS = [
   { name: "ramp", cards: ["Sol Ring", "Gilded Goose", "Selvala", "Elvish Harbinger"] },
@@ -30,5 +30,22 @@ describe("block overlap", () => {
 
   test("shared counts say how many overlapping cards each block has", () => {
     assert.deepEqual(sharedCounts(overlapRows(BLOCKS)), { ramp: 2, draw: 2, tutor: 2, protection: 1 });
+  });
+});
+
+describe("block overlap columns", () => {
+  test("blocks with the most shared cards come first; ties keep deck order; blocks sharing nothing are left out", () => {
+    const blocks = [
+      { name: "win con", cards: ["Exsanguinate"] },
+      { name: "protection", cards: ["The One Ring", "Heroic Intervention"] },
+      { name: "ramp", cards: ["Selvala", "Elvish Harbinger"] },
+      { name: "draw", cards: ["Selvala", "The One Ring", "Elvish Harbinger"] },
+    ];
+    const { columns, unshared, shared } = overlapColumns(blocks);
+    assert.deepEqual(columns.map((b) => b.name), ["draw", "ramp", "protection"]);
+    assert.deepEqual(unshared, ["win con"]);
+    assert.deepEqual(shared, { draw: 3, ramp: 2, protection: 1 });
+    // Rows built from the columns list each card's blocks in column order.
+    assert.deepEqual(overlapRows(columns)[0], { name: "Elvish Harbinger", blocks: ["draw", "ramp"] });
   });
 });

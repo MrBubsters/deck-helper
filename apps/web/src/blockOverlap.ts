@@ -33,3 +33,13 @@ export function sharedCounts(rows: OverlapRow[]): Record<string, number> {
   for (const r of rows) for (const b of r.blocks) counts[b] = (counts[b] || 0) + 1;
   return counts;
 }
+
+/**
+ * The blocks to show as columns: those that share at least one card, the block with the most shared cards
+ * first (ties keep the deck's block order). `unshared` names the blocks left out because they share none.
+ */
+export function overlapColumns<B extends { name: string; cards: string[] }>(blocks: B[]): { columns: B[]; unshared: string[]; shared: Record<string, number> } {
+  const shared = sharedCounts(overlapRows(blocks));
+  const columns = blocks.filter((b) => shared[b.name]).sort((a, b) => shared[b.name] - shared[a.name]);
+  return { columns, unshared: blocks.filter((b) => !shared[b.name]).map((b) => b.name), shared };
+}
