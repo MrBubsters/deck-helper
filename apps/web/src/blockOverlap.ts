@@ -46,12 +46,13 @@ export function overlapColumns<B extends { name: string; cards: string[] }>(bloc
 
 /**
  * The mana symbols that mark a card in the Overlap view, from its mana cost ("{2}{G}{W}" -> ["G", "W"]): each
- * different colored symbol once, in cost order (hybrid and Phyrexian symbols count as colored). A cost with no
- * colored symbol gives its first symbol ("{4}" -> ["4"], "{X}{X}" -> ["X"]). Only the front face of a
- * two-faced cost is used. No cost (a land) gives [].
+ * different colored symbol once, in cost order (hybrid and Phyrexian symbols count as colored). Generic mana
+ * is never shown as a number: a cost with no colored symbol gives the colorless symbol ("{4}" -> ["C"],
+ * "{X}{X}" -> ["C"]). Only the front face of a two-faced cost is used. No cost (a land) gives [].
  */
 export function markSymbols(manaCost: string | null | undefined): string[] {
   const tokens = Array.from((manaCost ?? "").split(" // ")[0].matchAll(/\{([^}]+)\}/g), (m) => m[1]);
   const colored = tokens.filter((t) => /[WUBRG]/.test(t));
-  return colored.length ? [...new Set(colored)] : tokens.slice(0, 1);
+  if (colored.length) return [...new Set(colored)];
+  return tokens.length ? ["C"] : [];
 }

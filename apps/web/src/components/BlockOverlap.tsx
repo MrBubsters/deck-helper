@@ -8,8 +8,8 @@ import type { CardPane } from "./cardPane";
 const MARK_SIZES = [15, 15, 13, 11, 10, 10];
 
 /**
- * What marks a card in a block's column: the colored mana symbols of its cost (or its generic cost when it
- * has no colored one), a land symbol for a land, and a plain dot for a card whose cost isn't known.
+ * What marks a card in a block's column: the colored mana symbols of its cost (or the colorless symbol when
+ * it has no colored one), a land symbol for a land, and a plain dot for a card whose cost isn't known.
  */
 function CardMark({ card }: { card?: Card }) {
   const symbols = markSymbols(card?.mana_cost);

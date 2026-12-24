@@ -56,9 +56,10 @@ describe("overlap mark symbols", () => {
     assert.deepEqual(markSymbols("{1}{G}{G}"), ["G"]);
     assert.deepEqual(markSymbols("{W/B}{W/B}{G/P}"), ["W/B", "G/P"]);
   });
-  test("a cost with no colored symbol gives its first symbol", () => {
-    assert.deepEqual(markSymbols("{4}"), ["4"]);
-    assert.deepEqual(markSymbols("{X}{X}"), ["X"]);
+  test("a cost with no colored symbol gives the colorless symbol, never a number", () => {
+    assert.deepEqual(markSymbols("{4}"), ["C"]);
+    assert.deepEqual(markSymbols("{0}"), ["C"]);
+    assert.deepEqual(markSymbols("{X}{X}"), ["C"]);
     assert.deepEqual(markSymbols("{C}{C}"), ["C"]);
   });
   test("only the front face counts, and no cost gives nothing", () => {
