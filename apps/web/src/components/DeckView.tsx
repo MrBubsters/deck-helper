@@ -378,7 +378,7 @@ export default function DeckView({ slug, onChanged, onDeleted, onOpen, onRenamed
           {tab === "combos" && <CombosTab deck={deck} ops={ops} />}
           {tab === "analyze" && <AnalyzeTab deck={deck} ops={ops} />}
           {tab === "recommend" && <RecommendTab deck={deck} ops={ops} />}
-          {tab === "history" && <HistoryTab slug={slug} />}
+          {tab === "history" && <HistoryTab deck={deck} />}
           {tab === "publish" && <PublishTab deck={deck} onChanged={refresh} />}
         </div>
         {showAgent && <AgentPanel deck={deck} ops={ops} request={agentRequest} onClose={() => setShowAgent(false)} />}

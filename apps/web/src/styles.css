@@ -503,6 +503,20 @@ details.inline summary { cursor: pointer; }
 .hist::before { content: ""; position: absolute; left: -5px; top: 1.05rem; width: 9px; height: 9px; border-radius: 50%; background: var(--bg); border: 2px solid var(--accent); }
 .hist-head { display: flex; gap: 0.6rem; align-items: center; }
 .hist-cards { margin-top: 0.35rem; color: var(--text); }
+.hist-cards:not(.signed) .hist-card + .hist-card::before { content: ", "; }
+.hist-cards.signed { display: flex; flex-wrap: wrap; gap: 0.2rem 1.1rem; }
+.hist-sign { margin-right: 0.3rem; font-weight: 700; color: var(--accent-2); }
+.hist.add .hist-sign { color: var(--ok); }
+.hist.remove .hist-sign { color: var(--bad); }
+.hist.add::before { border-color: var(--ok); }
+.hist.remove::before { border-color: var(--bad); }
+.hist-bar { display: flex; justify-content: space-between; align-items: center; gap: 0.6rem 1rem; flex-wrap: wrap; margin-bottom: 0.6rem; }
+.hist-totals { display: flex; flex-wrap: wrap; gap: 0.3rem 1.2rem; color: var(--text-2); }
+.hist-totals b { color: var(--text); }
+.hist-totals b.ok { color: var(--ok); }
+.hist-totals b.bad { color: var(--bad); }
+.hist-more { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.8rem; margin: 1.2rem 0 0.5rem 0.5rem; padding-top: 0.9rem; border-top: 1px solid var(--line); }
+.hist-day h4 { margin: 1.1rem 0 0.3rem; color: var(--text-2); }
 .hist-reason { color: var(--muted); font-size: 0.86rem; margin-top: 0.2rem; font-style: italic; }
 
 /* ---------- publish ---------- */
