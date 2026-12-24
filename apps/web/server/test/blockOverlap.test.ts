@@ -1,0 +1,34 @@
+import assert from "node:assert/strict";
+import { describe, test } from "node:test";
+import { overlapRows, sharedCounts } from "../../src/blockOverlap.ts";
+
+const BLOCKS = [
+  { name: "ramp", cards: ["Sol Ring", "Gilded Goose", "Selvala", "Elvish Harbinger"] },
+  { name: "draw", cards: ["Selvala", "The One Ring", "Rhystic Study"] },
+  { name: "protection", cards: ["The One Ring", "Heroic Intervention"] },
+  { name: "tutor", cards: ["Elvish Harbinger", "Selvala"] },
+  { name: "win con", cards: [] },
+];
+
+describe("block overlap", () => {
+  test("lists only cards in two or more blocks, most blocks first, same blocks together", () => {
+    assert.deepEqual(overlapRows(BLOCKS), [
+      { name: "Selvala", blocks: ["ramp", "draw", "tutor"] },
+      { name: "Elvish Harbinger", blocks: ["ramp", "tutor"] },
+      { name: "The One Ring", blocks: ["draw", "protection"] },
+    ]);
+  });
+
+  test("a focused block keeps only its own cards", () => {
+    assert.deepEqual(overlapRows(BLOCKS, "draw").map((r) => r.name), ["Selvala", "The One Ring"]);
+    assert.deepEqual(overlapRows(BLOCKS, "win con"), []);
+  });
+
+  test("a card listed twice in one block is not an overlap", () => {
+    assert.deepEqual(overlapRows([{ name: "ramp", cards: ["Sol Ring", "Sol Ring"] }, { name: "draw", cards: [] }]), []);
+  });
+
+  test("shared counts say how many overlapping cards each block has", () => {
+    assert.deepEqual(sharedCounts(overlapRows(BLOCKS)), { ramp: 2, draw: 2, tutor: 2, protection: 1 });
+  });
+});

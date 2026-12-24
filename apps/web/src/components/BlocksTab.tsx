@@ -4,6 +4,7 @@ import { ManaCost } from "../brand";
 import type { Block, BlocksResult, Deck } from "../types";
 import { browserFontPx, money } from "../util";
 import type { DeckOps } from "./DeckView";
+import BlockOverlap from "./BlockOverlap";
 import CardTile from "./CardTile";
 import { useToast } from "./Toast";
 import { blockDropZone, dragSource } from "../dnd";
@@ -30,6 +31,10 @@ export default function BlocksTab({ deck, ops, agentAvailable, onAskAgent }: Pro
   const [data, setData] = useState<BlocksResult | null>(null);
   const [newName, setNewName] = useState("");
   const [view, setView] = useStoredChoice<View>("dh.blocksView", "grid", ["grid", "text", "list"]);
+  // The Overlap view replaces the block sections; Art/Text/List is remembered separately for when it is left.
+  const [overlapView, setOverlapView] = useStoredChoice<"on" | "off">("dh.blocksOverlap", "off", ["on", "off"]);
+  const showOverlap = overlapView === "on";
+  const showCards = (v: View) => { setView(v); setOverlapView("off"); };
   const { scale, effScale, setScale } = useViewScale("dh.blocksScale", view);
   const toast = useToast();
 
@@ -93,11 +98,12 @@ export default function BlocksTab({ deck, ops, agentAvailable, onAskAgent }: Pro
             </>
           )}
           <div className="seg" title="How cards are shown in each block">
-            <button className={view === "grid" ? "active" : ""} onClick={() => setView("grid")}>Art</button>
-            <button className={view === "text" ? "active" : ""} onClick={() => setView("text")} title="Compact list: name and mana cost">Text</button>
-            <button className={view === "list" ? "active" : ""} onClick={() => setView("list")}>List</button>
+            <button className={!showOverlap && view === "grid" ? "active" : ""} onClick={() => showCards("grid")}>Art</button>
+            <button className={!showOverlap && view === "text" ? "active" : ""} onClick={() => showCards("text")} title="Compact list: name and mana cost">Text</button>
+            <button className={!showOverlap && view === "list" ? "active" : ""} onClick={() => showCards("list")}>List</button>
+            <button className={showOverlap ? "active" : ""} onClick={() => setOverlapView("on")} title="Cards that are in two or more blocks, and which blocks">Overlap</button>
           </div>
-          <ScaleControl view={view} scale={scale} onChange={setScale} />
+          {!showOverlap && <ScaleControl view={view} scale={scale} onChange={setScale} />}
           <button
             className="btn"
             disabled={!agentAvailable}
@@ -116,23 +122,26 @@ export default function BlocksTab({ deck, ops, agentAvailable, onAskAgent }: Pro
         </div>
       )}
 
-      {data.blocks.map((b) => (
+      {showOverlap && data.blocks.length > 0 && <BlockOverlap blocks={data.blocks} deck={deck} onMenu={(name) => cardMenu(name)} />}
+      {!showOverlap && data.blocks.map((b) => (
         <BlockSection key={b.name} slug={deck.slug} block={b} deck={deck} deckCards={deckCards} overlap={overlap} act={act} view={view} scale={effScale} ops={ops} onMenu={cardMenu} />
       ))}
       {contextMenu.menu}
 
-      <form
-        className="row gap pad-h new-block"
-        onSubmit={(e) => {
-          e.preventDefault();
-          if (newName.trim()) act(api.editBlock(deck.slug, { name: newName.trim(), accept: true })).then(() => setNewName(""));
-        }}
-      >
-        <input value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="New block name, e.g. Treasure engine" />
-        <button className="btn" type="submit">Create block</button>
-      </form>
+      {!showOverlap && (
+        <form
+          className="row gap pad-h new-block"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (newName.trim()) act(api.editBlock(deck.slug, { name: newName.trim(), accept: true })).then(() => setNewName(""));
+          }}
+        >
+          <input value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="New block name, e.g. Treasure engine" />
+          <button className="btn" type="submit">Create block</button>
+        </form>
+      )}
 
-      {data.untagged.length > 0 && (
+      {!showOverlap && data.untagged.length > 0 && (
         <section className="block untagged">
           <div className="block-head">
             <h3>Untagged <span className="muted">{data.untagged.length}</span></h3>

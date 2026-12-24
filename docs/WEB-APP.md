@@ -49,6 +49,8 @@ answer "what is this card doing here?", and the cards left **Untagged** are the 
 
 - Create a block by typing its name, then drag cards onto it. Hold Shift while dragging to move a card out of its
   old block instead of adding it to both.
+- **Overlap** (next to Art, Text and List) lists every card that is in two or more blocks, with a dot under each
+  block it is in. Click a block's name to see only that block's cards.
 - **Suggest blocks with AI** asks the agent to read the deck and propose blocks. They arrive as suggestions for
   you to accept or dismiss. (Needs the API key.)
 - Blocks can be published as Moxfield `#tags` (see [Publish](#publish)).

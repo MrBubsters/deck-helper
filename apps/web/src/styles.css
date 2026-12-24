@@ -799,6 +799,34 @@ textarea { font-family: var(--font-body); }
 .block-overlap { flex: none; font-size: 0.7rem; font-weight: 650; color: var(--accent); border: 1px solid var(--line-2); border-radius: 999px; padding: 0 0.35rem; }
 .block-extra { margin-top: 0.6rem; max-width: 320px; }
 
+/* ---------- Blocks tab: Overlap view (cards in two or more blocks; a dot per block) ---------- */
+.overlap { margin: 0 1.25rem; padding-top: 1rem; border-top: 1px solid var(--line); }
+.overlap-summary { margin: 0 0 0.8rem; }
+.overlap-summary b { color: var(--text); }
+.overlap-summary .link { background: none; border: 0; padding: 0; font: inherit; color: var(--accent); cursor: pointer; text-decoration: underline; }
+.overlap-scroll { overflow-x: auto; }
+.overlap-table { border-collapse: collapse; font-family: var(--font-ui); font-size: 0.9rem; }
+.overlap-table th, .overlap-table td { border-bottom: 1px solid var(--line); padding: 0; }
+.overlap-table thead th { vertical-align: bottom; font-weight: 600; color: var(--muted); }
+.overlap-table thead .overlap-card, .overlap-table thead .overlap-total { padding: 0.4rem 0.6rem; font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.12em; }
+.overlap-card { text-align: left; }
+.overlap-table tbody .overlap-card { font-weight: 500; color: var(--text); }
+.overlap-card-in { display: flex; align-items: center; gap: 0.5rem; justify-content: space-between; width: 17rem; max-width: 40vw; padding: 0.3rem 0.6rem; }
+.overlap-table tbody .overlap-card .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.overlap-table tbody .overlap-card .mana-cost { flex: none; }
+.overlap-table tbody tr:hover { background: var(--bg-2); }
+/* Block names run up the column so ten or more blocks fit side by side. */
+.overlap-block button { display: flex; flex-direction: column; align-items: center; gap: 0.4rem; width: 2.4rem; padding: 0.5rem 0 0.4rem; background: none; border: 0; color: var(--text-2); font: inherit; font-weight: 600; cursor: pointer; }
+.overlap-block button:hover { color: var(--text); }
+.overlap-block-name { writing-mode: vertical-rl; transform: rotate(180deg); white-space: nowrap; }
+.overlap-block-count { font-size: 0.72rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+.overlap-block.suggested .overlap-block-name { font-style: italic; color: var(--accent-2); }
+.overlap-block.focus button { color: var(--accent); }
+.overlap-block.focus, .overlap-cell.focus { background: var(--brass-soft); }
+.overlap-cell { width: 2.4rem; text-align: center; }
+.overlap-dot { display: inline-block; width: 0.7rem; height: 0.7rem; border-radius: 50%; background: var(--accent); vertical-align: middle; }
+.overlap-table .overlap-total { padding: 0 0.6rem; text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; }
+
 /* ---------- deck tabs: "More" extends the bar ---------- */
 .tab-extra { animation: tab-slide 0.16s ease-out; }
 @keyframes tab-slide { from { opacity: 0; transform: translateX(-0.5rem); } to { opacity: 1; transform: none; } }

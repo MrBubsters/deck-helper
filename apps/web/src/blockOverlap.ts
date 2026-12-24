@@ -1,0 +1,35 @@
+/** A card that is in two or more blocks, with those blocks' names in the deck's block order. */
+export interface OverlapRow {
+  name: string;
+  blocks: string[];
+}
+
+/**
+ * The cards that sit in two or more blocks. Rows with the most blocks come first, then cards that share the
+ * same set of blocks stay together (ordered by where those blocks sit in the deck), then by name.
+ * With `focus`, only the cards in that block are returned.
+ */
+export function overlapRows(blocks: Array<{ name: string; cards: string[] }>, focus?: string | null): OverlapRow[] {
+  const order = new Map(blocks.map((b, i) => [b.name, i]));
+  const blocksOfCard = new Map<string, string[]>();
+  for (const b of blocks) {
+    for (const card of new Set(b.cards)) blocksOfCard.set(card, [...(blocksOfCard.get(card) ?? []), b.name]);
+  }
+  const rows = [...blocksOfCard]
+    .map(([name, of]) => ({ name, blocks: of }))
+    .filter((r) => r.blocks.length > 1 && (!focus || r.blocks.includes(focus)));
+  const positions = (r: OverlapRow) => r.blocks.map((b) => order.get(b)!);
+  return rows.sort((a, b) => {
+    if (a.blocks.length !== b.blocks.length) return b.blocks.length - a.blocks.length;
+    const pa = positions(a), pb = positions(b);
+    for (let i = 0; i < pa.length; i++) if (pa[i] !== pb[i]) return pa[i] - pb[i];
+    return a.name.localeCompare(b.name);
+  });
+}
+
+/** How many of the rows each block appears in: the number of cards it shares with other blocks. */
+export function sharedCounts(rows: OverlapRow[]): Record<string, number> {
+  const counts: Record<string, number> = {};
+  for (const r of rows) for (const b of r.blocks) counts[b] = (counts[b] || 0) + 1;
+  return counts;
+}
