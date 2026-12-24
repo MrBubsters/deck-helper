@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import { overlapColumns, overlapRows, sharedCounts } from "../../src/blockOverlap.ts";
+import { markSymbols, overlapColumns, overlapRows, sharedCounts } from "../../src/blockOverlap.ts";
 
 const BLOCKS = [
   { name: "ramp", cards: ["Sol Ring", "Gilded Goose", "Selvala", "Elvish Harbinger"] },
@@ -47,5 +47,23 @@ describe("block overlap columns", () => {
     assert.deepEqual(shared, { draw: 3, ramp: 2, protection: 1 });
     // Rows built from the columns list each card's blocks in column order.
     assert.deepEqual(overlapRows(columns)[0], { name: "Elvish Harbinger", blocks: ["draw", "ramp"] });
+  });
+});
+
+describe("overlap mark symbols", () => {
+  test("each colored symbol of the cost once, in cost order", () => {
+    assert.deepEqual(markSymbols("{2}{G}{W}"), ["G", "W"]);
+    assert.deepEqual(markSymbols("{1}{G}{G}"), ["G"]);
+    assert.deepEqual(markSymbols("{W/B}{W/B}{G/P}"), ["W/B", "G/P"]);
+  });
+  test("a cost with no colored symbol gives its first symbol", () => {
+    assert.deepEqual(markSymbols("{4}"), ["4"]);
+    assert.deepEqual(markSymbols("{X}{X}"), ["X"]);
+    assert.deepEqual(markSymbols("{C}{C}"), ["C"]);
+  });
+  test("only the front face counts, and no cost gives nothing", () => {
+    assert.deepEqual(markSymbols("{1}{B}{B} // {3}{G}"), ["B"]);
+    assert.deepEqual(markSymbols(""), []);
+    assert.deepEqual(markSymbols(null), []);
   });
 });

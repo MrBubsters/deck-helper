@@ -830,11 +830,14 @@ textarea { font-family: var(--font-body); }
 .overlap-block.focus button { color: var(--accent); }
 .overlap-block.focus, .overlap-cell.focus { background: var(--brass-soft); }
 .overlap-cell { position: relative; width: 2.4rem; text-align: center; }
-/* A line joins a card's dots, from its first block to its last. */
+/* A line joins a card's marks, from its first block to its last. */
 .overlap-cell.join::before, .overlap-cell.join-start::before, .overlap-cell.join-end::before { content: ""; position: absolute; top: 50%; height: 2px; margin-top: -1px; left: 0; right: 0; background: var(--accent); opacity: 0.45; }
 .overlap-cell.join-start::before { left: 50%; }
 .overlap-cell.join-end::before { right: 50%; }
 .overlap-dot { position: relative; display: inline-block; width: 0.85rem; height: 0.85rem; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 2px var(--bg); vertical-align: middle; }
+/* A card's mark in a block's column: the mana symbols of its cost, overlapping a little when there are several. */
+.overlap-mark { position: relative; display: inline-flex; align-items: center; justify-content: center; vertical-align: middle; }
+.overlap-mark .mana-sym + .mana-sym { margin-left: -3px; }
 .overlap-dot.empty { width: 0.3rem; height: 0.3rem; background: var(--line-2); box-shadow: none; }
 .overlap-cell.join .overlap-dot.empty { visibility: hidden; }
 .overlap-unshared { margin: 0.8rem 0 0; }

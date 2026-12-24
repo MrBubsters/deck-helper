@@ -1,12 +1,28 @@
 import { useState } from "react";
-import { overlapColumns, overlapRows } from "../blockOverlap";
-import { ManaCost } from "../brand";
-import type { Block, Deck } from "../types";
+import { markSymbols, overlapColumns, overlapRows } from "../blockOverlap";
+import { ManaCost, ManaSymbol } from "../brand";
+import type { Block, Card, Deck } from "../types";
+
+/** Mana symbol size by how many symbols share one cell, so five colors still fit. */
+const MARK_SIZES = [15, 15, 13, 11, 10, 10];
+
+/**
+ * What marks a card in a block's column: the colored mana symbols of its cost (or its generic cost when it
+ * has no colored one), a land symbol for a land, and a plain dot for a card whose cost isn't known.
+ */
+function CardMark({ card }: { card?: Card }) {
+  const symbols = markSymbols(card?.mana_cost);
+  if (symbols.length === 0) {
+    return /\bLand\b/.test(card?.type_line ?? "") ? <ManaSymbol token="land" size={MARK_SIZES[1]} /> : <span className="overlap-dot" />;
+  }
+  const size = MARK_SIZES[Math.min(symbols.length, MARK_SIZES.length - 1)];
+  return <>{symbols.map((s) => <ManaSymbol key={s} token={s} size={size} />)}</>;
+}
 
 /**
  * The Blocks tab's Overlap view: one row per card that is in two or more blocks, one column per block that
- * shares cards (the block sharing the most first), and a dot where the card is tagged. A line joins a card's
- * dots, the row ends with its blocks' names, and pointing at a card lights up those blocks' headings. Clicking a block's name keeps only that
+ * shares cards (the block sharing the most first), and the card's mana symbols where it is tagged. A line joins
+ * a card's marks, the row ends with its blocks' names, and pointing at a card lights up those blocks' headings. Clicking a block's name keeps only that
  * block's cards.
  */
 export default function BlockOverlap({ blocks, deck, onMenu }: {
@@ -68,6 +84,7 @@ export default function BlockOverlap({ blocks, deck, onMenu }: {
             {rows.map((r) => {
               const first = columns.findIndex((b) => b.name === r.blocks[0]);
               const last = columns.findIndex((b) => b.name === r.blocks[r.blocks.length - 1]);
+              const mark = <CardMark card={deck.cards?.[r.name]} />;
               return (
                 <tr key={r.name} onContextMenu={onMenu(r.name)} onMouseEnter={() => setPointed(r.name)}>
                   <th scope="row" className="overlap-card">
@@ -86,7 +103,7 @@ export default function BlockOverlap({ blocks, deck, onMenu }: {
                         className={`overlap-cell ${i % 2 ? "" : "band"} ${focused === b.name ? "focus" : ""} ${join}`}
                         title={inBlock ? `${r.name} is in “${b.name}”` : undefined}
                       >
-                        <span className={inBlock ? "overlap-dot" : "overlap-dot empty"} role={inBlock ? "img" : undefined} aria-label={inBlock ? `in ${b.name}` : undefined} />
+                        {inBlock ? <span className="overlap-mark" role="img" aria-label={`in ${b.name}`}>{mark}</span> : <span className="overlap-dot empty" />}
                       </td>
                     );
                   })}
