@@ -4,6 +4,8 @@ import { ManaCost } from "../brand";
 import type { Block, BlocksResult, Deck } from "../types";
 import { browserFontPx, money } from "../util";
 import type { DeckOps } from "./DeckView";
+import BlockOverlap from "./BlockOverlap";
+import { useCardPane, type CardPane } from "./cardPane";
 import CardTile from "./CardTile";
 import { useToast } from "./Toast";
 import { blockDropZone, dragSource } from "../dnd";
@@ -15,8 +17,8 @@ import { blockMenuItems, cardMenuItems } from "../cardMenu";
 type CardMenu = (name: string, block?: string) => (e: React.MouseEvent) => void;
 
 export const SUGGEST_BLOCKS_PROMPT =
-  "Suggest blocks for this deck: overlapping groups of cards that each achieve one goal feeding the overall strategy. " +
-  "Read the plan and every card first. Most cards should be in 2-3 blocks and every card in at least one. " +
+  "Suggest blocks for this deck. Read the plan and every card first. Sort the cards into draw, ramp, removal, board wipes " +
+  "and protection, then add blocks for what this deck's plan needs. Keep every block name to one or two words. " +
   "Save them as suggestions with set_blocks, then give me a short overview.";
 
 interface Props {
@@ -30,6 +32,10 @@ export default function BlocksTab({ deck, ops, agentAvailable, onAskAgent }: Pro
   const [data, setData] = useState<BlocksResult | null>(null);
   const [newName, setNewName] = useState("");
   const [view, setView] = useStoredChoice<View>("dh.blocksView", "grid", ["grid", "text", "list"]);
+  // The Overlap view replaces the block sections; Art/Text/List is remembered separately for when it is left.
+  const [overlapView, setOverlapView] = useStoredChoice<"on" | "off">("dh.blocksOverlap", "off", ["on", "off"]);
+  const showOverlap = overlapView === "on";
+  const showCards = (v: View) => { setView(v); setOverlapView("off"); };
   const { scale, effScale, setScale } = useViewScale("dh.blocksScale", view);
   const toast = useToast();
 
@@ -55,6 +61,7 @@ export default function BlocksTab({ deck, ops, agentAvailable, onAskAgent }: Pro
   }, [deck]);
 
   const contextMenu = useContextMenu();
+  const cardPane = useCardPane(deck);
   /** Right-click on a card: its deck actions, by where it sits (commander, mainboard, or a name only a block still lists). */
   const cardMenu: CardMenu = (name, block) => (e) => {
     const board = deck.commanders.includes(name) ? "commanders" : name in deck.boards.mainboard ? "mainboard" : null;
@@ -79,11 +86,12 @@ export default function BlocksTab({ deck, ops, agentAvailable, onAskAgent }: Pro
   const overlap = (name: string) => data.card_blocks[name]?.length || 0;
 
   return (
+    <div className={cardPane.hostClass}>
     <div className="blocks" style={{ "--scale": effScale } as React.CSSProperties}>
       <div className="blocks-bar">
         <div>
           <b>{data.blocks.length}</b> blocks · <b>{data.untagged.length}</b> untagged cards
-          <div className="muted small">Blocks are overlapping groups of cards that each achieve one goal. Most cards belong to several. Drag a card onto a block to add it (hold Shift to move it out of its old block).</div>
+          <div className="muted small">Blocks are overlapping groups of cards that each achieve one goal. Drag a card onto a block to add it (hold Shift to move it out of its old block).</div>
         </div>
         <div className="row gap wrap">
           {suggested.length > 0 && (
@@ -93,11 +101,12 @@ export default function BlocksTab({ deck, ops, agentAvailable, onAskAgent }: Pro
             </>
           )}
           <div className="seg" title="How cards are shown in each block">
-            <button className={view === "grid" ? "active" : ""} onClick={() => setView("grid")}>Art</button>
-            <button className={view === "text" ? "active" : ""} onClick={() => setView("text")} title="Compact list: name and mana cost">Text</button>
-            <button className={view === "list" ? "active" : ""} onClick={() => setView("list")}>List</button>
+            <button className={!showOverlap && view === "grid" ? "active" : ""} onClick={() => showCards("grid")}>Art</button>
+            <button className={!showOverlap && view === "text" ? "active" : ""} onClick={() => showCards("text")} title="Compact list: name and mana cost">Text</button>
+            <button className={!showOverlap && view === "list" ? "active" : ""} onClick={() => showCards("list")}>List</button>
+            <button className={showOverlap ? "active" : ""} onClick={() => setOverlapView("on")} title="Cards that are in two or more blocks, and which blocks">Overlap</button>
           </div>
-          <ScaleControl view={view} scale={scale} onChange={setScale} />
+          {!showOverlap && <ScaleControl view={view} scale={scale} onChange={setScale} />}
           <button
             className="btn"
             disabled={!agentAvailable}
@@ -116,31 +125,36 @@ export default function BlocksTab({ deck, ops, agentAvailable, onAskAgent }: Pro
         </div>
       )}
 
-      {data.blocks.map((b) => (
-        <BlockSection key={b.name} slug={deck.slug} block={b} deck={deck} deckCards={deckCards} overlap={overlap} act={act} view={view} scale={effScale} ops={ops} onMenu={cardMenu} />
+      {showOverlap && data.blocks.length > 0 && <BlockOverlap blocks={data.blocks} deck={deck} onMenu={(name) => cardMenu(name)} cardPane={cardPane} />}
+      {!showOverlap && data.blocks.map((b) => (
+        <BlockSection key={b.name} slug={deck.slug} block={b} deck={deck} deckCards={deckCards} overlap={overlap} act={act} view={view} scale={effScale} ops={ops} onMenu={cardMenu} cardPane={cardPane} />
       ))}
       {contextMenu.menu}
 
-      <form
-        className="row gap pad-h new-block"
-        onSubmit={(e) => {
-          e.preventDefault();
-          if (newName.trim()) act(api.editBlock(deck.slug, { name: newName.trim(), accept: true })).then(() => setNewName(""));
-        }}
-      >
-        <input value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="New block name, e.g. Treasure engine" />
-        <button className="btn" type="submit">Create block</button>
-      </form>
+      {!showOverlap && (
+        <form
+          className="row gap pad-h new-block"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (newName.trim()) act(api.editBlock(deck.slug, { name: newName.trim(), accept: true })).then(() => setNewName(""));
+          }}
+        >
+          <input value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="New block name, e.g. Treasure engine" />
+          <button className="btn" type="submit">Create block</button>
+        </form>
+      )}
 
-      {data.untagged.length > 0 && (
+      {!showOverlap && data.untagged.length > 0 && (
         <section className="block untagged">
           <div className="block-head">
             <h3>Untagged <span className="muted">{data.untagged.length}</span></h3>
             <span className="muted small">Cards that don't serve a block yet. Good candidates to cut, or a sign a block is missing.</span>
           </div>
-          <BlockCards names={data.untagged} deck={deck} view={view} scale={effScale} overlap={overlap} onMenu={cardMenu} />
+          <BlockCards names={data.untagged} deck={deck} view={view} scale={effScale} overlap={overlap} onMenu={cardMenu} cardPane={cardPane} />
         </section>
       )}
+    </div>
+    {cardPane.pane}
     </div>
   );
 }
@@ -149,9 +163,11 @@ export default function BlocksTab({ deck, ops, agentAvailable, onAskAgent }: Pro
  * A block's cards in the chosen view: Art (card images), Text (name + cost in flowing columns) or List (table).
  * `onRemove` adds a remove action; `extra` (the add-card box) goes after the cards.
  */
-function BlockCards({ names, deck, view, scale, overlap, onRemove, extra, block, onMenu }: {
+function BlockCards({ names, deck, view, scale, overlap, onRemove, extra, block, onMenu, cardPane }: {
   names: string[];
   onMenu: CardMenu;
+  /** Clicking a card shows it in the tab's card pane. */
+  cardPane: CardPane;
   /** The block these cards are in (carried by drags so a Shift-drop can take a card out of it). */
   block?: string;
   deck: Deck;
@@ -170,7 +186,7 @@ function BlockCards({ names, deck, view, scale, overlap, onRemove, extra, block,
         {names.map((n) => (
           <div key={n} {...drag(n)}>
             <CardTile
-              name={n} card={deck.cards?.[n]} badge={blocksOf(n)}
+              name={n} card={deck.cards?.[n]} badge={blocksOf(n)} onClick={() => cardPane.toggle(n)}
               actions={onRemove && <button title="Remove from this block" onClick={() => onRemove(n)}>remove</button>}
             />
           </div>
@@ -184,7 +200,7 @@ function BlockCards({ names, deck, view, scale, overlap, onRemove, extra, block,
         <div className="block-text">
           {names.map((n) => (
             <div key={n} className="text-row" title={n} {...drag(n)}>
-              <span className="name">{n}</span>
+              <span className="name" {...cardPane.opens(n)}>{n}</span>
               {blocksOf(n) && <span className="block-overlap" title="Blocks this card is in">{overlap(n)}</span>}
               <ManaCost cost={deck.cards?.[n]?.mana_cost} size={12 * scale * (browserFontPx() / 16)} />
               {onRemove && <button className="row-x" title="Remove from this block" onClick={() => onRemove(n)}>×</button>}
@@ -202,7 +218,7 @@ function BlockCards({ names, deck, view, scale, overlap, onRemove, extra, block,
             const c = deck.cards?.[n];
             return (
               <tr key={n} {...drag(n)}>
-                <td className="name">{n}</td>
+                <td className="name"><span {...cardPane.opens(n)}>{n}</span></td>
                 <td className="cost"><ManaCost cost={c?.mana_cost} size={13 * scale} /></td>
                 <td className="muted">{c?.type_line}</td>
                 <td className="muted right">{overlap(n) > 1 ? `${overlap(n)} blocks` : ""}</td>
@@ -218,9 +234,10 @@ function BlockCards({ names, deck, view, scale, overlap, onRemove, extra, block,
   );
 }
 
-function BlockSection({ slug, block, deck, deckCards, overlap, act, view, scale, ops, onMenu }: {
+function BlockSection({ slug, block, deck, deckCards, overlap, act, view, scale, ops, onMenu, cardPane }: {
   ops: DeckOps;
   onMenu: CardMenu;
+  cardPane: CardPane;
   slug: string;
   block: Block;
   deck: Deck;
@@ -289,6 +306,7 @@ function BlockSection({ slug, block, deck, deckCards, overlap, act, view, scale,
         overlap={overlap}
         block={block.name}
         onMenu={onMenu}
+        cardPane={cardPane}
         onRemove={(n) => act(api.editBlock(slug, { name: block.name, remove: [n] }))}
         extra={
         <form

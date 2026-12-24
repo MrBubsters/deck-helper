@@ -19,6 +19,8 @@ export type { EdhrecCard, EdhrecCardMerged, EdhrecPage, ThemeLink } from "./edhr
 export * as scryfall from "./scryfall.ts";
 export * as edhrec from "./edhrec.ts";
 export * as spellbook from "./spellbook.ts";
+export * as brackets from "./brackets.ts";
+export type { BracketResult, BracketReason } from "./brackets.ts";
 export * as archidekt from "./archidekt.ts";
 export * as moxfield from "./moxfield.ts";
 export * as analysis from "./analysis.ts";
@@ -30,7 +32,7 @@ export type { Format } from "./formats.ts";
 export * as recommend from "./recommend.ts";
 export * as service from "./service.ts";
 export { NotFound, BadRequest } from "./service.ts";
-export { TOOLS, TOOLS_BY_NAME, INSTRUCTIONS, callTool } from "./tools.ts";
+export { TOOLS, TOOLS_BY_NAME, INSTRUCTIONS, BLOCK_RULES, callTool } from "./tools.ts";
 export type { Tool, ToolResult } from "./tools.ts";
 export { s as schema, validate } from "./schema.ts";
 export type { JsonSchema } from "./schema.ts";

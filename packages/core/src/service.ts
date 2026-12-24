@@ -11,6 +11,7 @@ import { coverType, deckStore, safeCoverName } from "./store.ts";
 import * as analysis from "./analysis.ts";
 import * as manabaseLib from "./manabase.ts";
 import * as archidekt from "./archidekt.ts";
+import * as brackets from "./brackets.ts";
 import { BOARDS, type Board, type Block, type Cover, Deck, type ManabaseSettings, type DeckFile, DeckNotFound, diffBoards, slugify } from "./deck.ts";
 import * as edhrec from "./edhrec.ts";
 import { HttpError } from "./http.ts";
@@ -816,6 +817,31 @@ export async function combos(ref: string, almostLimit = 40) {
     almost_other_colors: found.almost_other_colors,
     source: { name: "Commander Spellbook", url: spellbook.SITE },
   };
+}
+
+/**
+ * The Commander bracket the deck's contents put it in (see brackets.ts): Game Changers from Scryfall; two-card
+ * combos, extra turns and mass land denial from Commander Spellbook. `bracket` is null outside commander-style
+ * formats. If Spellbook can't be reached the answer rests on Game Changers alone and `complete` is false.
+ */
+export async function bracket(ref: string) {
+  const d = await load(ref);
+  if (!formatRules(d.format).commander) return { deck: d.slug, bracket: null };
+  const names = [...d.commanders, ...Object.keys(d.boards.mainboard)];
+  const { found } = await scryfall.collection(names);
+  const gameChangers = names.filter((n) => found[n]?.game_changer);
+  let checked: Pick<brackets.BracketInput, "two_card_combos" | "extra_turns" | "mass_land_denial"> = { two_card_combos: null, extra_turns: null, mass_land_denial: null };
+  try {
+    const res = await combos(d.slug, 0);
+    const est = res.bracket_estimate;
+    if (est?.tag) checked = {
+      two_card_combos: res.included.filter((c) => c.flags?.two_card).map((c) => c.cards.map((x) => x.name)),
+      extra_turns: est.extra_turns, mass_land_denial: est.mass_land_denial,
+    };
+  } catch (e) {
+    if (!(e instanceof HttpError)) throw e;
+  }
+  return { deck: d.slug, bracket: brackets.bracketFor({ game_changers: gameChangers, ...checked }) };
 }
 
 // ---------------- recommendations ----------------

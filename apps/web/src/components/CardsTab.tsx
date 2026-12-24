@@ -15,6 +15,7 @@ import { useToast } from "./Toast";
 import { acceptsDrag, blockDropZone, dragSource, externalText, externalUrls, readDrag } from "../dnd";
 import { ScaleControl, useStoredChoice, useViewScale, type View } from "./viewScale";
 import { useContextMenu } from "./ContextMenu";
+import TokensPanel from "./TokensPanel";
 import { cardMenuItems, isCommanderCandidate } from "../cardMenu";
 
 function BlockChips({ deck, name, ops }: { deck: Deck; name: string; ops: DeckOps }) {
@@ -316,6 +317,7 @@ export default function CardsTab({ deck, ops, focus }: { deck: Deck; ops: DeckOp
             {side.length === 0 && <p className="muted pad">Drop cards here for the sideboard.</p>}
           </div>
         )}
+        <TokensPanel deck={deck} />
       </div>
 
       {contextMenu.menu}

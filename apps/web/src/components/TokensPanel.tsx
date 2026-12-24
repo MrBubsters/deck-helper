@@ -6,14 +6,16 @@ import type { Deck, DeckToken } from "../types";
 export default function TokensPanel({ deck }: { deck: Deck }) {
   const [tokens, setTokens] = useState<DeckToken[] | null>(null);
   const [error, setError] = useState("");
+  // Only the commanders and the main deck make tokens here, so look them up again only when those cards change.
+  const makers = [...deck.commanders, ...Object.keys(deck.boards.mainboard)].sort().join("\n");
   useEffect(() => {
     let live = true;
     api.tokens(deck.slug).then((r) => live && (setTokens(r.tokens), setError(""))).catch((e) => live && setError((e as Error).message));
     return () => { live = false; };
-  }, [deck]);
+  }, [deck.slug, makers]);
 
   return (
-    <div className="panel tokens-panel">
+    <div className="board-split tokens-panel">
       <h3>Tokens {tokens && <span className="muted">{tokens.length} to bring</span>}</h3>
       {error && <div className="banner warn">{error}</div>}
       {!tokens && !error && <p className="muted small">Looking up tokens…</p>}

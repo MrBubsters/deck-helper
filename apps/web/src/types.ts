@@ -16,6 +16,7 @@ export type FormatInfo = ReturnType<typeof service.listFormats>[number];
 export type DeckSummary = Awaited<ReturnType<typeof service.listDecks>>[number];
 export type BlocksResult = Awaited<ReturnType<typeof service.getBlocks>>;
 export type CombosResult = Awaited<ReturnType<typeof service.combos>>;
+export type BracketAnswer = Awaited<ReturnType<typeof service.bracket>>;
 export type BoardDiff = Record<string, { add: Record<string, number>; remove: Record<string, number> }>;
 export type PublishPlan = Awaited<ReturnType<typeof service.publishPlan>> & { diff: BoardDiff | { error: string } };
 

@@ -224,6 +224,7 @@ export function createApp(agent = new Agent(), options: AppOptions = {}) {
   app.get("/api/decks/:slug/text", async (c) =>
     c.text(await svc.deckText(c.req.param("slug"), { include_maybe: bool(c.req.query("maybe"), true), tags: bool(c.req.query("tags"), false) })));
   app.get("/api/decks/:slug/combos", async (c) => c.json(await svc.combos(c.req.param("slug"), int(c.req.query("almost_limit"), 40))));
+  app.get("/api/decks/:slug/bracket", async (c) => c.json(await svc.bracket(c.req.param("slug"))));
   app.get("/api/decks/:slug/blocks", async (c) => c.json(await svc.getBlocks(c.req.param("slug"))));
   app.post("/api/decks/:slug/blocks", async (c) => {
     const b = await body(c);

@@ -71,7 +71,10 @@ export interface Analysis {
   card_count: number;
   avg_cmc_nonland: number;
   curve: Record<string, number>;
-  /** The curve split by card color: mana value -> color -> nonland cards. Colors are W, U, B, R, G, M (multicolor) and C (colorless). */
+  /**
+   * The curve split by card color: mana value -> color -> nonland cards. Colors are W, U, B, R, G and C (colorless).
+   * A multicolor card counts under each of its colors, so the colors of a mana value can add up to more than `curve`.
+   */
   curve_colors: Record<string, Record<string, number>>;
   /** Color demand against color supply, keyed W, U, B, R, G and C (colorless), in that order; a color with nothing is left out. */
   mana: {
@@ -113,14 +116,13 @@ const inc = (m: Map<string, number>, k: string, n = 1) => m.set(k, (m.get(k) ?? 
 const round2 = (n: number) => Math.round(n * 100) / 100;
 
 const MANA_KEYS = ["W", "U", "B", "R", "G", "C"];
-const CURVE_COLOR_KEYS = ["W", "U", "B", "R", "G", "M", "C"];
 /** A record's entries in the given key order, without the keys it does not have. */
 const inOrder = (record: Record<string, number>, keys: string[]) => Object.fromEntries(keys.filter((k) => k in record).map((k) => [k, record[k]]));
 
-/** The color a card counts as on the curve: its one color, M for two or more, C for none. */
-function cardColor(card: Pick<CardSummary, "colors">): string {
-  const colors = card.colors ?? [];
-  return colors.length > 1 ? "M" : (colors[0] ?? "C");
+/** The colors a card counts under on the curve: each of its colors, or C for none. */
+function curveColorsOf(card: Pick<CardSummary, "colors">): string[] {
+  const colors = [...new Set(card.colors ?? [])].filter((c) => MANA_KEYS.includes(c));
+  return colors.length ? colors : ["C"];
 }
 
 /** Add a mana cost's colored symbols to `counts`: {W/U} counts for W and U, {2/W} and {W/P} for W, {C} for C. */
@@ -153,8 +155,7 @@ export async function analyze(deck: Deck): Promise<Analysis> {
       const manaValue = String(Math.min(Math.trunc(c.cmc ?? 0), 7));
       inc(curve, manaValue, qty);
       const byColor = (curveColors[manaValue] ??= {});
-      const color = cardColor(c);
-      byColor[color] = (byColor[color] ?? 0) + qty;
+      for (const color of curveColorsOf(c)) byColor[color] = (byColor[color] ?? 0) + qty;
       countSymbols(symbols, c.mana_cost, qty);
     }
     for (const r of roles(c)) {
@@ -208,7 +209,7 @@ export async function analyze(deck: Deck): Promise<Analysis> {
     card_count: total,
     avg_cmc_nonland: avg,
     curve: Object.fromEntries([...curve.entries()].sort(([a], [b]) => Number(a) - Number(b))),
-    curve_colors: Object.fromEntries(Object.keys(curveColors).sort((a, b) => Number(a) - Number(b)).map((k) => [k, inOrder(curveColors[k], CURVE_COLOR_KEYS)])),
+    curve_colors: Object.fromEntries(Object.keys(curveColors).sort((a, b) => Number(a) - Number(b)).map((k) => [k, inOrder(curveColors[k], MANA_KEYS)])),
     mana: { symbols: inOrder(Object.fromEntries(symbols), MANA_KEYS), sources: inOrder(countLandSources(deck, cards), MANA_KEYS) },
     types: countDesc(types),
     roles: countDesc(roleCounts),

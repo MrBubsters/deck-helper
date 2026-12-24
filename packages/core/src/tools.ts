@@ -27,6 +27,34 @@ export interface Tool {
   run(args: any): Promise<unknown> | unknown;
 }
 
+/**
+ * How to suggest blocks. Shared by the MCP server's instructions and the web agent's system prompt, so both
+ * tag a deck the same way.
+ */
+export const BLOCK_RULES = `Blocks: the user tags cards with "blocks" (like Moxfield tags): short labels for the job a card does in the
+deck. A card may carry several blocks, but that overlap is a side effect, not the aim: never make a block
+broad or vague so that more cards fit in it. When asked to suggest blocks, work in this order:
+1. Read the plan (notes), the commander and every card (deck_oracle), and the existing blocks (get_blocks).
+2. Basic blocks first. Before thinking of any other block, go through every nonland card and put it in "draw",
+   "ramp", "removal", "board wipes" or "protection" when it does that job. "removal" is for cards that answer
+   one or a few chosen permanents; a card that destroys, exiles, bounces or shrinks everything (or everything of
+   a kind) goes in "board wipes" and not in "removal". analyze_deck with role_cards=true gives a first list;
+   check it against the oracle text.
+3. Then the deck's own blocks. Start from the plan: the jobs this deck needs done ("food makers",
+   "sac outlets", "tutor", "counterspell", "win con"). After that, add any other job that several of the
+   remaining cards share ("tokens", "bigger").
+Rules for every block:
+- The name is one or two plain words. If a block needs more than two words, or an "and", to describe it, it is
+  two blocks: write "sac outlets" and "fodder", not "Sacrifice outlets and fodder"; "drain" and "win con", not
+  "Drain win cons". The user merges blocks later if they want to.
+- Reuse the deck's existing block names and their letter case instead of a synonym; with no blocks yet, write
+  names in lowercase.
+- A card goes in a block only when its own text does that job. Do not aim for a number of blocks, or a number
+  of blocks per card. A card with no clear job stays untagged, and so do lands that only make mana.
+- The purpose is one short sentence.
+- Save the blocks in one set_blocks call (they are saved as suggestions the user reviews). Keep the user's
+  accepted blocks; change them with edit_block only when asked.`;
+
 export const INSTRUCTIONS = `deck-helper: a Commander (EDH) deckbuilding engine.
 
 Data: Scryfall (card text, legality, prices, images, Game Changers), EDHREC (synergy, inclusion %, trends,
@@ -39,8 +67,9 @@ Rules of thumb:
 - Always give a \`reason\` when adding/removing cards; the deck history is the user's audit trail.
 - Put suggestions on the maybeboard unless the user asked you to change the mainboard.
 - Read the deck's notes (its plan) with get_deck before suggesting changes.
-- Blocks are overlapping groups of cards that each achieve one goal; most cards belong to 2-3 blocks.
-- Credit Commander Spellbook when citing combos.`;
+- Credit Commander Spellbook when citing combos.
+
+${BLOCK_RULES}`;
 
 const deck = s.string("Deck slug (or a unique part of it), e.g. 'krenko-goblins'.");
 const cardNames = (d: string) => s.array(s.string(), d);
@@ -163,7 +192,7 @@ export const TOOLS: Tool[] = [
   }),
   tool({
     name: "analyze_deck", title: "Analyze deck",
-    description: "Deck health: card count, curve (also split by card color in curve_colors), mana (colored cost symbols and land sources per color), type counts, role counts (ramp/draw/removal/wipe/...), role gaps vs. typical Commander targets, Game Changers, estimated price, legality/color-identity/singleton issues. role_cards=true lists which cards fill each role (useful for choosing cuts).",
+    description: "Deck health: card count, curve (also split by card color in curve_colors, where a multicolor card counts under each of its colors), mana (colored cost symbols and land sources per color), type counts, role counts (ramp/draw/removal/wipe/...), role gaps vs. typical Commander targets, Game Changers, estimated price, legality/color-identity/singleton issues. role_cards=true lists which cards fill each role (useful for choosing cuts).",
     inputSchema: s.object({ deck, role_cards: s.boolean("List the cards in each role.", { default: false }) }, ["deck"]),
     run: (a) => svc.analyze(a.deck, a.role_cards),
   }),
@@ -208,7 +237,7 @@ export const TOOLS: Tool[] = [
   }),
   tool({
     name: "set_blocks", title: "Write blocks", mutates: true, network: false,
-    description: "Write several blocks in one call. Each block: {name: short label, purpose: one sentence on the goal it achieves and how it feeds the strategy, cards: [card names in the deck]}. Cards should appear in several blocks when they serve several purposes. By default these are saved as suggestions the user reviews, replacing earlier suggestions; accepted blocks are never overwritten (their names come back in `conflicts`; use edit_block to change them).",
+    description: "Write several blocks in one call. Each block: {name: one or two plain words for the job its cards do (split a longer name into two blocks), purpose: one short sentence, cards: [card names in the deck]}. Sort cards into draw, ramp, removal, board wipes (kept apart from removal) and protection before adding the deck's own blocks. A card may be in several blocks, but only where its own text does that job. By default these are saved as suggestions the user reviews, replacing earlier suggestions; accepted blocks are never overwritten (their names come back in `conflicts`; use edit_block to change them).",
     inputSchema: s.object({
       deck,
       blocks: s.array(s.object({ name: s.string(), purpose: s.string(), cards: s.array(s.string()) }, ["name", "purpose", "cards"]), "The blocks."),
@@ -236,6 +265,12 @@ export const TOOLS: Tool[] = [
     description: "Combos in the deck from Commander Spellbook (commanders + mainboard): every combo whose pieces are all present, with what it produces (e.g. infinite mana, each opponent loses), step-by-step instructions, prerequisites and power flags (two_card, lock, extra_turns, mass_land_denial); combos one card away (`almost`, most popular first); `maybeboard_completes`: near-misses completed by cards already on the maybeboard; and Spellbook's bracket estimate (null outside commander-style formats). Use it to spot accidental combos that push a deck above its intended power level, or to suggest combo pieces. Credit Commander Spellbook when citing it.",
     inputSchema: s.object({ deck, almost_limit: s.integer("Max near-misses.", { default: 20, minimum: 0 }) }, ["deck"]),
     run: (a) => svc.combos(a.deck, a.almost_limit ?? 20),
+  }),
+  tool({
+    name: "deck_bracket", title: "Commander bracket",
+    description: "The Commander bracket the deck's contents put it in, by the Commander Brackets rules of 2026-12-14 (1 Exhibition, 2 Battlecruiser, 3 Clash, 4 High-Power, 5 Unlimited): the lowest bracket that allows its Game Changers (and how many are Permanent Fast Mana), two-card combos, extra turn cards and mass land denial, with the reasons and cards behind it. Brackets 1 and 2 have the same limits, so the lowest answer is 2. `complete` false means Commander Spellbook could not be reached and only Game Changers were counted. `bracket` is null outside commander-style formats. Brackets describe expectations: intent and the table decide, this only says what the cards allow.",
+    inputSchema: s.object({ deck }, ["deck"]),
+    run: (a) => svc.bracket(a.deck),
   }),
 
   // ---------------- recommendations ----------------

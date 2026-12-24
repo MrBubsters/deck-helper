@@ -218,10 +218,18 @@ describe("combos", () => {
     assert.equal(r.almost_total, 3);
     assert.equal(r.almost_other_colors, 1);
 
+    // The bracket: a two-card combo is not allowed below bracket 4.
+    const b = (await svc.bracket("combo-test")).bracket!;
+    assert.equal(b.bracket, 4);
+    assert.equal(b.name, "High-Power");
+    assert.equal(b.complete, true);
+    assert.deepEqual(b.two_card_combos, [["Dramatic Reversal", "Isochron Scepter"]]);
+
     // Brackets are a Commander system: no estimate for constructed formats, but combo flags still apply.
     await svc.setFormat("combo-test", "vintage");
     const v2 = await svc.combos("combo-test");
     assert.equal(v2.bracket_estimate, null);
+    assert.equal((await svc.bracket("combo-test")).bracket, null);
     assert.equal(v2.included.find((c) => c.id === "4-5")?.flags?.two_card, true);
     assert.ok([...v2.included, ...v2.almost].every((c) => c.bracket === null && c.bracket_tag === null));
   });
@@ -256,7 +264,9 @@ describe("analysis + scoring", () => {
   test("analyze: curve by card color, cost symbols and land sources per color", async () => {
     await svc.importText("Deck\n2 Boros Charm\n1 Sol Ring\n3 Mountain\n", "Colors", { format: "standard", force: true });
     const a = await svc.analyze("colors");
-    assert.deepEqual(a.curve_colors, { "2": { M: 2, C: 1 } });
+    // A multicolor card counts under each of its colors, not under a color of its own.
+    assert.deepEqual(a.curve_colors, { "2": { W: 2, R: 2, C: 1 } });
+    assert.deepEqual(a.curve, { "2": 3 });
     // Colors come from the costs (no commander); a color with no land is listed at 0.
     assert.deepEqual(a.mana, { symbols: { W: 2, R: 2 }, sources: { W: 0, R: 3 } });
     assert.deepEqual(Object.keys(a.mana.sources), ["W", "R"]);
@@ -465,9 +475,9 @@ describe("analysis + scoring", () => {
 });
 
 describe("tool registry", () => {
-  test("38 tools, unique names, valid object schemas", () => {
-    assert.equal(TOOLS.length, 38);
-    assert.equal(new Set(TOOLS.map((t) => t.name)).size, 38);
+  test("39 tools, unique names, valid object schemas", () => {
+    assert.equal(TOOLS.length, 39);
+    assert.equal(new Set(TOOLS.map((t) => t.name)).size, 39);
     for (const t of TOOLS) {
       assert.equal(t.inputSchema.type, "object", t.name);
       assert.ok(t.description.length > 20, t.name);

@@ -444,6 +444,9 @@ input[type="checkbox"] { accent-color: var(--accent); width: 15px; height: 15px;
 .an-facts b { color: var(--text); font-weight: 650; }
 .an-facts b.warn { color: var(--warn); }
 .an-status { margin: 0.7rem 0 0; }
+.an-bracket { margin-top: 0.6rem; }
+.an-bracket ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.25rem; }
+.an-bracket .tag { margin-right: 0.35rem; }
 .analyze .curve { max-width: 560px; }
 .an-types { display: flex; flex-wrap: wrap; gap: 0.3rem 1.2rem; margin-top: 1rem; color: var(--muted); }
 .an-types b { color: var(--text); font-weight: 600; }
@@ -500,6 +503,20 @@ details.inline summary { cursor: pointer; }
 .hist::before { content: ""; position: absolute; left: -5px; top: 1.05rem; width: 9px; height: 9px; border-radius: 50%; background: var(--bg); border: 2px solid var(--accent); }
 .hist-head { display: flex; gap: 0.6rem; align-items: center; }
 .hist-cards { margin-top: 0.35rem; color: var(--text); }
+.hist-cards:not(.signed) .hist-card + .hist-card::before { content: ", "; }
+.hist-cards.signed { display: flex; flex-wrap: wrap; gap: 0.2rem 1.1rem; }
+.hist-sign { margin-right: 0.3rem; font-weight: 700; color: var(--accent-2); }
+.hist.add .hist-sign { color: var(--ok); }
+.hist.remove .hist-sign { color: var(--bad); }
+.hist.add::before { border-color: var(--ok); }
+.hist.remove::before { border-color: var(--bad); }
+.hist-bar { display: flex; justify-content: space-between; align-items: center; gap: 0.6rem 1rem; flex-wrap: wrap; margin-bottom: 0.6rem; }
+.hist-totals { display: flex; flex-wrap: wrap; gap: 0.3rem 1.2rem; color: var(--text-2); }
+.hist-totals b { color: var(--text); }
+.hist-totals b.ok { color: var(--ok); }
+.hist-totals b.bad { color: var(--bad); }
+.hist-more { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.8rem; margin: 1.2rem 0 0.5rem 0.5rem; padding-top: 0.9rem; border-top: 1px solid var(--line); }
+.hist-day h4 { margin: 1.1rem 0 0.3rem; color: var(--text-2); }
 .hist-reason { color: var(--muted); font-size: 0.86rem; margin-top: 0.2rem; font-style: italic; }
 
 /* ---------- publish ---------- */
@@ -673,7 +690,7 @@ details.inline summary { cursor: pointer; }
   .list td.qty .qty-stepper button { visibility: visible; }   /* no hover on touch screens */
   .text-cols { padding-left: 0.8rem; padding-right: 0.8rem; }
   .text-row { padding-top: 0.35rem; padding-bottom: 0.35rem; }   /* bigger tap targets */
-  .cards-tab.with-detail, .rec.with-detail, .analyze-tab.with-detail { grid-template-columns: 1fr; }
+  .cards-tab.with-detail, .rec.with-detail, .combos-tab.with-detail { grid-template-columns: 1fr; }
   .detail { position: fixed; inset: auto 0 0 0; top: auto; max-height: 72vh; border-left: 0; border-top: 1px solid var(--line-2); border-radius: 16px 16px 0 0; z-index: 30; box-shadow: 0 -12px 40px rgba(0, 0, 0, 0.6); }
   .agent { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 60; }
   .analyze, .publish { padding: 0.2rem 0.9rem 1.5rem; }
@@ -779,8 +796,15 @@ textarea { font-family: var(--font-body); }
 /* a card name that opens the card beside the analysis */
 .mb-card { background: none; border: 0; padding: 0; color: var(--text); font: inherit; text-align: left; cursor: pointer; text-decoration: underline dotted var(--line-2); text-underline-offset: 3px; }
 .mb-card:hover, .mb-card.selected { color: var(--accent-2); text-decoration-color: currentColor; }
-/* analyze tab with a card open: the analysis keeps its reading width, the card sits beside it */
-.analyze-tab.with-detail { display: grid; grid-template-columns: minmax(0, 1fr) 350px; }
+/* combos tab with a card open: the combos keep their reading width, the card sits beside them */
+.combos-tab.with-detail { display: grid; grid-template-columns: minmax(0, 1fr) 350px; }
+/* ---------- card pane (useCardPane): a tab's content with the clicked card's art and text to its right ---------- */
+.with-card-pane { display: grid; grid-template-columns: minmax(0, 1fr) 350px; align-items: start; }
+@media (max-width: 900px) { .with-card-pane { grid-template-columns: 1fr; } }   /* the pane is a bottom sheet there */
+/* Anything that opens a card in the pane; the one whose card is open is marked. */
+[data-card-open] { cursor: pointer; }
+[data-card-open]:hover, [data-card-open][aria-pressed="true"] { color: var(--accent-2); }
+[data-card-open]:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 3px; }
 .mb-notes { margin: 0.2rem 0 0; padding-left: 1.1rem; }
 .mb-colors { max-width: 520px; }
 .mb-settings { align-items: center; }
@@ -799,6 +823,51 @@ textarea { font-family: var(--font-body); }
 .block-overlap { flex: none; font-size: 0.7rem; font-weight: 650; color: var(--accent); border: 1px solid var(--line-2); border-radius: 999px; padding: 0 0.35rem; }
 .block-extra { margin-top: 0.6rem; max-width: 320px; }
 
+/* ---------- Blocks tab: Overlap view (cards in two or more blocks; a dot per block) ---------- */
+.overlap { margin: 0 1.25rem; padding-top: 1rem; border-top: 1px solid var(--line); }
+.overlap-summary { margin: 0 0 0.8rem; }
+.overlap-summary b { color: var(--text); }
+.overlap-summary .link { background: none; border: 0; padding: 0; font: inherit; color: var(--accent); cursor: pointer; text-decoration: underline; }
+.overlap-scroll { overflow-x: auto; }
+.overlap-table { border-collapse: collapse; font-family: var(--font-ui); font-size: 0.9rem; }
+.overlap-table th, .overlap-table td { border-bottom: 1px solid var(--line); padding: 0; }
+.overlap-table thead th { vertical-align: bottom; font-weight: 600; color: var(--muted); }
+.overlap-table thead .overlap-card, .overlap-table thead .overlap-names { padding: 0.4rem 0.6rem; font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.12em; }
+.overlap-card { text-align: left; }
+.overlap-table tbody .overlap-card { font-weight: 500; color: var(--text); }
+.overlap-card-in { display: flex; align-items: center; gap: 0.5rem; justify-content: space-between; width: 17rem; max-width: 40vw; padding: 0.3rem 0.6rem; }
+.overlap-table tbody .overlap-card .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.overlap-table tbody .overlap-card .mana-cost { flex: none; }
+.overlap-table tbody tr:hover { background: var(--bg-2); }
+/* Block names run up the column so ten or more blocks fit side by side. */
+.overlap-block button { display: flex; flex-direction: column; align-items: center; gap: 0.4rem; width: 2.4rem; padding: 0.5rem 0 0.4rem; background: none; border: 0; color: var(--text-2); font: inherit; font-weight: 600; cursor: pointer; }
+.overlap-block button:hover { color: var(--text); }
+.overlap-block-name { writing-mode: vertical-rl; transform: rotate(180deg); white-space: nowrap; }
+.overlap-block-count { font-size: 0.72rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+.overlap-block.suggested .overlap-block-name { font-style: italic; color: var(--accent-2); }
+/* Every other column is shaded so a dot can be followed up to its block's name. */
+.overlap-block.band, .overlap-cell.band { background: rgba(255, 255, 255, 0.035); }
+/* Pointing at a card lights up the names of the blocks it is in. */
+.overlap-block.lit button { color: var(--accent-2); }
+.overlap-block.lit .overlap-block-count { color: var(--accent-2); }
+.overlap-block.lit { box-shadow: inset 0 -2px 0 var(--accent); }
+.overlap-block.focus button { color: var(--accent); }
+.overlap-block.focus, .overlap-cell.focus { background: var(--brass-soft); }
+.overlap-cell { position: relative; width: 2.4rem; text-align: center; }
+/* A line joins a card's marks, from its first block to its last. */
+.overlap-cell.join::before, .overlap-cell.join-start::before, .overlap-cell.join-end::before { content: ""; position: absolute; top: 50%; height: 2px; margin-top: -1px; left: 0; right: 0; background: var(--accent); opacity: 0.45; }
+.overlap-cell.join-start::before { left: 50%; }
+.overlap-cell.join-end::before { right: 50%; }
+.overlap-dot { position: relative; display: inline-block; width: 0.85rem; height: 0.85rem; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 2px var(--bg); vertical-align: middle; }
+/* A card's mark in a block's column: the mana symbols of its cost, overlapping a little when there are several. */
+.overlap-mark { position: relative; display: inline-flex; align-items: center; justify-content: center; vertical-align: middle; }
+.overlap-mark .mana-sym + .mana-sym { margin-left: -3px; }
+.overlap-dot.empty { width: 0.3rem; height: 0.3rem; background: var(--line-2); box-shadow: none; }
+.overlap-cell.join .overlap-dot.empty { visibility: hidden; }
+.overlap-unshared { margin: 0.8rem 0 0; }
+.overlap-table .overlap-names { padding-left: 0.9rem; padding-right: 0.9rem; text-align: left; white-space: nowrap; }
+.overlap-table tbody .overlap-names { color: var(--text-2); font-size: 0.82rem; }
+
 /* ---------- deck tabs: "More" extends the bar ---------- */
 .tab-extra { animation: tab-slide 0.16s ease-out; }
 @keyframes tab-slide { from { opacity: 0; transform: translateX(-0.5rem); } to { opacity: 1; transform: none; } }
@@ -806,7 +875,10 @@ textarea { font-family: var(--font-body); }
 .tab-more.open .icon:last-child { transform: rotate(180deg); }
 @media (prefers-reduced-motion: reduce) { .tab-extra { animation: none; } .tab-more .icon:last-child { transition: none; } }
 
-/* Tokens panel (Analyze tab) */
+/* Tokens panel (bottom of the Cards tab) */
+.tokens-panel { padding-bottom: 2rem; }
+.tokens-panel > :not(h3) { margin-inline: 1.25rem; }
+.tokens-panel h3 .muted { font-family: var(--font-ui); font-size: 0.8rem; font-weight: 400; }
 .tk-list { list-style: none; margin: 0.6rem 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 0.6rem 1rem; }
 .tk-list li { display: grid; grid-template-columns: 64px 1fr; gap: 0.65rem; align-items: start; }
 .tk-list img, .tk-blank { width: 64px; aspect-ratio: 5 / 7; border-radius: 4.75% / 3.5%; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.5); background: var(--bg-3); }

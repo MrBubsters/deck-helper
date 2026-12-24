@@ -328,6 +328,20 @@ const TOP: Record<string, Command | Group> = {
         run: (a) => emit(svc.history(a.deck, a.n)),
       },
       oracle: { help: "Every card as one compact line", positionals: [{ name: "deck" }], run: async (a) => emit(await svc.deckOracle(a.deck)) },
+      bracket: {
+        help: "The Commander bracket the deck's cards put it in, and why",
+        positionals: [{ name: "deck" }],
+        options: { brief: { type: "boolean" } },
+        async run(a) {
+          const res = await svc.bracket(a.deck);
+          if (!a.brief) return emit(res);
+          const b = res.bracket;
+          if (!b) return console.log(`${res.deck}: brackets apply to Commander decks only`);
+          console.log(`${res.deck}: bracket ${b.bracket} (${b.name})${b.bracket < 5 ? " at least" : ""}${b.complete ? "" : "  [combos, extra turns and land denial not checked]"}`);
+          for (const r of b.reasons) console.log(`  ${r.bracket}  ${r.text}: ${r.cards.join(", ")}`);
+          if (!b.reasons.length) console.log("  nothing in the list goes beyond bracket 2");
+        },
+      },
       combos: {
         help: "Combos in the deck and one card away (Commander Spellbook)",
         positionals: [{ name: "deck" }],

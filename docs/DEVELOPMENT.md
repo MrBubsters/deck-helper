@@ -168,6 +168,10 @@ if agents need it → tests next to each.
 Deck code must go through `deckStore()` and never touch the file system directly, so that it works with either
 store and, on a server with accounts, stays inside the signed-in user's decks.
 
+In the UI, a card that can be clicked to show its art and rules text uses `useCardPane(deck)`
+(`apps/web/src/components/cardPane.tsx`): spread `cardPane.opens(name)` onto any element, put `cardPane.hostClass`
+on the tab's wrapper and render `cardPane.pane` as its second child. The Blocks and Analyze tabs do this.
+
 ## Keeping the docs true
 
 The user-facing guides ([README](../README.md), [GETTING-STARTED.md](GETTING-STARTED.md),

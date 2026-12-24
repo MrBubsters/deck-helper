@@ -36,6 +36,8 @@ The deck itself: the main deck, the maybeboard and the sideboard.
 - **Search** opens a panel that takes any Scryfall search (`t:creature o:"create a treasure"`). Drag a result onto
   the main deck or the maybeboard.
 - You can also drag a card in from a Scryfall or EDHREC page open in another browser tab.
+- **Tokens**, at the bottom of the tab, lists every token and emblem the commanders and main deck can make, and
+  which cards make them, so you know what to bring.
 
 Cards are checked against Scryfall when they are added, so a misspelled name is reported instead of saved.
 
@@ -49,6 +51,11 @@ answer "what is this card doing here?", and the cards left **Untagged** are the 
 
 - Create a block by typing its name, then drag cards onto it. Hold Shift while dragging to move a card out of its
   old block instead of adding it to both.
+- Click a card (its picture in Art, its name in Text, List and Overlap) to see its art and rules text beside the
+  blocks. Click it again to close.
+- **Overlap** (next to Art, Text and List) lists every card that is in two or more blocks, with its mana symbols under
+  each block it is in and the blocks' names at the end of the row. The block that shares the most cards comes first.
+  Click a block's name to see only that block's cards.
 - **Suggest blocks with AI** asks the agent to read the deck and propose blocks. They arrive as suggestions for
   you to accept or dismiss. (Needs the API key.)
 - Blocks can be published as Moxfield `#tags` (see [Publish](#publish)).
@@ -96,12 +103,18 @@ A health check for the deck:
 - **Summary and issues:** card count against the format's size, color identity, price, the number of Game
   Changers, and anything illegal: wrong size, cards outside the commander's colors, cards not legal in the
   format, too many copies.
-- **Mana curve** and the count of each card type.
+- **Bracket** (Commander decks): the lowest Commander bracket the list fits, by the brackets update of
+  December 14, 2026, with what pushes it there. Up to 3 Game Changers and no fast mana Game Changers is
+  bracket 3 (Clash); up to 6 Game Changers with at most 3 fast mana ones, any two-card combo, or more than one
+  extra turn card is bracket 4 (High-Power); more than that, or mass land denial, is bracket 5 (Unlimited).
+  A list with none of these shows bracket 2 (Battlecruiser); bracket 1 (Exhibition) has the same limits and is a
+  matter of intent. Combos, extra turns and land denial come from Commander Spellbook. Brackets describe
+  expectations, so treat the number as a starting point for the talk with your table.
+- **Mana curve** and the count of each card type. Each column is split by card color; a multicolor card counts
+  under each of its colors.
 - **Roles:** how many lands, ramp, draw, removal and wipes the deck has against a target range, marked **low**
   when it falls short. Roles are detected from card text with simple patterns: reliable for counting, not for
   judging a card.
-- **Tokens:** every token and emblem the deck's cards can make, and which cards make them, so you know what to
-  bring.
 
 ### Mana base
 
@@ -145,10 +158,19 @@ Reads cards from photos. Needs the API key.
 
 ## History (under More)
 
-A log of the deck's changes, newest first. Card changes are the heart of it: what was added, removed or moved,
-on which board, when, and why. They are logged whether they came from the web app, the command line or an agent,
-and agents are instructed to give a reason for each one. Renames, format and commander changes, cover changes,
-block edits and mana analysis settings are logged too.
+A log of the deck's changes, newest first and split by day. Card changes are the heart of it: what was added,
+removed or moved, on which board, when, and why. They are logged whether they came from the web app, the command
+line or an agent, and agents are instructed to give a reason for each one. Renames, format and commander changes,
+cover changes, block edits and mana analysis settings are logged too.
+
+- **Card changes** (the default) shows only cards added (`+`), removed (`−`) and moved (`→`), plus imports and
+  commander changes. **Everything** adds the rest.
+- **Last month**, **3 months**, **6 months** or **Entire history** sets how far back the list goes. It starts at
+  the last month; a button at the bottom of the list extends it when there are older changes.
+- The top line counts the copies added, removed and moved in the time shown.
+- Changes of the same kind made within a few minutes for the same reason are shown as one entry, so ten cards
+  added in a row are one entry with ten cards, and a block edited five times is one entry marked ×5.
+- Click a card that is still in the deck to see its art and text.
 
 It is a log, not a way to undo, and it is not complete: **edits to the plan are not recorded**, so an earlier
 version of the plan can't be recovered from it. Linking a deck site and **Mark as synced** are not recorded either.
@@ -177,8 +199,8 @@ a format with a commander start at 40 life with the commander in the command zon
 - Click a card in hand to play it, or drag it anywhere on the table. Drag along the hand to reorder it.
 - Click a permanent to tap it. Right-click any card for more actions.
 - Cards stay where you put them and can overlap, so an Aura or Equipment can sit on its creature.
-- Click a counter or a creature's power/toughness to add one; Shift-click takes one off. Double-click the
-  power/toughness to type it.
+- Click a counter or a creature's power/toughness to add one; Shift-click a counter takes one off.
+  Right-click the power/toughness to type it.
 - Drag a box over cards, or Shift-click them, to select several and act on them together.
 - **Tokens** offers the tokens this deck's cards make.
 
