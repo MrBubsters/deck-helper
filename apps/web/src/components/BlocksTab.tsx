@@ -91,7 +91,7 @@ export default function BlocksTab({ deck, ops, agentAvailable, onAskAgent }: Pro
       <div className="blocks-bar">
         <div>
           <b>{data.blocks.length}</b> blocks · <b>{data.untagged.length}</b> untagged cards
-          <div className="muted small">Blocks are overlapping groups of cards that each achieve one goal. Most cards belong to several. Drag a card onto a block to add it (hold Shift to move it out of its old block).</div>
+          <div className="muted small">Blocks are overlapping groups of cards that each achieve one goal. Drag a card onto a block to add it (hold Shift to move it out of its old block).</div>
         </div>
         <div className="row gap wrap">
           {suggested.length > 0 && (
