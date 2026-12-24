@@ -30,7 +30,7 @@ export type { Format } from "./formats.ts";
 export * as recommend from "./recommend.ts";
 export * as service from "./service.ts";
 export { NotFound, BadRequest } from "./service.ts";
-export { TOOLS, TOOLS_BY_NAME, INSTRUCTIONS, callTool } from "./tools.ts";
+export { TOOLS, TOOLS_BY_NAME, INSTRUCTIONS, BLOCK_RULES, callTool } from "./tools.ts";
 export type { Tool, ToolResult } from "./tools.ts";
 export { s as schema, validate } from "./schema.ts";
 export type { JsonSchema } from "./schema.ts";

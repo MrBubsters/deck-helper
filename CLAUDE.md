@@ -79,11 +79,17 @@ dh mox push <d> [--text-only] | mark-synced <d> | link <d> <url>
 ```
 
 ## Blocks
-The user organizes decks into **blocks**: overlapping groups of cards that each achieve one goal feeding the
-strategy (like Moxfield tags). Most cards belong to 2-3 blocks; every card should belong to at least one.
-Name blocks by the goal ("Treasure engine", "Protect Mishra"), give each a one-sentence purpose, and save
-agent-made blocks as suggestions (the MCP `set_blocks` tool does this by default) for the user to accept.
-Untagged cards are good cut candidates. Text imports read Moxfield `#tag` and Archidekt `[Category]` suffixes.
+The user tags cards with **blocks** (like Moxfield tags): short labels for the job a card does in the deck.
+A card may carry several blocks, but overlap is a side effect, not the aim: never make a block broad so that
+more cards fit in it. To suggest blocks (the full rules are `BLOCK_RULES` in `packages/core/src/tools.ts`):
+1. Sort every nonland card into `draw`, `ramp`, `removal` and `protection` first.
+2. Then add the blocks the deck's plan needs (`food makers`, `tutor`, `win con`), then any other job several cards share.
+3. A name is one or two plain words. A block that needs more is two blocks (`sac outlets` and `fodder`); the user
+   merges them later.
+
+Give each block a short purpose and save agent-made blocks as suggestions
+(the MCP `set_blocks` tool does this by default) for the user to accept.
+Untagged nonland cards are good cut candidates. Text imports read Moxfield `#tag` and Archidekt `[Category]` suffixes.
 
 ## How scoring works (`dh recommend`)
 `score = 1.0*synergy + 0.6*inclusion + 0.15 per theme page the card appears on

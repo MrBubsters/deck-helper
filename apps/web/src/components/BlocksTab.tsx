@@ -15,8 +15,8 @@ import { blockMenuItems, cardMenuItems } from "../cardMenu";
 type CardMenu = (name: string, block?: string) => (e: React.MouseEvent) => void;
 
 export const SUGGEST_BLOCKS_PROMPT =
-  "Suggest blocks for this deck: overlapping groups of cards that each achieve one goal feeding the overall strategy. " +
-  "Read the plan and every card first. Most cards should be in 2-3 blocks and every card in at least one. " +
+  "Suggest blocks for this deck. Read the plan and every card first. Sort the cards into draw, ramp, removal and " +
+  "protection, then add blocks for what this deck's plan needs. Keep every block name to one or two words. " +
   "Save them as suggestions with set_blocks, then give me a short overview.";
 
 interface Props {
