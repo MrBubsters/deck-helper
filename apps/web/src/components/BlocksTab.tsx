@@ -5,6 +5,7 @@ import type { Block, BlocksResult, Deck } from "../types";
 import { browserFontPx, money } from "../util";
 import type { DeckOps } from "./DeckView";
 import BlockOverlap from "./BlockOverlap";
+import { useCardPane, type CardPane } from "./cardPane";
 import CardTile from "./CardTile";
 import { useToast } from "./Toast";
 import { blockDropZone, dragSource } from "../dnd";
@@ -60,6 +61,7 @@ export default function BlocksTab({ deck, ops, agentAvailable, onAskAgent }: Pro
   }, [deck]);
 
   const contextMenu = useContextMenu();
+  const cardPane = useCardPane(deck);
   /** Right-click on a card: its deck actions, by where it sits (commander, mainboard, or a name only a block still lists). */
   const cardMenu: CardMenu = (name, block) => (e) => {
     const board = deck.commanders.includes(name) ? "commanders" : name in deck.boards.mainboard ? "mainboard" : null;
@@ -84,6 +86,7 @@ export default function BlocksTab({ deck, ops, agentAvailable, onAskAgent }: Pro
   const overlap = (name: string) => data.card_blocks[name]?.length || 0;
 
   return (
+    <div className={cardPane.hostClass}>
     <div className="blocks" style={{ "--scale": effScale } as React.CSSProperties}>
       <div className="blocks-bar">
         <div>
@@ -122,9 +125,9 @@ export default function BlocksTab({ deck, ops, agentAvailable, onAskAgent }: Pro
         </div>
       )}
 
-      {showOverlap && data.blocks.length > 0 && <BlockOverlap blocks={data.blocks} deck={deck} onMenu={(name) => cardMenu(name)} />}
+      {showOverlap && data.blocks.length > 0 && <BlockOverlap blocks={data.blocks} deck={deck} onMenu={(name) => cardMenu(name)} cardPane={cardPane} />}
       {!showOverlap && data.blocks.map((b) => (
-        <BlockSection key={b.name} slug={deck.slug} block={b} deck={deck} deckCards={deckCards} overlap={overlap} act={act} view={view} scale={effScale} ops={ops} onMenu={cardMenu} />
+        <BlockSection key={b.name} slug={deck.slug} block={b} deck={deck} deckCards={deckCards} overlap={overlap} act={act} view={view} scale={effScale} ops={ops} onMenu={cardMenu} cardPane={cardPane} />
       ))}
       {contextMenu.menu}
 
@@ -147,9 +150,11 @@ export default function BlocksTab({ deck, ops, agentAvailable, onAskAgent }: Pro
             <h3>Untagged <span className="muted">{data.untagged.length}</span></h3>
             <span className="muted small">Cards that don't serve a block yet. Good candidates to cut, or a sign a block is missing.</span>
           </div>
-          <BlockCards names={data.untagged} deck={deck} view={view} scale={effScale} overlap={overlap} onMenu={cardMenu} />
+          <BlockCards names={data.untagged} deck={deck} view={view} scale={effScale} overlap={overlap} onMenu={cardMenu} cardPane={cardPane} />
         </section>
       )}
+    </div>
+    {cardPane.pane}
     </div>
   );
 }
@@ -158,9 +163,11 @@ export default function BlocksTab({ deck, ops, agentAvailable, onAskAgent }: Pro
  * A block's cards in the chosen view: Art (card images), Text (name + cost in flowing columns) or List (table).
  * `onRemove` adds a remove action; `extra` (the add-card box) goes after the cards.
  */
-function BlockCards({ names, deck, view, scale, overlap, onRemove, extra, block, onMenu }: {
+function BlockCards({ names, deck, view, scale, overlap, onRemove, extra, block, onMenu, cardPane }: {
   names: string[];
   onMenu: CardMenu;
+  /** Clicking a card shows it in the tab's card pane. */
+  cardPane: CardPane;
   /** The block these cards are in (carried by drags so a Shift-drop can take a card out of it). */
   block?: string;
   deck: Deck;
@@ -179,7 +186,7 @@ function BlockCards({ names, deck, view, scale, overlap, onRemove, extra, block,
         {names.map((n) => (
           <div key={n} {...drag(n)}>
             <CardTile
-              name={n} card={deck.cards?.[n]} badge={blocksOf(n)}
+              name={n} card={deck.cards?.[n]} badge={blocksOf(n)} onClick={() => cardPane.toggle(n)}
               actions={onRemove && <button title="Remove from this block" onClick={() => onRemove(n)}>remove</button>}
             />
           </div>
@@ -193,7 +200,7 @@ function BlockCards({ names, deck, view, scale, overlap, onRemove, extra, block,
         <div className="block-text">
           {names.map((n) => (
             <div key={n} className="text-row" title={n} {...drag(n)}>
-              <span className="name">{n}</span>
+              <span className="name" {...cardPane.opens(n)}>{n}</span>
               {blocksOf(n) && <span className="block-overlap" title="Blocks this card is in">{overlap(n)}</span>}
               <ManaCost cost={deck.cards?.[n]?.mana_cost} size={12 * scale * (browserFontPx() / 16)} />
               {onRemove && <button className="row-x" title="Remove from this block" onClick={() => onRemove(n)}>×</button>}
@@ -211,7 +218,7 @@ function BlockCards({ names, deck, view, scale, overlap, onRemove, extra, block,
             const c = deck.cards?.[n];
             return (
               <tr key={n} {...drag(n)}>
-                <td className="name">{n}</td>
+                <td className="name"><span {...cardPane.opens(n)}>{n}</span></td>
                 <td className="cost"><ManaCost cost={c?.mana_cost} size={13 * scale} /></td>
                 <td className="muted">{c?.type_line}</td>
                 <td className="muted right">{overlap(n) > 1 ? `${overlap(n)} blocks` : ""}</td>
@@ -227,9 +234,10 @@ function BlockCards({ names, deck, view, scale, overlap, onRemove, extra, block,
   );
 }
 
-function BlockSection({ slug, block, deck, deckCards, overlap, act, view, scale, ops, onMenu }: {
+function BlockSection({ slug, block, deck, deckCards, overlap, act, view, scale, ops, onMenu, cardPane }: {
   ops: DeckOps;
   onMenu: CardMenu;
+  cardPane: CardPane;
   slug: string;
   block: Block;
   deck: Deck;
@@ -298,6 +306,7 @@ function BlockSection({ slug, block, deck, deckCards, overlap, act, view, scale,
         overlap={overlap}
         block={block.name}
         onMenu={onMenu}
+        cardPane={cardPane}
         onRemove={(n) => act(api.editBlock(slug, { name: block.name, remove: [n] }))}
         extra={
         <form

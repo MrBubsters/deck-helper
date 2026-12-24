@@ -2,6 +2,7 @@ import { useState } from "react";
 import { markSymbols, overlapColumns, overlapRows } from "../blockOverlap";
 import { ManaCost, ManaSymbol } from "../brand";
 import type { Block, Card, Deck } from "../types";
+import type { CardPane } from "./cardPane";
 
 /** Mana symbol size by how many symbols share one cell, so five colors still fit. */
 const MARK_SIZES = [15, 15, 13, 11, 10, 10];
@@ -25,11 +26,13 @@ function CardMark({ card }: { card?: Card }) {
  * a card's marks, the row ends with its blocks' names, and pointing at a card lights up those blocks' headings. Clicking a block's name keeps only that
  * block's cards.
  */
-export default function BlockOverlap({ blocks, deck, onMenu }: {
+export default function BlockOverlap({ blocks, deck, onMenu, cardPane }: {
   blocks: Block[];
   deck: Deck;
   /** Right-click handler for a card (its deck and block actions). */
   onMenu: (name: string) => (e: React.MouseEvent) => void;
+  /** Clicking a card's name shows the card in the tab's card pane. */
+  cardPane: CardPane;
 }) {
   const [focus, setFocus] = useState<string | null>(null);
   /** The card under the pointer; its blocks' headings are lit. */
@@ -89,7 +92,7 @@ export default function BlockOverlap({ blocks, deck, onMenu }: {
                 <tr key={r.name} onContextMenu={onMenu(r.name)} onMouseEnter={() => setPointed(r.name)}>
                   <th scope="row" className="overlap-card">
                     <div className="overlap-card-in">
-                      <span className="name" title={r.name}>{r.name}</span>
+                      <span className="name" {...cardPane.opens(r.name)}>{r.name}</span>
                       <ManaCost cost={deck.cards?.[r.name]?.mana_cost} size={12} />
                     </div>
                   </th>
