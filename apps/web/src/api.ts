@@ -1,6 +1,6 @@
 import type { FormatInfo, ManabaseResult, ManabaseSettings, TokensResult } from "./types";
 import { serialQueue } from "./serialQueue";
-import type { Analysis, Board, BlocksResult, Candidate, Card, CombosResult, Deck, DeckSummary, HistoryEntry, PublishPlan, RecommendResult } from "./types";
+import type { Analysis, Board, BlocksResult, BracketAnswer, Candidate, Card, CombosResult, Deck, DeckSummary, HistoryEntry, PublishPlan, RecommendResult } from "./types";
 
 export class ApiError extends Error {
   status: number;
@@ -183,6 +183,7 @@ export const api = {
   manabase: (slug: string) => req<ManabaseResult>(`/api/decks/${slug}/manabase`),
   setManabaseSettings: (slug: string, b: ManabaseSettings & { clear?: boolean }) => put<{ manabase: ManabaseSettings | null }>(`/api/decks/${slug}/manabase-settings`, b),
   analyze: (slug: string) => req<Analysis>(`/api/decks/${slug}/analyze?role_cards=true`),
+  bracket: (slug: string) => req<BracketAnswer>(`/api/decks/${slug}/bracket`),
   history: (slug: string, n = 100) => req<{ history: HistoryEntry[] }>(`/api/decks/${slug}/history?n=${n}`).then((r) => r.history),
   publish: (slug: string) => req<PublishPlan>(`/api/decks/${slug}/publish`),
   markSynced: (slug: string) => post<unknown>(`/api/decks/${slug}/mark-synced`, {}),

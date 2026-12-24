@@ -103,6 +103,13 @@ A health check for the deck:
 - **Summary and issues:** card count against the format's size, color identity, price, the number of Game
   Changers, and anything illegal: wrong size, cards outside the commander's colors, cards not legal in the
   format, too many copies.
+- **Bracket** (Commander decks): the lowest Commander bracket the list fits, by the brackets update of
+  December 14, 2026, with what pushes it there. Up to 3 Game Changers and no fast mana Game Changers is
+  bracket 3 (Clash); up to 6 Game Changers with at most 3 fast mana ones, any two-card combo, or more than one
+  extra turn card is bracket 4 (High-Power); more than that, or mass land denial, is bracket 5 (Unlimited).
+  A list with none of these shows bracket 2 (Battlecruiser); bracket 1 (Exhibition) has the same limits and is a
+  matter of intent. Combos, extra turns and land denial come from Commander Spellbook. Brackets describe
+  expectations, so treat the number as a starting point for the talk with your table.
 - **Mana curve** and the count of each card type. Each column is split by card color; a multicolor card counts
   under each of its colors.
 - **Roles:** how many lands, ramp, draw, removal and wipes the deck has against a target range, marked **low**

@@ -444,6 +444,9 @@ input[type="checkbox"] { accent-color: var(--accent); width: 15px; height: 15px;
 .an-facts b { color: var(--text); font-weight: 650; }
 .an-facts b.warn { color: var(--warn); }
 .an-status { margin: 0.7rem 0 0; }
+.an-bracket { margin-top: 0.6rem; }
+.an-bracket ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.25rem; }
+.an-bracket .tag { margin-right: 0.35rem; }
 .analyze .curve { max-width: 560px; }
 .an-types { display: flex; flex-wrap: wrap; gap: 0.3rem 1.2rem; margin-top: 1rem; color: var(--muted); }
 .an-types b { color: var(--text); font-weight: 600; }
