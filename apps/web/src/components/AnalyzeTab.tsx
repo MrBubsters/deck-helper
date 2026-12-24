@@ -8,7 +8,6 @@ import { useCardPane } from "./cardPane";
 import ColorBalance from "./ColorBalance";
 import ManaCurveChart from "./ManaCurveChart";
 import ManabasePanel from "./ManabasePanel";
-import TokensPanel from "./TokensPanel";
 
 /** "18 (high; typical 10-12)" -> "high", "6 (want 8-12)" -> "low" */
 function gapLabel(g: string): string {
@@ -92,7 +91,6 @@ export default function AnalyzeTab({ deck }: { deck: Deck; ops: DeckOps }) {
         <p className="muted small">Role tags are regex heuristics on oracle text, good for counting, not for judging a card.</p>
       </section>
 
-      <TokensPanel deck={deck} />
       <ManabasePanel deck={deck} selected={cardPane.selected} onSelect={cardPane.toggle} />
     </div>
     {cardPane.pane}

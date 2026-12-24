@@ -36,6 +36,8 @@ The deck itself: the main deck, the maybeboard and the sideboard.
 - **Search** opens a panel that takes any Scryfall search (`t:creature o:"create a treasure"`). Drag a result onto
   the main deck or the maybeboard.
 - You can also drag a card in from a Scryfall or EDHREC page open in another browser tab.
+- **Tokens**, at the bottom of the tab, lists every token and emblem the commanders and main deck can make, and
+  which cards make them, so you know what to bring.
 
 Cards are checked against Scryfall when they are added, so a misspelled name is reported instead of saved.
 
@@ -105,8 +107,6 @@ A health check for the deck:
 - **Roles:** how many lands, ramp, draw, removal and wipes the deck has against a target range, marked **low**
   when it falls short. Roles are detected from card text with simple patterns: reliable for counting, not for
   judging a card.
-- **Tokens:** every token and emblem the deck's cards can make, and which cards make them, so you know what to
-  bring.
 
 ### Mana base
 

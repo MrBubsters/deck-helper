@@ -17,11 +17,11 @@ are places you import from and publish to; they are not where the deck lives.
 ## What you can do with it
 
 - **Edit decks by hand** with card art, text or list views; group and sort cards; drag cards in from a Scryfall
-  search; keep a maybeboard and a sideboard.
+  search; keep a maybeboard and a sideboard; see the tokens to bring.
 - **Get recommendations** for a deck, ranked by EDHREC synergy and popularity. Widen the candidates with one of the
   commander's themes or a Scryfall query, and filter them by role (ramp, draw, removal, ...) or price.
-- **Analyze a deck**: mana curve, role counts against targets, legality and size problems, price, the tokens to
-  bring, and a simulated mana base that shows how often each spell is castable on curve.
+- **Analyze a deck**: mana curve, role counts against targets, legality and size problems, price, and a simulated
+  mana base that shows how often each spell is castable on curve.
 - **See your combos**: the ones already in the deck and the ones a single card away, with a power-bracket estimate
   (data from Commander Spellbook).
 - **Organize by purpose** with *blocks*: overlapping groups of cards that each serve one goal ("Goblin makers",
