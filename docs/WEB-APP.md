@@ -151,10 +151,17 @@ Reads cards from photos. Needs the API key.
 
 ## History (under More)
 
-A log of the deck's changes, newest first. Card changes are the heart of it: what was added, removed or moved,
-on which board, when, and why. They are logged whether they came from the web app, the command line or an agent,
-and agents are instructed to give a reason for each one. Renames, format and commander changes, cover changes,
-block edits and mana analysis settings are logged too.
+A log of the deck's changes, newest first and split by day. Card changes are the heart of it: what was added,
+removed or moved, on which board, when, and why. They are logged whether they came from the web app, the command
+line or an agent, and agents are instructed to give a reason for each one. Renames, format and commander changes,
+cover changes, block edits and mana analysis settings are logged too.
+
+- **Card changes** (the default) shows only cards added (`+`), removed (`−`) and moved (`→`), plus imports and
+  commander changes. **Everything** adds the rest.
+- The top line counts the copies added, removed and moved over the deck's whole history.
+- Changes of the same kind made within a few minutes for the same reason are shown as one entry, so ten cards
+  added in a row are one entry with ten cards, and a block edited five times is one entry marked ×5.
+- Click a card that is still in the deck to see its art and text.
 
 It is a log, not a way to undo, and it is not complete: **edits to the plan are not recorded**, so an earlier
 version of the plan can't be recovered from it. Linking a deck site and **Mark as synced** are not recorded either.
