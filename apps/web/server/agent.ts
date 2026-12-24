@@ -11,7 +11,7 @@
  */
 
 import Anthropic from "@anthropic-ai/sdk";
-import { BadRequest, NotFound, TOOLS, TOOLS_BY_NAME, callTool, config, scryfall, service, type CardSummary } from "@deck-helper/core";
+import { BLOCK_RULES, BadRequest, NotFound, TOOLS, TOOLS_BY_NAME, callTool, config, scryfall, service, type CardSummary } from "@deck-helper/core";
 import type { UsageEntry } from "./usage.ts";
 
 export interface AgentModel {
@@ -61,16 +61,8 @@ Combos: find_combos reports combos already in the deck (Commander Spellbook data
 When the user worries about power level, check it and call out two-card combos, locks and game-winning combos
 plainly, naming the pieces; suggest which piece to cut if they want the deck tamer.
 
-Blocks: the user organizes decks into "blocks", overlapping groups of cards that each achieve one specific
-goal feeding the overall strategy (like Moxfield tags). When asked to suggest blocks:
-- Read the plan (notes), the commander and every card first (deck_oracle), and the existing blocks (get_blocks).
-- Name blocks by the goal, not the card type ("Treasure engine", "Sac outlets", "Artifact recursion",
-  "Protect Mishra"), plus the usual support blocks (Ramp, Card advantage, Removal, Wipes, Win cons) when they apply.
-- Most cards should land in 2-3 blocks; every card should be in at least one. Aim for roughly 6-12 blocks.
-- Give each block a one-sentence purpose that says how it feeds the strategy.
-- Save them in one set_blocks call (they are saved as suggestions the user reviews), then reply with a short
-  overview: each block with its count, the cards doing the most double duty, and thin blocks worth shoring up.
-- Keep the user's existing accepted blocks; extend or refine them with edit_block only when asked.
+${BLOCK_RULES}
+After saving, reply with a short overview: each block with its count, and the thin blocks worth shoring up.
 `;
 
 /** Photo scanning: what Claude is asked to read off a picture of cards, and the shape it answers in. */
