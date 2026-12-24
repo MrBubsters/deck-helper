@@ -182,8 +182,8 @@ a format with a commander start at 40 life with the commander in the command zon
 - Click a card in hand to play it, or drag it anywhere on the table. Drag along the hand to reorder it.
 - Click a permanent to tap it. Right-click any card for more actions.
 - Cards stay where you put them and can overlap, so an Aura or Equipment can sit on its creature.
-- Click a counter or a creature's power/toughness to add one; Shift-click takes one off. Double-click the
-  power/toughness to type it.
+- Click a counter or a creature's power/toughness to add one; Shift-click a counter takes one off.
+  Right-click the power/toughness to type it.
 - Drag a box over cards, or Shift-click them, to select several and act on them together.
 - **Tokens** offers the tokens this deck's cards make.
 

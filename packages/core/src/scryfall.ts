@@ -78,7 +78,8 @@ export interface ScryfallCard {
 }
 
 // Bump when the summary shape changes so stale cached summaries are not reused.
-const CARD_KEY = "card5:"; // bumped when CardSummary gains fields (card3: legalities, card4: produced_mana, card5: tokens)
+const CARD_KEY = "card6:"; // bumped when CardSummary gains fields (card3: legalities, card4: produced_mana, card5: tokens)
+// or when the keys change (card6: face names are no longer keys unless Scryfall resolved that name to the card)
 const ID_KEY = "cardid5:"; // the same summaries by Scryfall id (tokens share names, so they are looked up by id)
 
 function oracleText(card: ScryfallCard): string {
@@ -138,10 +139,14 @@ export function summarize(card: ScryfallCard): CardSummary {
   };
 }
 
-function remember(card: ScryfallCard): CardSummary {
+/**
+ * Cache a card under its full name and under `requested`: names Scryfall itself resolved to this card.
+ * Face names are not cached on their own: a face can share its name with another card
+ * ("Grave Researcher // Reanimate" has a face named Reanimate), and only Scryfall knows which one a name means.
+ */
+function remember(card: ScryfallCard, requested: string[] = []): CardSummary {
   const s = summarize(card);
-  const names = new Set([card.name, ...(card.card_faces ?? []).map((f) => f.name).filter((n): n is string => !!n)]);
-  for (const n of names) cache().put(`${CARD_KEY}${n.toLowerCase()}`, s);
+  for (const n of new Set([card.name, ...requested].map((n) => n.toLowerCase()))) cache().put(`${CARD_KEY}${n}`, s);
   return s;
 }
 
@@ -152,7 +157,7 @@ export async function named(name: string, fuzzy = false): Promise<CardSummary> {
   const hit = cached(name);
   if (hit) return hit;
   const card = await getJson<ScryfallCard>(`${API}/cards/named`, { params: { [fuzzy ? "fuzzy" : "exact"]: name }, ttl: config.ttlScryfall });
-  return remember(card);
+  return remember(card, [name]);
 }
 
 const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
@@ -207,14 +212,15 @@ export async function collection(names: Iterable<string>): Promise<{ found: Reco
       body: { identifiers: chunk.map((n) => ({ name: n })) },
     });
     const byName = new Map<string, ScryfallCard>();
-    for (const card of resp.data ?? []) {
-      remember(card);
-      byName.set(card.name.toLowerCase(), card);
+    const cards = resp.data ?? [];
+    // Full names first, so a card named "Reanimate" wins over another card's face named Reanimate.
+    for (const card of cards) byName.set(card.name.toLowerCase(), card);
+    for (const card of cards)
       for (const f of card.card_faces ?? []) if (f.name && !byName.has(f.name.toLowerCase())) byName.set(f.name.toLowerCase(), card);
-    }
+    for (const card of cards) remember(card);
     for (const n of chunk) {
       const card = byName.get(n.toLowerCase());
-      if (card) found[n] = summarize(card);
+      if (card) found[n] = remember(card, [n]);
       else missing.push(n);
     }
   }
