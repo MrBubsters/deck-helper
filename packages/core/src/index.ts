@@ -19,6 +19,8 @@ export type { EdhrecCard, EdhrecCardMerged, EdhrecPage, ThemeLink } from "./edhr
 export * as scryfall from "./scryfall.ts";
 export * as edhrec from "./edhrec.ts";
 export * as spellbook from "./spellbook.ts";
+export * as brackets from "./brackets.ts";
+export type { BracketResult, BracketReason } from "./brackets.ts";
 export * as archidekt from "./archidekt.ts";
 export * as moxfield from "./moxfield.ts";
 export * as analysis from "./analysis.ts";

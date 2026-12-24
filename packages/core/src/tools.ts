@@ -266,6 +266,12 @@ export const TOOLS: Tool[] = [
     inputSchema: s.object({ deck, almost_limit: s.integer("Max near-misses.", { default: 20, minimum: 0 }) }, ["deck"]),
     run: (a) => svc.combos(a.deck, a.almost_limit ?? 20),
   }),
+  tool({
+    name: "deck_bracket", title: "Commander bracket",
+    description: "The Commander bracket the deck's contents put it in, by the Commander Brackets rules of 2026-12-14 (1 Exhibition, 2 Battlecruiser, 3 Clash, 4 High-Power, 5 Unlimited): the lowest bracket that allows its Game Changers (and how many are Permanent Fast Mana), two-card combos, extra turn cards and mass land denial, with the reasons and cards behind it. Brackets 1 and 2 have the same limits, so the lowest answer is 2. `complete` false means Commander Spellbook could not be reached and only Game Changers were counted. `bracket` is null outside commander-style formats. Brackets describe expectations: intent and the table decide, this only says what the cards allow.",
+    inputSchema: s.object({ deck }, ["deck"]),
+    run: (a) => svc.bracket(a.deck),
+  }),
 
   // ---------------- recommendations ----------------
   tool({

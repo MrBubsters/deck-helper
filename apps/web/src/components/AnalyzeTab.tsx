@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import { api } from "../api";
-import type { Analysis, Deck } from "../types";
+import type { Analysis, BracketAnswer, Deck } from "../types";
+
+type BracketResult = NonNullable<BracketAnswer["bracket"]>;
 import { money } from "../util";
 import type { DeckOps } from "./DeckView";
 import { useToast } from "./Toast";
@@ -22,6 +24,13 @@ export default function AnalyzeTab({ deck }: { deck: Deck; ops: DeckOps }) {
   useEffect(() => {
     api.analyze(deck.slug).then(setA).catch((e) => toast.error(e.message));
   }, [deck, toast]);
+  /** The Commander bracket: null for a format without brackets, undefined until it arrives (or if it fails). */
+  const [bracket, setBracket] = useState<BracketResult | null | undefined>(undefined);
+  useEffect(() => {
+    let live = true;
+    api.bracket(deck.slug).then((r) => live && setBracket(r.bracket)).catch(() => live && setBracket(undefined));
+    return () => { live = false; };
+  }, [deck]);
 
   if (!a) return <div className="tab-status pad muted">Analyzing…</div>;
 
@@ -39,8 +48,27 @@ export default function AnalyzeTab({ deck }: { deck: Deck; ops: DeckOps }) {
           <span>Color identity <b>{a.color_identity || "C"}</b></span>
           <span><b>{money(a.est_price_usd)}</b></span>
           <span><b>{a.game_changers.length}</b> Game Changer{a.game_changers.length === 1 ? "" : "s"}</span>
+          {bracket && (
+            <span title={`The lowest Commander bracket this list fits, by the brackets update of ${bracket.updated}. Brackets describe expectations: intent and your table decide.`}>
+              Bracket <b>{bracket.bracket}</b> {bracket.name}
+            </span>
+          )}
         </div>
-        {a.game_changers.length > 0 && <div className="small muted">{a.game_changers.join(", ")}</div>}
+        {a.game_changers.length > 0 && !bracket && <div className="small muted">{a.game_changers.join(", ")}</div>}
+        {bracket && (
+          <div className="an-bracket small">
+            {bracket.reasons.length === 0 ? (
+              <div className="muted">Nothing in the list goes beyond bracket 2 (Battlecruiser): no Game Changers, two-card combos, mass land denial or multiple extra turns. Bracket 1 (Exhibition) has the same limits and is a matter of intent.</div>
+            ) : (
+              <ul>
+                {bracket.reasons.map((r) => (
+                  <li key={r.text}><span className="tag">{r.bracket}</span> {r.text}<span className="muted">: {r.cards.join(", ")}</span></li>
+                ))}
+              </ul>
+            )}
+            {!bracket.complete && <div className="muted">Commander Spellbook couldn't be reached, so combos, extra turns and mass land denial weren't checked. The bracket may be higher.</div>}
+          </div>
+        )}
         {a.issues.length === 0 ? (
           <p className="ok an-status">No issues. Deck is {a.format_label}-legal{a.deck_size.min ? ` and ${a.deck_size.exact ? "exactly" : "at least"} ${a.deck_size.min} cards` : ""}.</p>
         ) : (

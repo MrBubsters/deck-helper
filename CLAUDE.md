@@ -68,6 +68,7 @@ dh deck blocks <d>                       # blocks + untagged cards
 dh deck block <d> "Name" [--purpose ".."] [--rename "New"] [--add "Card" ..] [--remove "Card" ..] [--accept] [--delete]
 dh deck export <d> --tags                # text with blocks as Moxfield #tags
 dh deck combos <d> [--brief] [--limit N] # combos in the deck / one card away + bracket estimate (Commander Spellbook)
+dh deck bracket <d> [--brief]            # lowest Commander bracket the list fits (2026-12-14 rules) and why
 dh deck tokens <d> [--maybe] [--brief]   # tokens/emblems the deck's cards make, and which cards make them (Scryfall)
 dh deck manabase <d> [--brief] [--sims N] [--no-variants]   # simulated on-curve cast rate per spell and color
 dh deck manabase-settings <d> [--discount '4 The Great Henge'] [--ignore "Card"] [--free-mulligan|--no-free-mulligan] [--clear]
