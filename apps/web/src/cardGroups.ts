@@ -17,9 +17,9 @@ export function primaryType(card?: Card | null): string {
   return "Other";
 }
 
-export const GROUP_BY = ["type", "block", "cmc", "color", "subtype", "rarity", "none"] as const;
+export const GROUP_BY = ["type", "block", "cmc", "color", "subtype", "rarity", "set", "none"] as const;
 export type GroupBy = (typeof GROUP_BY)[number];
-export const GROUP_LABEL: Record<GroupBy, string> = { type: "Type", block: "Block", cmc: "Mana value", color: "Color", subtype: "Subtype", rarity: "Rarity", none: "None" };
+export const GROUP_LABEL: Record<GroupBy, string> = { type: "Type", block: "Block", cmc: "Mana value", color: "Color", subtype: "Subtype", rarity: "Rarity", set: "Set", none: "None" };
 
 export const SORT_BY = ["cmc", "name", "color", "type", "price", "rarity", "set"] as const;
 export type SortBy = (typeof SORT_BY)[number];
@@ -96,13 +96,13 @@ export function groupCards(deck: Deck, board: Board, groupBy: GroupBy, sortBy: S
   else if (by === "type") groups = byType(entries);
   else if (by === "none") groups = entries.length ? [{ type: "All cards", entries }] : [];
   else {
-    const key = by === "cmc" ? cmcGroup : by === "color" ? colorGroup : by === "rarity" ? rarityGroup : subtypeGroup(entries);
+    const key = by === "cmc" ? cmcGroup : by === "color" ? colorGroup : by === "rarity" ? rarityGroup : by === "set" ? setGroup : subtypeGroup(entries);
     const map = new Map<string, Entry[]>();
     for (const e of entries) {
       const k = key(e.card);
       map.set(k, [...(map.get(k) ?? []), e]);
     }
-    const order = by === "cmc" ? cmcOrder : by === "color" ? listOrder(COLOR_GROUP_ORDER) : by === "rarity" ? listOrder([...RARITY_ORDER.map(capital), "Unknown"]) : subtypeOrder(map);
+    const order = by === "cmc" ? cmcOrder : by === "color" ? listOrder(COLOR_GROUP_ORDER) : by === "rarity" ? listOrder([...RARITY_ORDER.map(capital), "Unknown"]) : by === "set" ? setOrder : subtypeOrder(map);
     groups = [...map.keys()].sort(order).map((type) => ({ type, entries: map.get(type)! }));
   }
   for (const g of groups) g.entries.sort((a, b) => compareEntries(a, b, sortBy));
@@ -149,6 +149,10 @@ function cmcGroup(card?: Card): string {
 const cmcRank = (k: string) => (k === "Land" ? 1000 : k === "Unknown" ? 2000 : parseInt(k, 10));
 const cmcOrder = (a: string, b: string) => cmcRank(a) - cmcRank(b);
 const listOrder = (order: string[]) => (a: string, b: string) => order.indexOf(a) - order.indexOf(b);
+
+/** Set code in capitals ("C21"); cards with no set data are "Unknown". */
+const setGroup = (card?: Card) => (card?.set ? card.set.toUpperCase() : "Unknown");
+const setOrder = (a: string, b: string) => (a === "Unknown" ? 1 : 0) - (b === "Unknown" ? 1 : 0) || a.localeCompare(b);
 
 function rarityGroup(card?: Card): string {
   return card?.rarity && RARITY_ORDER.includes(card.rarity) ? capital(card.rarity) : "Unknown";
