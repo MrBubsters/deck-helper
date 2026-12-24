@@ -256,7 +256,9 @@ describe("analysis + scoring", () => {
   test("analyze: curve by card color, cost symbols and land sources per color", async () => {
     await svc.importText("Deck\n2 Boros Charm\n1 Sol Ring\n3 Mountain\n", "Colors", { format: "standard", force: true });
     const a = await svc.analyze("colors");
-    assert.deepEqual(a.curve_colors, { "2": { M: 2, C: 1 } });
+    // A multicolor card counts under each of its colors, not under a color of its own.
+    assert.deepEqual(a.curve_colors, { "2": { W: 2, R: 2, C: 1 } });
+    assert.deepEqual(a.curve, { "2": 3 });
     // Colors come from the costs (no commander); a color with no land is listed at 0.
     assert.deepEqual(a.mana, { symbols: { W: 2, R: 2 }, sources: { W: 0, R: 3 } });
     assert.deepEqual(Object.keys(a.mana.sources), ["W", "R"]);

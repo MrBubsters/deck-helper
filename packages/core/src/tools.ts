@@ -163,7 +163,7 @@ export const TOOLS: Tool[] = [
   }),
   tool({
     name: "analyze_deck", title: "Analyze deck",
-    description: "Deck health: card count, curve (also split by card color in curve_colors), mana (colored cost symbols and land sources per color), type counts, role counts (ramp/draw/removal/wipe/...), role gaps vs. typical Commander targets, Game Changers, estimated price, legality/color-identity/singleton issues. role_cards=true lists which cards fill each role (useful for choosing cuts).",
+    description: "Deck health: card count, curve (also split by card color in curve_colors, where a multicolor card counts under each of its colors), mana (colored cost symbols and land sources per color), type counts, role counts (ramp/draw/removal/wipe/...), role gaps vs. typical Commander targets, Game Changers, estimated price, legality/color-identity/singleton issues. role_cards=true lists which cards fill each role (useful for choosing cuts).",
     inputSchema: s.object({ deck, role_cards: s.boolean("List the cards in each role.", { default: false }) }, ["deck"]),
     run: (a) => svc.analyze(a.deck, a.role_cards),
   }),

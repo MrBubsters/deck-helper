@@ -96,7 +96,8 @@ A health check for the deck:
 - **Summary and issues:** card count against the format's size, color identity, price, the number of Game
   Changers, and anything illegal: wrong size, cards outside the commander's colors, cards not legal in the
   format, too many copies.
-- **Mana curve** and the count of each card type.
+- **Mana curve** and the count of each card type. Each column is split by card color; a multicolor card counts
+  under each of its colors.
 - **Roles:** how many lands, ramp, draw, removal and wipes the deck has against a target range, marked **low**
   when it falls short. Roles are detected from card text with simple patterns: reliable for counting, not for
   judging a card.
