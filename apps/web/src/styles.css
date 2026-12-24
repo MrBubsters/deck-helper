@@ -512,6 +512,7 @@ details.inline summary { cursor: pointer; }
 .hist-totals b { color: var(--text); }
 .hist-totals b.ok { color: var(--ok); }
 .hist-totals b.bad { color: var(--bad); }
+.hist-more { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.8rem; margin: 1.2rem 0 0.5rem 0.5rem; padding-top: 0.9rem; border-top: 1px solid var(--line); }
 .hist-day h4 { margin: 1.1rem 0 0.3rem; color: var(--text-2); }
 .hist-reason { color: var(--muted); font-size: 0.86rem; margin-top: 0.2rem; font-style: italic; }
 

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import { boardLabel, cardTotals, historyDays, isCardChange } from "../../src/historyView.ts";
+import { boardLabel, cardTotals, entriesInRange, historyDays, isCardChange, widerRange, type HistoryRange } from "../../src/historyView.ts";
 
 const entry = (at: string, action: string, cards: string[], board = "mainboard", reason = "") => ({ at, action, cards, board, reason });
 
@@ -71,5 +71,22 @@ describe("history view", () => {
     assert.ok(isCardChange({ action: "set-commander" }) && !isCardChange({ action: "blocks" }));
     assert.equal(boardLabel("mainboard->maybeboard"), "main deck → maybeboard");
     assert.equal(boardLabel("all"), "");
+  });
+
+  test("ranges: the last month, 3 months, 6 months or everything", () => {
+    const old = [
+      entry("2026-05-01T10:00:00", "import", [], "all"),
+      entry("2026-08-10T10:00:00", "add", ["A"]),
+      entry("2026-10-20T10:00:00", "add", ["B"]),
+      entry("2026-12-20T10:00:00", "add", ["C"]),
+    ];
+    const now = new Date("2026-12-24T12:00:00");
+    const cards = (range: HistoryRange) => entriesInRange(old, range, now).map((e) => e.cards.join() || e.action);
+    assert.deepEqual(cards("1m"), ["C"]);
+    assert.deepEqual(cards("3m"), ["B", "C"]);
+    assert.deepEqual(cards("6m"), ["A", "B", "C"]);
+    assert.deepEqual(cards("all"), ["import", "A", "B", "C"]);
+    assert.deepEqual(entriesInRange(old.slice(0, 1), "1m", now), []);
+    assert.deepEqual([widerRange("1m"), widerRange("6m"), widerRange("all")], ["3m", "all", null]);
   });
 });

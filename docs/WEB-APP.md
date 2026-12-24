@@ -158,7 +158,9 @@ cover changes, block edits and mana analysis settings are logged too.
 
 - **Card changes** (the default) shows only cards added (`+`), removed (`−`) and moved (`→`), plus imports and
   commander changes. **Everything** adds the rest.
-- The top line counts the copies added, removed and moved over the deck's whole history.
+- **Last month**, **3 months**, **6 months** or **Entire history** sets how far back the list goes. It starts at
+  the last month; a button at the bottom of the list extends it when there are older changes.
+- The top line counts the copies added, removed and moved in the time shown.
 - Changes of the same kind made within a few minutes for the same reason are shown as one entry, so ten cards
   added in a row are one entry with ten cards, and a block edited five times is one entry marked ×5.
 - Click a card that is still in the deck to see its art and text.

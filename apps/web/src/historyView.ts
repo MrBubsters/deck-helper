@@ -90,3 +90,24 @@ export function boardLabel(board: string): string {
   if (!board || board === "all" || board === "blocks") return "";
   return board.split("->").map((b) => BOARD_LABELS[b] ?? b).join(" → ");
 }
+
+/** How far back the History tab looks: the last month, 3 months, 6 months, or everything. */
+export type HistoryRange = "1m" | "3m" | "6m" | "all";
+export const HISTORY_RANGES: readonly HistoryRange[] = ["1m", "3m", "6m", "all"];
+const RANGE_MONTHS: Record<HistoryRange, number | null> = { "1m": 1, "3m": 3, "6m": 6, all: null };
+
+/**
+ * The entries from the last months of `range`, counted back from `now`. The log is in the order things happened,
+ * so this is everything from the first entry inside the range onward.
+ */
+export function entriesInRange(entries: HistoryEntry[], range: HistoryRange, now: Date = new Date()): HistoryEntry[] {
+  const months = RANGE_MONTHS[range];
+  if (months === null) return entries;
+  const cutoff = new Date(now);
+  cutoff.setMonth(cutoff.getMonth() - months);
+  const first = entries.findIndex((e) => time(e.at) >= cutoff.getTime());
+  return first < 0 ? [] : entries.slice(first);
+}
+
+/** The next wider range, or null from "all". */
+export const widerRange = (range: HistoryRange): HistoryRange | null => HISTORY_RANGES[HISTORY_RANGES.indexOf(range) + 1] ?? null;
