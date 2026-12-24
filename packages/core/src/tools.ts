@@ -214,9 +214,9 @@ export const TOOLS: Tool[] = [
   }),
   tool({
     name: "set_manabase_settings", title: "Mana analysis settings", mutates: true, network: false,
-    description: "Save mana base analysis settings on the deck: discounts (generic mana off a card's cost when it is reliably cheaper, e.g. {\"The Great Henge\": 4}; 0 removes), ignore (cards to leave out), free_mulligan. Merged with existing settings unless clear=true.",
+    description: "Save mana base analysis settings on the deck: discounts (mana off a card's cost when it is reliably cheaper, generic first and then colored symbols, e.g. {\"The Great Henge\": 4}; 0 removes), ignore (cards to leave out), free_mulligan. Merged with existing settings unless clear=true.",
     inputSchema: s.object({
-      deck, discounts: s.map(s.integer(undefined, { minimum: 0, maximum: 20 }), "Card name -> generic mana off (0 removes)."), ignore: s.array(s.string(), "Cards to leave out (replaces the list)."),
+      deck, discounts: s.map(s.integer(undefined, { minimum: 0, maximum: 20 }), "Card name -> mana off (0 removes)."), ignore: s.array(s.string(), "Cards to leave out (replaces the list)."),
       free_mulligan: s.boolean(), clear: s.boolean("Start from empty settings.", { default: false }),
     }, ["deck"]),
     run: (a) => svc.setManabaseSettings(a.deck, a),

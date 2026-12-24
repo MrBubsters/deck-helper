@@ -8,7 +8,7 @@ const pct = (x: number) => `${Math.round(x * 1000) / 10}%`;
 const rateClass = (x: number) => (x >= 0.87 ? "ok" : x >= 0.8 ? "" : "warn");
 const delayClass = (x: number) => (x <= 0.4 ? "ok" : x <= 0.6 ? "" : "warn");
 
-/** Generic mana off a card's cost: a small number box that saves on Enter or blur. */
+/** Mana off a card's cost (generic first, then colored): a small number box that saves on Enter or blur. */
 function DiscountInput({ value, onSave }: { value: number; onSave: (n: number) => void }) {
   const [v, setV] = useState(value ? String(value) : "");
   useEffect(() => setV(value ? String(value) : ""), [value]);
@@ -18,8 +18,8 @@ function DiscountInput({ value, onSave }: { value: number; onSave: (n: number) =
   };
   return (
     <input
-      className="mb-discount" inputMode="numeric" value={v} placeholder="–" aria-label="Generic mana off"
-      title="Generic mana this card usually costs less (e.g. The Great Henge with a 4-power creature: 4)"
+      className="mb-discount" inputMode="numeric" value={v} placeholder="–" aria-label="Mana off"
+      title="Mana this card usually costs less (e.g. The Great Henge with a 4-power creature: 4). Generic mana comes off first, then colored symbols from the end of the cost."
       onChange={(e) => setV(e.target.value.replace(/[^0-9]/g, ""))} onBlur={commit} onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()}
     />
   );
@@ -140,7 +140,7 @@ export default function ManabasePanel({ deck, selected, onSelect }: { deck: Deck
           {m.cost_reducers.length > 0 && (
             <>
               <h4 className="mb-sub">Cost reductions</h4>
-              <div className="small muted">These usually cost less than their mana value. Click a card to read it, then set how much generic mana it typically saves, or skip it.</div>
+              <div className="small muted">These usually cost less than their mana value. Click a card to read it, then set how much mana it typically saves, or skip it. A discount takes generic mana first, then colored symbols.</div>
               <table className="roles mb-reducers">
                 <tbody>
                   {m.cost_reducers.map((r) => (
@@ -161,7 +161,7 @@ export default function ManabasePanel({ deck, selected, onSelect }: { deck: Deck
 
           <h4 className="mb-sub">Hardest to cast on curve</h4>
           <table className="roles mb-spells">
-            <thead><tr><th>Card</th><th>Cost</th><th className="num">Turn</th><th className="num">On curve</th><th className="num">Delay</th><th className="num" title="Generic mana it usually costs less">Discount</th></tr></thead>
+            <thead><tr><th>Card</th><th>Cost</th><th className="num">Turn</th><th className="num">On curve</th><th className="num">Delay</th><th className="num" title="Mana it usually costs less: generic first, then colored symbols">Discount</th></tr></thead>
             <tbody>
               {spells.map((s) => (
                 <tr key={s.name}>

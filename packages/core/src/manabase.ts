@@ -17,7 +17,7 @@
  * lands. Every land is treated as entering untapped here; the tapped-land analysis is separate.
  *
  * Cost reductions (The Great Henge, affinity, convoke, ...) depend on the board, so they come from the user:
- * `discounts` takes generic mana off a card's cost; `ignore` leaves cards out. Likely candidates are reported.
+ * `discounts` takes mana off a card's cost (generic first, then colored); `ignore` leaves cards out. Likely candidates are reported.
  *
  * Not modeled: extra draw/filtering, treasures and rituals, casting several spells in a turn (each spell is judged
  * on its own), colorless-specific {C} and snow {S} costs (treated as generic), Phyrexian mana (paid with life).
@@ -66,10 +66,15 @@ export function parseCost(manaCost: string | null | undefined): Cost {
   return { generic, pips, value: generic + pips.length };
 }
 
-/** Take `discount` generic mana off a cost (never below zero). */
+/**
+ * Take `discount` mana off a cost: generic mana first, then colored pips from the end of the cost once no generic
+ * is left ({G}{G}{G} less 2 is {G}). Never below zero.
+ */
 export function discounted(cost: Cost, discount: number): Cost {
-  const generic = Math.max(0, cost.generic - Math.max(0, discount));
-  return { generic, pips: cost.pips, value: generic + cost.pips.length };
+  const off = Math.max(0, Math.floor(discount) || 0);
+  const generic = Math.max(0, cost.generic - off);
+  const pips = cost.pips.slice(0, Math.max(0, cost.pips.length - Math.max(0, off - cost.generic)));
+  return { generic, pips, value: generic + pips.length };
 }
 
 const costKey = (c: Cost) => `${c.generic}|${c.pips.map((p) => p.join("")).sort().join(",")}`;
@@ -255,7 +260,7 @@ export interface SpellResult {
   mana_cost: string;
   qty: number;
   turn: number;
-  /** Generic mana taken off (user setting). */
+  /** Mana taken off (user setting). */
   discount?: number;
   cast_rate: number;
   avg_delay: number;
@@ -268,7 +273,7 @@ export interface ManabaseOptions {
   seed?: number;
   /** One free mulligan (default: on in commander-style formats). */
   free_mulligan?: boolean;
-  /** Generic mana taken off a card's cost because it is reliably cheaper (The Great Henge, affinity, ...). */
+  /** Mana taken off a card's cost because it is reliably cheaper (The Great Henge, affinity, ...): generic first, then colored pips. */
   discounts?: Record<string, number>;
   /** Cards left out of the analysis. */
   ignore?: string[];
