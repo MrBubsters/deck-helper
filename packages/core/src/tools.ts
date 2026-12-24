@@ -36,8 +36,10 @@ deck. A card may carry several blocks, but that overlap is a side effect, not th
 broad or vague so that more cards fit in it. When asked to suggest blocks, work in this order:
 1. Read the plan (notes), the commander and every card (deck_oracle), and the existing blocks (get_blocks).
 2. Basic blocks first. Before thinking of any other block, go through every nonland card and put it in "draw",
-   "ramp", "removal" or "protection" when it does that job. analyze_deck with role_cards=true gives a first
-   list; check it against the oracle text.
+   "ramp", "removal", "board wipes" or "protection" when it does that job. "removal" is for cards that answer
+   one or a few chosen permanents; a card that destroys, exiles, bounces or shrinks everything (or everything of
+   a kind) goes in "board wipes" and not in "removal". analyze_deck with role_cards=true gives a first list;
+   check it against the oracle text.
 3. Then the deck's own blocks. Start from the plan: the jobs this deck needs done ("food makers",
    "sac outlets", "tutor", "counterspell", "win con"). After that, add any other job that several of the
    remaining cards share ("tokens", "bigger").
@@ -235,7 +237,7 @@ export const TOOLS: Tool[] = [
   }),
   tool({
     name: "set_blocks", title: "Write blocks", mutates: true, network: false,
-    description: "Write several blocks in one call. Each block: {name: one or two plain words for the job its cards do (split a longer name into two blocks), purpose: one short sentence, cards: [card names in the deck]}. Sort cards into draw, ramp, removal and protection before adding the deck's own blocks. A card may be in several blocks, but only where its own text does that job. By default these are saved as suggestions the user reviews, replacing earlier suggestions; accepted blocks are never overwritten (their names come back in `conflicts`; use edit_block to change them).",
+    description: "Write several blocks in one call. Each block: {name: one or two plain words for the job its cards do (split a longer name into two blocks), purpose: one short sentence, cards: [card names in the deck]}. Sort cards into draw, ramp, removal, board wipes (kept apart from removal) and protection before adding the deck's own blocks. A card may be in several blocks, but only where its own text does that job. By default these are saved as suggestions the user reviews, replacing earlier suggestions; accepted blocks are never overwritten (their names come back in `conflicts`; use edit_block to change them).",
     inputSchema: s.object({
       deck,
       blocks: s.array(s.object({ name: s.string(), purpose: s.string(), cards: s.array(s.string()) }, ["name", "purpose", "cards"]), "The blocks."),

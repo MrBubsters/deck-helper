@@ -82,7 +82,8 @@ dh mox push <d> [--text-only] | mark-synced <d> | link <d> <url>
 The user tags cards with **blocks** (like Moxfield tags): short labels for the job a card does in the deck.
 A card may carry several blocks, but overlap is a side effect, not the aim: never make a block broad so that
 more cards fit in it. To suggest blocks (the full rules are `BLOCK_RULES` in `packages/core/src/tools.ts`):
-1. Sort every nonland card into `draw`, `ramp`, `removal` and `protection` first.
+1. Sort every nonland card into `draw`, `ramp`, `removal`, `board wipes` and `protection` first. A wipe goes in
+   `board wipes`, not in `removal`.
 2. Then add the blocks the deck's plan needs (`food makers`, `tutor`, `win con`), then any other job several cards share.
 3. A name is one or two plain words. A block that needs more is two blocks (`sac outlets` and `fodder`); the user
    merges them later.
