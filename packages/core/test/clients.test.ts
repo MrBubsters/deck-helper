@@ -80,9 +80,33 @@ describe("scryfall", () => {
     assert.deepEqual(r.missing, ["Not A Card"]);
     assert.equal(f.calls.filter((c) => c.method === "POST").length, 1);
     assert.deepEqual(f.calls[0].body.identifiers.length, 4); // deduplicated
-    const again = await scryfall.collection(["Sol Ring", "Fire"]); // both cached by name / face name
-    assert.equal(again.found.Fire.name, "Fire // Ice");
+    const again = await scryfall.collection(["Sol Ring", "Ice", "Fire // Ice"]); // cached by full name / requested name
+    assert.equal(again.found.Ice.name, "Fire // Ice");
+    assert.equal(again.found["Fire // Ice"].name, "Fire // Ice");
     assert.equal(f.calls.filter((c) => c.method === "POST").length, 1);
+  });
+
+  test("a face named like another card does not take over that card's name", async () => {
+    const reanimate = { ...SOL_RING, id: "re", name: "Reanimate", card_faces: undefined };
+    const researcher = {
+      ...FIRE_ICE,
+      id: "gr",
+      name: "Grave Researcher // Reanimate",
+      card_faces: [{ name: "Grave Researcher", mana_cost: "{2}{B}" }, { name: "Reanimate", mana_cost: "{B}" }],
+    };
+    const f = mockFetch((method, url, body) => {
+      if (url.includes("/cards/search")) return { data: [researcher], has_more: false };
+      if (method === "POST") return { data: body.identifiers.map((i: { name: string }) => (i.name === "Reanimate" ? reanimate : researcher)) };
+      return { status: 404, error: {} };
+    });
+    restore = f.restore;
+    await scryfall.search("c:b"); // caches Grave Researcher // Reanimate
+    const r = await scryfall.collection(["Reanimate", "Grave Researcher"]);
+    assert.equal(r.found.Reanimate.name, "Reanimate");
+    assert.equal(r.found["Grave Researcher"].name, "Grave Researcher // Reanimate");
+    const again = await scryfall.collection(["Reanimate"]);
+    assert.equal(again.found.Reanimate.name, "Reanimate");
+    assert.equal(f.calls.filter((c) => c.method === "POST").length, 1); // the second lookup came from the cache
   });
 });
 
