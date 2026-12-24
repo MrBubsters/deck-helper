@@ -12,7 +12,7 @@ const ORDER = ["W", "U", "B", "R", "G"];
 
 /**
  * Chart fills per card color, in stacking order: the mana colors with black and colorless lifted apart so they read
- * on the dark surface, plus M (multicolor, card-frame gold). `ink` is for text printed on the fill.
+ * on the dark surface. `ink` is for text printed on the fill.
  */
 export const CHART_COLORS: Record<string, { name: string; fill: string; ink: string }> = {
   W: MANA.W,
@@ -20,7 +20,6 @@ export const CHART_COLORS: Record<string, { name: string; fill: string; ink: str
   B: { name: "Black", fill: "#6b5f66", ink: "#f1e7c9" },
   R: MANA.R,
   G: MANA.G,
-  M: { name: "Multicolor", fill: "#e0a92e", ink: "#2a1c02" },
   C: { name: "Colorless", fill: "#8f96a3", ink: "#14161a" },
 };
 
