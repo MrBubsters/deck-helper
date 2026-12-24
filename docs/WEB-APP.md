@@ -121,7 +121,8 @@ equal to its mana value) with this deck's lands, mana rocks and mana creatures.
   turns, needs work.
 - **Swap one spell for a land** shows how much adding one more of each land would help.
 - **Cost reductions:** cards that usually cost less than their printed mana value (Blasphemous Act, for example)
-  can be given a discount or skipped, so they don't drag the numbers down.
+  can be given a discount or skipped, so they don't drag the numbers down. A discount takes generic mana off
+  first, then colored symbols from the end of the cost: `{G}{G}{G}` with a discount of 2 counts as `{G}`.
 - **Hardest to cast on curve** lists the spells the mana base struggles with most.
 - **Free mulligan** switches the first free mulligan on or off.
 

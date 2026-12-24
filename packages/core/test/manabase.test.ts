@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import { analyzeManabase, canPay, costReducer, parseCost } from "../src/manabase.ts";
+import { analyzeManabase, canPay, costReducer, discounted, parseCost } from "../src/manabase.ts";
 
 type C = { name: string; type_line: string; oracle_text: string; mana_cost: string; cmc: number; produced_mana: string[]; layout: string; color_identity: string[]; keywords?: string[] };
 const card = (name: string, type_line: string, mana_cost = "", produced_mana: string[] = [], oracle_text = "", layout = "normal"): C =>
@@ -38,6 +38,21 @@ describe("manabase", () => {
     assert.equal(parseCost("{X}{X}{G}").value, 5);
     assert.equal(parseCost("{X}{X}{X}").value, 3);
     assert.equal(parseCost("{1}{G} // ").value, 2); // MDFC: front face only
+  });
+
+  test("discounts: generic mana first, then colored pips from the end", () => {
+    assert.deepEqual(discounted(parseCost("{3}{G}{G}"), 2), { generic: 1, pips: [["G"], ["G"]], value: 3 });
+    assert.deepEqual(discounted(parseCost("{G}{G}{G}"), 2), { generic: 0, pips: [["G"]], value: 1 });
+    assert.deepEqual(discounted(parseCost("{1}{W}{U}"), 2), { generic: 0, pips: [["W"]], value: 1 });
+    assert.deepEqual(discounted(parseCost("{G}{G}"), 5), { generic: 0, pips: [], value: 0 });
+    assert.deepEqual(discounted(parseCost("{2}{G}"), 0), parseCost("{2}{G}"));
+    // A card with no generic mana gets easier to cast with a discount.
+    const cards = { ...CARDS, Triple: card("Triple", "Creature", "{G}{G}{G}"), Bear: card("Bear", "Creature", "{1}{G}") };
+    const d = deck({ Forest: 10, Mountain: 10, Triple: 1, Bear: 19 });
+    const full = analyzeManabase(d, cards, opts).spells.find((s) => s.name === "Triple")!;
+    const cheap = analyzeManabase(d, cards, { ...opts, discounts: { Triple: 2 } }).spells.find((s) => s.name === "Triple")!;
+    assert.equal(cheap.turn, 1);
+    assert.ok(cheap.cast_rate > full.cast_rate);
   });
 
   test("paying: pips are matched to sources", () => {

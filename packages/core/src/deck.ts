@@ -52,7 +52,7 @@ export type Cover = { card: string } | { url: string } | { upload: string };
 /** Saved mana base analysis settings (see manabase.ts). */
 export interface ManabaseSettings {
   free_mulligan?: boolean;
-  /** Generic mana off a card's cost, e.g. {"The Great Henge": 4}. */
+  /** Mana off a card's cost (generic first, then colored), e.g. {"The Great Henge": 4}. */
   discounts?: Record<string, number>;
   /** Cards left out of the analysis. */
   ignore?: string[];

@@ -591,7 +591,7 @@ export async function manabase(ref: string, opts: { sims?: number; seed?: number
 }
 
 /**
- * Save mana base analysis settings on the deck (merged with what's there). discounts: generic mana off a card's
+ * Save mana base analysis settings on the deck (merged with what's there). discounts: mana off a card's
  * cost ({"The Great Henge": 4}; 0 removes it); ignore: cards left out; free_mulligan.
  */
 export async function setManabaseSettings(ref: string, s: ManabaseSettings & { clear?: boolean }) {
