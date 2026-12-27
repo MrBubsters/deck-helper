@@ -1,0 +1,13 @@
+# Send only what the Dockerfile copies: no secrets, local decks, dependencies or build output.
+**
+!package.json
+!package-lock.json
+!tsconfig.base.json
+!apps
+!packages
+**/.env
+**/.env.*
+**/node_modules
+**/dist
+**/test
+**/*.tsbuildinfo

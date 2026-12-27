@@ -52,6 +52,7 @@ and troubleshooting are in [Getting started](docs/GETTING-STARTED.md).
 |---|---|
 | Use it from every device on your home network | [Home server](docs/HOME-SERVER.md) |
 | Put it on the internet, with logins for the people you invite | [Deployment](docs/DEPLOYMENT.md) |
+| Run it in a Docker container on your server | [Docker](docs/DOCKER.md) |
 | Share the same decks between several installs | [Shared database](docs/DATABASE.md) |
 
 ## Using it with Claude

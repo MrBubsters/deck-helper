@@ -119,7 +119,8 @@ Run all three before pushing. Tests use `node --test` and sit next to each packa
 `npm test -w @deck-helper/core`.
 
 GitHub Actions runs the same three on every pull request and on `main`, with Node 22 and 24
-(`.github/workflows/checks.yml`).
+(`.github/workflows/checks.yml`). It also builds and smoke-tests the Docker image, and publishes it from `main` and
+`v*` tags: [DOCKER.md](DOCKER.md).
 
 ## How the code fits together
 
@@ -158,6 +159,7 @@ apps/web/
   server/agent.ts           in-app agent: Claude tool loop over core's tools, SSE to the browser
   server/auth.ts, accounts.ts, limits.ts, mail.ts, usage.ts, admin.ts   hosted mode (accounts)
 deploy/                     service and proxy files for the maintainer's server
+deploy/docker/              compose files and the image's smoke test (see DOCKER.md; the Dockerfile is at the root)
 .claude/skills/             agent workflows: build-deck, find-cards, sync-moxfield
 ```
 
