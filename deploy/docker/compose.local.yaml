@@ -1,0 +1,23 @@
+# deck-helper for one person: no login, decks as files in a volume, reachable from this machine only.
+# Guide: docs/DOCKER.md. Do not publish the port to a network: anyone who reaches it can edit your decks.
+name: deck-helper-local
+
+services:
+  app:
+    image: ${DECKHELPER_IMAGE:-ghcr.io/mrbubsters/deck-helper:latest}
+    build: ../..
+    command: ["dh-web", "--host", "0.0.0.0", "--no-browser", "--no-auth"]
+    environment:
+      ANTHROPIC_API_KEY:
+    ports:
+      - "127.0.0.1:8787:8787"
+    volumes:
+      - data:/data
+    restart: unless-stopped
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
+volumes:
+  data:

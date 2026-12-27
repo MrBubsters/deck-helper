@@ -1,0 +1,64 @@
+# deck-helper with accounts (invite-only email-code login) and its PostgreSQL database. Guide: docs/DOCKER.md.
+# Settings come from a .env file next to this one: copy env.example.
+name: deck-helper
+
+services:
+  app:
+    image: ${DECKHELPER_IMAGE:-ghcr.io/mrbubsters/deck-helper:latest}
+    build: ../..
+    # --trust-proxy: the reverse proxy on this machine is the only way in (the port below is loopback only)
+    command: ["dh-web", "--host", "0.0.0.0", "--no-browser", "--require-auth", "--trust-proxy"]
+    environment:
+      DECKHELPER_DATABASE_URL: postgres://deckhelper:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@db:5432/deckhelper
+      DECKHELPER_AUTH_SECRET: ${DECKHELPER_AUTH_SECRET:?set DECKHELPER_AUTH_SECRET in .env}
+      DECKHELPER_PUBLIC_URL: ${DECKHELPER_PUBLIC_URL:?set DECKHELPER_PUBLIC_URL in .env}
+      RESEND_API_KEY: ${RESEND_API_KEY:?set RESEND_API_KEY in .env}
+      DECKHELPER_MAIL_FROM: ${DECKHELPER_MAIL_FROM:?set DECKHELPER_MAIL_FROM in .env}
+      # optional: passed in only when set
+      ANTHROPIC_API_KEY:
+      DECKHELPER_MODEL:
+      DECKHELPER_EFFORT:
+      DECKHELPER_USER_AGENT:
+      DECKHELPER_SESSION_DAYS:
+      DECKHELPER_MAIL_DAILY_LIMIT:
+      DECKHELPER_LOGIN_WRONG_CODES_PER_HOUR:
+    ports:
+      - "127.0.0.1:8787:8787"
+    volumes:
+      - data:/data
+    depends_on:
+      db:
+        condition: service_healthy
+    networks: [default, database]
+    restart: unless-stopped
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 1g
+    pids_limit: 128
+
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: deckhelper
+      POSTGRES_DB: deckhelper
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    volumes:
+      - database:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "deckhelper"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    # reachable by the app only: no published port, no route out
+    networks: [database]
+    restart: unless-stopped
+
+networks:
+  database:
+    internal: true
+
+volumes:
+  data:
+  database:

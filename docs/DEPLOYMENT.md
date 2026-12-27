@@ -95,7 +95,7 @@ sudo ufw enable
 ```
 
 Port 8787 needs no rule: the app binds it to `127.0.0.1` only. (Docker-published ports bypass ufw, but this
-guide doesn't use Docker.)
+guide doesn't use Docker: for that, see [DOCKER.md](DOCKER.md).)
 
 **Node.js 22.18 or newer**, installed system-wide (not with nvm under a home folder, which the sandbox hides):
 
